@@ -47,7 +47,6 @@ impl Attempt {
 struct Pending {
     id: u64,
     call: Call,
-    age: u8,
 }
 
 struct Session {
@@ -56,6 +55,8 @@ struct Session {
     pending: Vec<Pending>,
     serial: u64,
     ticks: u8,
+    silent_ticks: u8,
+    sync_due: bool,
 }
 
 impl Session {
@@ -65,10 +66,12 @@ impl Session {
         // Nonblocking. A partial write followed by WouldBlock closes this
         // session, so no command ever waits in a retry or output queue.
         self.socket.write_all(v.to_string().as_bytes())?;
+        if self.pending.is_empty() {
+            self.silent_ticks = 0;
+        }
         self.pending.push(Pending {
             id: self.serial,
             call,
-            age: 0,
         });
         Ok(())
     }
@@ -86,11 +89,13 @@ impl Session {
     }
 
     fn tick(&mut self) -> io::Result<()> {
-        for p in &mut self.pending {
-            p.age += 1;
-            if p.age >= 4 {
+        // Kodi can serialize RPCs behind slow add-ons. Don't queue more polls.
+        if !self.pending.is_empty() {
+            self.silent_ticks += 1;
+            if self.silent_ticks >= 10 {
                 return Err(ErrorKind::TimedOut.into());
             }
+            return Ok(());
         }
         self.ticks = (self.ticks + 1) % 4;
         if self.ticks == 0 {
@@ -112,7 +117,10 @@ impl Session {
         for _ in 0..4 {
             match self.socket.read(&mut buf) {
                 Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
-                Ok(n) => self.frames.feed(&buf[..n], &mut messages)?,
+                Ok(n) => {
+                    self.silent_ticks = 0;
+                    self.frames.feed(&buf[..n], &mut messages)?;
+                }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e),
             }
@@ -147,6 +155,10 @@ impl Session {
                     }
                 }
             }
+        }
+        if self.pending.is_empty() && self.sync_due {
+            self.sync_due = false;
+            self.sync()?;
         }
         Ok(())
     }
@@ -248,10 +260,14 @@ impl Client {
         }
         self.session = None;
         self.attempt = None;
-        // Keep the manual editor focused across retries. A submitted line
-        // is consumed immediately and can never be sent by a reconnect.
+        // A draft belongs to the editor, never to the TCP session.
+        // On reconnect, recheck whether Kodi still has an input window.
+        let mut input = self.state.input.take();
+        if let Some(i) = &mut input {
+            i.requested = false;
+        }
         self.state = State {
-            input: self.state.input.take().filter(|i| !i.requested),
+            input,
             ..State::default()
         };
     }
@@ -294,6 +310,8 @@ impl Client {
             pending: vec![],
             serial: 0,
             ticks: 0,
+            silent_ticks: 0,
+            sync_due: false,
         };
         s.query(Call::Subscribe)?;
         s.sync()?;
@@ -329,7 +347,9 @@ impl Client {
         if self.refresh == Some(t) {
             self.refresh = None;
             if let Some(s) = &mut self.session {
-                if s.sync().is_err() {
+                if !s.pending.is_empty() {
+                    s.sync_due = true;
+                } else if s.sync().is_err() {
                     self.failed(cx);
                 }
             }
@@ -359,10 +379,14 @@ impl Client {
     }
 
     pub fn submit(&mut self, cx: &mut Cx) {
-        if let Some(input) = self.state.input.take() {
+        if let Some(input) = &self.state.input {
             let req = send_text(input.field.text());
-            if self.command(Call::Text, req, cx) && !input.requested {
-                cx.toast("Text needs an open Kodi input field");
+            let active = input.active(&self.state.gui);
+            if self.command(Call::Text, req, cx) {
+                self.state.input = None;
+                if !active {
+                    cx.toast("Text needs an open Kodi input field");
+                }
             }
         }
     }
@@ -391,4 +415,41 @@ impl Client {
 
 fn offline(cx: &mut Cx) {
     cx.toast_tone(Tone::Warning, "Offline. Command dropped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gh0st_app::{testing::Driver, Page, Ui};
+    use std::net::{Ipv4Addr, Shutdown, TcpListener};
+
+    #[test]
+    fn failed_socket_write_preserves_draft() {
+        struct BrokenWriter;
+
+        impl Page for BrokenWriter {
+            fn title(&self) -> &str {
+                "Write failure"
+            }
+            fn draw(&self, _: &mut Ui) {}
+            fn start(&mut self, cx: &mut Cx) {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let _peer = listener.accept().unwrap();
+                let mut client = Client::default();
+                client.connected(socket.try_clone().unwrap(), cx).unwrap();
+                client.state.online = true;
+                let mut input = Input::manual();
+                input.field.set("Návrh");
+                client.state.input = Some(input);
+                // Force EPIPE without a race against reading the peer's FIN.
+                socket.shutdown(Shutdown::Write).unwrap();
+                client.submit(cx);
+                assert!(!client.state.online);
+                assert_eq!(client.state.input.as_ref().unwrap().field.text(), "Návrh");
+                client.stop(cx);
+            }
+        }
+        Driver::new(BrokenWriter);
+    }
 }

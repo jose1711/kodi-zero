@@ -1,5 +1,6 @@
 use gh0st_app::gfx::theme::PALETTES;
 use gh0st_app::testing::Driver;
+use gh0st_app::{codes, Target};
 use kodi_zero::Remote;
 use serde_json::{json, Value};
 use std::fs;
@@ -192,7 +193,7 @@ fn split_utf8_joined_messages_and_text_lifecycle() {
     p.notify("Input.OnInputFinished", Value::Null);
     f.ui.pump(20);
     assert_eq!(f.ui.title(), "Kodi Zero");
-    f.ui.keys("t\ntype abc\nesc");
+    f.ui.wait(800).keys("t\ntype abc\nesc");
     assert_eq!(f.ui.title(), "Kodi Zero");
     f.ui.keys("5\ntype abc\nenter");
     assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "abc");
@@ -222,15 +223,22 @@ fn disconnect_never_replays_offline_keys_and_pause_stops_traffic() {
 }
 
 #[test]
-fn silent_server_times_out_even_with_notifications() {
+fn any_received_bytes_restart_the_silence_timeout() {
     let mut f = Fake::new();
     let mut p = f.connect();
     f.ui.wait(1000);
     p.recv("GUI.GetProperties");
-    for _ in 0..4 {
-        p.notify("GUI.OnScreensaverActivated", Value::Null);
-        f.ui.pump(10).wait(1000);
-    }
+    f.ui.wait(6000);
+    assert_eq!(f.ui.status().as_deref(), Some("Online"));
+    p.quiet();
+    p.notify("GUI.OnScreensaverActivated", Value::Null);
+    f.ui.pump(20).wait(6000);
+    assert_eq!(f.ui.status().as_deref(), Some("Online"));
+    p.write(br#"{"id":"#);
+    f.ui.pump(20).wait(9000);
+    assert_eq!(f.ui.status().as_deref(), Some("Online"));
+    p.quiet();
+    f.ui.wait(1100);
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
     f.ui.wait(1000);
     f.connect().quiet();
@@ -249,8 +257,6 @@ fn slow_remote_cannot_accumulate_held_keys() {
         p.answer("Input.ExecuteAction", json!("OK"))["action"],
         "playpause"
     );
-    p.gui(10000);
-    p.answer("Player.GetActivePlayers", json!([]));
     p.quiet();
 }
 
@@ -265,7 +271,7 @@ fn remote_screens_routing_and_player_updates() {
     screen(d, "menu");
     d.keys("esc\nhelp");
     screen(d, "help");
-    d.keys("esc\n7");
+    d.keys("esc\np");
     assert_eq!(d.title(), "Kodi setup");
     screen(d, "settings");
     d.keys("esc\nfn+c");
@@ -283,6 +289,8 @@ fn remote_screens_routing_and_player_updates() {
     p.answer("Player.GetItem",json!({"item":{"showtitle":"Tajomstvá starého mesta","season":2,"episode":3,"title":"Kľúč od zamknutých dverí v podkroví"}}));
     d.pump(20);
     screen(d, "video");
+    assert!(hint(d, codes::SPACE) && hint(d, codes::C) && hint(d, codes::ENTER));
+    assert!(!hint(d, codes::F));
     d.keys("c");
     assert_eq!(
         p.answer("Player.Seek", json!({})),
@@ -291,7 +299,7 @@ fn remote_screens_routing_and_player_updates() {
     d.keys("enter");
     p.answer("Input.ShowOSD", json!("OK"));
     d.pump(20).wait(150);
-    p.gui(12901);
+    p.gui(12006);
     p.answer(
         "Player.GetActivePlayers",
         json!([{"playerid":0,"type":"audio"}]),
@@ -367,7 +375,7 @@ fn unresponsive_on_start_and_oversized_input_drop_the_session() {
     f.ui.keys("enter");
     assert_eq!(f.ui.toast(), Some("Offline. Command dropped"));
     p.quiet();
-    f.ui.wait(4100);
+    f.ui.wait(10100);
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
     f.ui.wait(1000);
     let mut p = f.connect();
@@ -424,4 +432,206 @@ fn reconnect_does_not_turn_typing_into_commands_or_replay_text() {
     assert_eq!(f.ui.toast(), Some("Offline. Command dropped"));
     f.ui.wait(1000);
     f.connect().quiet();
+}
+
+fn hint(d: &mut Driver, code: u16) -> bool {
+    d.hits().iter().any(|(_, t)| *t == Target::Key(code))
+}
+
+#[test]
+fn requested_draft_survives_disconnect_failed_enter_and_pause() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    p.notify(
+        "Input.OnInputRequested",
+        json!({"type":"password","title":"PIN","value":"1"}),
+    );
+    f.ui.pump(20).keys("type 23");
+    drop(p);
+    f.ui.pump(20);
+    assert_eq!(f.ui.title(), "Kodi text");
+    f.ui.keys("type s\nenter");
+    assert_eq!(f.ui.title(), "Kodi text");
+    f.ui.wait(1000);
+    let mut p = f.connect();
+    p.quiet();
+    f.ui.pause().wait(15000).resume();
+    let mut p = f.connect();
+    assert_eq!(f.ui.title(), "Kodi text");
+    f.ui.keys("type f");
+    p.quiet();
+    f.ui.keys("enter");
+    assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "123sf");
+}
+
+#[test]
+fn finished_field_guards_held_keys_and_continued_typing() {
+    for manual in [true, false] {
+        let mut f = Fake::new();
+        let mut p = f.connect();
+        if manual {
+            f.ui.keys("t");
+        } else {
+            p.notify(
+                "Input.OnInputRequested",
+                json!({"type":"keyboard","value":""}),
+            );
+            f.ui.pump(20).keys("down f");
+        }
+        p.notify("Input.OnInputFinished", Value::Null);
+        f.ui.pump(20);
+        assert_eq!(f.ui.title(), "Kodi Zero");
+        if !manual {
+            f.ui.wait(750).keys("up f");
+        }
+        f.ui.keys("type s")
+            .wait(350)
+            .keys("type 78s")
+            .wait(350)
+            .keys("space\nenter");
+        assert!(!f.ui.menu_open());
+        assert_eq!(f.ui.toast(), None);
+        p.gui(10000);
+        p.quiet();
+        f.ui.wait(800).keys("h");
+        p.answer("Input.Home", json!("OK"));
+    }
+}
+
+#[test]
+fn guard_survives_switching_away() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    f.ui.keys("t");
+    p.notify("Input.OnInputFinished", Value::Null);
+    f.ui.pump(20).pause().wait(5000).resume();
+    let mut p = f.connect();
+    f.ui.keys("s\nspace");
+    p.quiet();
+    assert_eq!(f.ui.toast(), None);
+}
+
+#[test]
+fn offline_enter_keeps_manual_draft_until_explicit_retry() {
+    let mut f = Fake::new();
+    drop(f.connect());
+    f.ui.pump(20).keys("t\ntype abc\nenter");
+    assert_eq!(f.ui.title(), "Kodi text");
+    f.ui.wait(1000);
+    let mut p = f.connect();
+    p.quiet();
+    f.ui.keys("enter");
+    assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "abc");
+}
+
+#[test]
+fn busy_enter_keeps_draft() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    f.ui.keys(&"h\n".repeat(12)).keys("t\na\nenter");
+    assert_eq!(f.ui.title(), "Kodi text");
+    for _ in 0..12 {
+        p.answer("Input.Home", json!("OK"));
+    }
+    f.ui.pump(20).keys("enter");
+    assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "a");
+}
+
+#[test]
+fn existing_kodi_fields_need_no_notification_or_warning() {
+    for id in [10103, 10109] {
+        let mut f = Fake::new();
+        let mut p = f.accept();
+        p.answer("JSONRPC.SetConfiguration", json!({}));
+        p.gui(id);
+        p.answer("Player.GetActivePlayers", json!([]));
+        f.ui.pump(20).keys("t\nesc").wait(1000);
+        p.gui(id);
+        f.ui.pump(20);
+        assert_eq!(f.ui.title(), "Kodi Zero");
+        f.ui.keys("t\n1\nenter");
+        assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "1");
+        assert_eq!(f.ui.toast(), None);
+    }
+}
+
+#[test]
+fn osd_and_music_menu_prioritize_selection_and_keep_playback() {
+    for (id, kind, window, selection, title, shot) in [
+        (
+            12901,
+            "video",
+            "Ovládanie videa",
+            "Zvuk a titulky",
+            "Tajomstvá starého mesta",
+            "video-osd",
+        ),
+        (
+            10502,
+            "audio",
+            "Hudba",
+            "Obľúbené skladby",
+            "Cez hory a doliny",
+            "music-menu",
+        ),
+    ] {
+        let mut f = Fake::new();
+        let mut p = f.accept();
+        p.answer("JSONRPC.SetConfiguration", json!({}));
+        p.gui(id);
+        p.answer(
+            "Player.GetActivePlayers",
+            json!([{"type":kind,"playerid":1}]),
+        );
+        let d = &mut f.ui;
+        d.pump(20);
+        p.answer(
+            "Player.GetProperties",
+            json!({"speed":1,"time":{"minutes":2,"seconds":7},"totaltime":{"minutes":5}}),
+        );
+        p.answer("Player.GetItem", json!({"item":{"title":title}}));
+        d.pump(20);
+        let before = d.frame().pixels().to_vec();
+        d.wait(1000);
+        p.answer(
+            "GUI.GetProperties",
+            json!({"currentwindow":{"id":id,"label":window},"currentcontrol":{"label":selection}}),
+        );
+        d.pump(20);
+        screen(d, shot);
+        let width = d.frame().width() as usize;
+        let selection_area = 25 * width..70 * width;
+        assert!(
+            before[selection_area.clone()] != d.frame().pixels()[selection_area],
+            "selection should change the top of the screen"
+        );
+        assert!(hint(d, codes::F) && hint(d, codes::BACKSPACE) && hint(d, codes::ENTER));
+        d.keys("7");
+        assert_eq!(
+            p.answer("Player.PlayPause", json!({"speed":0}))["playerid"],
+            1
+        );
+    }
+}
+
+#[test]
+fn slow_addon_then_response_resumes_polling_on_same_socket() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    f.ui.wait(1000);
+    let request = p.recv("GUI.GetProperties");
+    p.notify("Player.OnPlay", json!({}));
+    f.ui.pump(20).wait(8100);
+    p.quiet();
+    p.write(
+        json!({"jsonrpc":"2.0","id":request["id"],"result":{"currentwindow":{"id":10000}}})
+            .to_string()
+            .as_bytes(),
+    );
+    f.ui.pump(20);
+    p.gui(10000);
+    p.answer("Player.GetActivePlayers", json!([]));
+    f.ui.pump(20).keys("enter");
+    p.answer("Input.Select", json!("OK"));
+    assert!(f.listener.accept().is_err());
 }

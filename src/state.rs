@@ -10,13 +10,40 @@ pub struct Gui {
 }
 
 fn label(v: &Value) -> String {
-    v.as_str()
-        .unwrap_or_default()
-        .trim()
+    // Strip only Kodi's formatting tokens, leaving e.g. [AD] intact.
+    let mut parts = v.as_str().unwrap_or("").split('[');
+    let mut out = String::from(parts.next().unwrap_or(""));
+    for part in parts {
+        if let Some((tag, tail)) = part.split_once(']') {
+            if tag == "CR" || formatting(tag) {
+                if tag == "CR" {
+                    out.push(' ');
+                }
+                out.push_str(tail);
+                continue;
+            }
+        }
+        out.push('[');
+        out.push_str(part);
+    }
+    out.trim()
         .chars()
         .take(256)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+fn formatting(tag: &str) -> bool {
+    matches!(
+        tag.strip_prefix('/').unwrap_or(tag),
+        "B" | "I" | "LIGHT" | "UPPERCASE" | "LOWERCASE" | "CAPITALIZE"
+    ) || tag == "/COLOR"
+        || tag
+            .strip_prefix("COLOR ")
+            .is_some_and(|v| !v.trim().is_empty())
+        || tag
+            .strip_prefix("TABS ")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl Gui {
@@ -160,6 +187,10 @@ pub struct Input {
 }
 
 impl Input {
+    pub fn active(&self, gui: &Gui) -> bool {
+        self.requested || matches!(gui.id, Some(10103 | 10109))
+    }
+
     pub fn manual() -> Self {
         Self {
             title: "Send text".into(),
@@ -204,6 +235,10 @@ pub struct State {
 }
 
 impl State {
+    pub fn playing(&self) -> bool {
+        self.player.as_ref().is_some_and(|p| p.speed != 0)
+    }
+
     pub fn player_id(&self) -> Option<u8> {
         self.player.as_ref().map(|p| p.id)
     }
@@ -213,6 +248,24 @@ impl State {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn strip_only_kodi_formatting() {
+        let v = json!(
+            "[B][I]Ľad[/I][/B][CR][COLOR red]žltý[/COLOR][TABS 2][LIGHT] kôň[/LIGHT] [AD] [1080p]"
+        );
+        assert_eq!(label(&v), "Ľad žltý kôň [AD] [1080p]");
+        assert_eq!(
+            label(&json!(
+                "[UPPERCASE]Aa[/UPPERCASE][LOWERCASE]Č[/LOWERCASE][CAPITALIZE]ď[/CAPITALIZE]"
+            )),
+            "AaČď"
+        );
+        assert_eq!(
+            label(&json!("[TABS x] [COLORFUL] [B2] [AD] [")),
+            "[TABS x] [COLORFUL] [B2] [AD] ["
+        );
+    }
+
     #[test]
     fn player_priority_and_bad_values() {
         for v in [

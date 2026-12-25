@@ -81,6 +81,7 @@ pub struct Remote {
     file: Option<PathBuf>,
     setup: Option<Setup>,
     client: Client,
+    typing_guard: Option<Timer>,
 }
 
 impl Remote {
@@ -92,6 +93,18 @@ impl Remote {
         }
     }
 
+    // Keep SDK text routing until even a held key has gone quiet. The SDK
+    // starts repeating after 500 ms, so the first repeat must land inside it.
+    fn guard(&mut self, cx: &mut Cx) {
+        if let Some(t) = self.typing_guard.replace(cx.after(650)) {
+            cx.cancel(t);
+        }
+    }
+
+    fn editing(&self) -> bool {
+        self.setup.is_some() || self.client.state.input.is_some()
+    }
+
     fn connect(&mut self, cx: &mut Cx) {
         self.client.start(&self.config, cx);
     }
@@ -101,7 +114,7 @@ impl Page for Remote {
     fn title(&self) -> &str {
         if self.setup.is_some() {
             "Kodi setup"
-        } else if self.typing() {
+        } else if self.editing() {
             "Kodi text"
         } else {
             "Kodi Zero"
@@ -144,25 +157,44 @@ impl Page for Remote {
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
         if front {
+            if self.typing_guard.is_some() {
+                self.guard(cx);
+            }
             self.connect(cx);
         } else {
+            if let Some(t) = self.typing_guard {
+                cx.cancel(t);
+            }
             self.client.stop(cx);
         }
     }
 
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
+        let was_editing = self.editing();
         self.client.ready(w, cx);
+        if was_editing && !self.editing() {
+            self.guard(cx);
+        } else if self.editing() {
+            if let Some(t) = self.typing_guard.take() {
+                cx.cancel(t);
+            }
+        }
     }
+
     fn timer(&mut self, t: Timer, cx: &mut Cx) {
-        self.client.timer(t, &self.config, cx);
+        if self.typing_guard == Some(t) {
+            self.typing_guard = None;
+        } else {
+            self.client.timer(t, &self.config, cx);
+        }
     }
 
     fn typing(&self) -> bool {
-        self.setup.is_some() || self.client.state.input.is_some()
+        self.editing() || self.typing_guard.is_some()
     }
 
     fn can_back(&self) -> bool {
-        self.typing() && !self.config.host.is_empty()
+        self.editing() && !self.config.host.is_empty()
     }
 
     fn back(&mut self, _: &mut Cx) -> bool {
@@ -184,7 +216,7 @@ impl Page for Remote {
             } else {
                 Bars::top().hints([("Tab", "next"), ("Enter", "connect")])
             }
-        } else if self.typing() {
+        } else if self.editing() {
             Bars::top().hints([("Esc", "cancel"), ("Enter", "send")])
         } else {
             Bars::top()
@@ -203,7 +235,9 @@ impl Page for Remote {
             c.add(match key {
                 Text => cmd.opens().chip(5, "keyboard", "Text"),
                 Home => cmd.chip(6, "house", "Home"),
-                Settings => cmd.opens().chip(7, "settings", "Setup"),
+                Settings => cmd.opens(),
+                Play if self.client.state.playing() => cmd.chip(7, "pause", "Pause"),
+                Play => cmd.chip(7, "play", "Play"),
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
                 _ => cmd.keys_only(),
             });
@@ -225,7 +259,9 @@ impl Page for Remote {
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
-        if let Some(setup) = &mut self.setup {
+        if self.typing_guard.is_some() {
+            self.guard(cx);
+        } else if let Some(setup) = &mut self.setup {
             if let Some(cfg) = setup.key(key, cx) {
                 if !self.file.as_ref().is_some_and(|p| cfg.save(p).is_ok()) {
                     cx.toast_tone(Tone::Critical, "Could not save settings");
@@ -278,7 +314,7 @@ mod tests {
         d.keys("f\nx\nz\nc\nfn+f\nfn+x\nfn+z\nfn+c\nup\ndown\nleft\nright\ntab\n4\n5\n6\n7\n8");
         assert!(d.menu_open());
         let mut expected = [Up, Down, Left, Right].repeat(3);
-        expected.extend([Text, Home, Settings]);
+        expected.extend([Text, Home, Play]);
         assert_eq!(
             *log.borrow(),
             expected.into_iter().map(|k| k as u32).collect::<Vec<_>>()
