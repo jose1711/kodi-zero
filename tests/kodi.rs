@@ -15,6 +15,10 @@ struct Fake {
 
 impl Fake {
     fn new() -> Self {
+        Self::with_http(8080)
+    }
+
+    fn with_http(http: u16) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -25,7 +29,8 @@ impl Fake {
         ));
         fs::write(
             &path,
-            json!({"host":addr.ip().to_string(),"port":addr.port(),"step":20}).to_string(),
+            json!({"host":addr.ip().to_string(),"port":addr.port(),"http_port":http,"step":20})
+                .to_string(),
         )
         .unwrap();
         let ui = Driver::new(Remote::with_file(path.clone()));
@@ -105,6 +110,17 @@ impl Peer {
 
     fn gui(&mut self, id: i64) {
         self.answer("GUI.GetProperties",json!({"currentwindow":{"id":id,"label":"Filmy"},"currentcontrol":{"label":"Kŕdeľ ďatľov učí koňa spievať"}}));
+    }
+
+    fn keep_alive(&mut self, ui: &mut Driver, seconds: usize) {
+        for tick in 1..=seconds {
+            ui.wait(1000);
+            self.gui(10000);
+            if tick % 4 == 0 {
+                self.answer("Player.GetActivePlayers", json!([]));
+            }
+            ui.pump(3);
+        }
     }
 
     fn notify(&mut self, method: &str, data: Value) {
@@ -980,3 +996,6 @@ fn save_error_keeps_draft_and_reopens_step_dialog_for_retry() {
 
 #[path = "kodi/features.rs"]
 mod features;
+
+#[path = "kodi/browser.rs"]
+mod browser;

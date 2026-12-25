@@ -1,5 +1,6 @@
 use crate::config::{Config, Instance};
-use crate::protocol::{route, send_text, Call, Frames, KeyAction};
+use crate::http;
+use crate::protocol::{route, rpc, send_text, Call, Frames, KeyAction};
 use crate::state::{active, Gui, Input, Media, Playback, State};
 use gh0st_app::{Cx, Timer, Tone, Watch};
 use serde_json::Value;
@@ -57,6 +58,9 @@ struct Session {
     ticks: u8,
     silent_ticks: u8,
     sync_due: bool,
+    // A notification has no RPC id. Attribute it to Esc only while that
+    // worker is still waiting and no other user action has intervened.
+    cancelled: Option<std::sync::Weak<()>>,
 }
 
 impl Session {
@@ -89,21 +93,13 @@ impl Session {
     }
 
     fn waiting(&self) -> bool {
-        self.pending.iter().any(|p| p.call != Call::Launch)
+        self.pending.iter().any(|p| !p.call.launch())
     }
 
     fn tick(&mut self) -> io::Result<()> {
-        // Kodi can serialize RPCs behind slow add-ons. Don't queue more polls.
         if self.waiting() {
             self.silent_ticks += 1;
-            // A plug-in can keep Player.Open and its first following poll
-            // waiting together. Continue accepting keys, never replay Open.
-            let grace = if self.pending.iter().any(|p| p.call == Call::Launch) {
-                90
-            } else {
-                10
-            };
-            if self.silent_ticks >= grace {
+            if self.silent_ticks >= 10 {
                 return Err(ErrorKind::TimedOut.into());
             }
             return Ok(());
@@ -121,7 +117,8 @@ impl Session {
         state: &mut State,
         cx: &mut Cx,
         refresh: &mut Option<Timer>,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<Value>> {
+        let mut directory = None;
         // Bound each callback as well as each frame. The fd remains readable.
         let mut buf = [0; 8192];
         let mut messages = Vec::new();
@@ -141,8 +138,21 @@ impl Session {
                         continue;
                     };
                     let call = self.pending.swap_remove(index).call;
+                    if call == Call::Addons {
+                        let result = if v.get("error").is_some() {
+                            &Value::Null
+                        } else {
+                            &v["result"]
+                        };
+                        directory = state.browser.reply(result);
+                        cx.redraw();
+                        continue;
+                    }
                     if v.get("error").is_some() {
-                        if call == Call::Launch {
+                        if call == Call::OpenFile {
+                            cx.toast_tone(Tone::Warning, "Cannot open item. Check add-on");
+                            cx.redraw();
+                        } else if call == Call::Launch {
                             cx.toast_tone(Tone::Warning, "Cannot open favourite. Check add-on");
                             cx.redraw();
                         } else if call == Call::Favourites {
@@ -161,10 +171,24 @@ impl Session {
                 } else {
                     match v["method"].as_str() {
                         Some("Input.OnInputRequested") => {
+                            if self
+                                .cancelled
+                                .take()
+                                .and_then(|job| job.upgrade())
+                                .is_some()
+                                && state.input.is_none()
+                            {
+                                self.send(
+                                    Call::Press(KeyAction::Back),
+                                    rpc("Input.Back", serde_json::json!({})),
+                                )?;
+                                continue;
+                            }
                             state.input = Some(Input::from(&v["params"]["data"]));
                             cx.redraw();
                         }
                         Some("Input.OnInputFinished") => {
+                            self.cancelled = None;
                             state.input = None;
                             cx.redraw();
                         }
@@ -178,7 +202,7 @@ impl Session {
             self.sync_due = false;
             self.sync()?;
         }
-        Ok(())
+        Ok(directory)
     }
 
     fn reply(
@@ -190,12 +214,12 @@ impl Session {
         refresh: &mut Option<Timer>,
     ) -> io::Result<()> {
         match call {
-            Call::Subscribe => {}
+            Call::Subscribe | Call::Directory | Call::Addons => {}
             Call::Favourites => {
                 state.favourites.update(v);
                 cx.redraw();
             }
-            Call::Launch => schedule(refresh, cx),
+            Call::Launch | Call::OpenFile => schedule(refresh, cx),
             Call::Gui => {
                 if !v.is_object() {
                     return Err(ErrorKind::InvalidData.into());
@@ -276,6 +300,8 @@ pub struct Client {
     timer: Option<Timer>,
     refresh: Option<Timer>,
     failures: u8,
+    http: http::Jobs,
+    http_port: u16,
 }
 
 impl Client {
@@ -284,6 +310,7 @@ impl Client {
     }
 
     pub fn stop(&mut self, cx: &mut Cx) {
+        self.http.clear(cx);
         if let Some(w) = self.watch.take() {
             cx.unwatch(w);
         }
@@ -303,7 +330,12 @@ impl Client {
         }
         let mut favourites = std::mem::take(&mut self.state.favourites);
         favourites.loading = false;
+        let mut browser = std::mem::take(&mut self.state.browser);
+        if browser.loading.is_some() {
+            browser.fail("Connection interrupted. Go back");
+        }
         self.state = State {
+            browser,
             favourites,
             input,
             ..State::default()
@@ -313,6 +345,7 @@ impl Client {
     pub fn change_target(&mut self, cfg: &Config, cx: &mut Cx) {
         self.state.input = None;
         self.state.favourites = Default::default();
+        self.state.browser = Default::default();
         self.failures = 0;
         self.start(cfg, cx);
     }
@@ -322,6 +355,7 @@ impl Client {
         let Some(cfg) = cfg.current() else {
             return;
         };
+        self.http_port = cfg.http_port;
         match Attempt::start(cfg) {
             Ok(a) => {
                 self.watch = Some(cx.watch(a.signal.as_raw_fd()));
@@ -357,6 +391,7 @@ impl Client {
             ticks: 0,
             silent_ticks: 0,
             sync_due: false,
+            cancelled: None,
         };
         s.query(Call::Subscribe)?;
         s.sync()?;
@@ -367,6 +402,11 @@ impl Client {
     }
 
     pub fn ready(&mut self, w: Watch, cx: &mut Cx) {
+        if let Some(reply) = self.http.finish(w, cx) {
+            self.http_reply(reply, cx);
+            cx.redraw();
+            return;
+        }
         if self.watch != Some(w) {
             return;
         }
@@ -379,13 +419,17 @@ impl Client {
             }
             self.failed(cx);
         } else if let Some(s) = &mut self.session {
-            if let Err(error) = s.read(&mut self.state, cx, &mut self.refresh) {
-                self.failed(cx);
-                if error.kind() == ErrorKind::FileTooLarge {
-                    // Reopening explicitly retries. Automatic reconnect must not
-                    // trigger an endless cycle of oversized catalogue replies.
-                    self.state.favourites.failed = true;
-                    cx.toast_tone(Tone::Warning, "Kodi reply exceeds 1 MiB");
+            match s.read(&mut self.state, cx, &mut self.refresh) {
+                Ok(Some(req)) => self.load_folder(Call::Directory, req, cx),
+                Ok(None) => {}
+                Err(error) => {
+                    self.failed(cx);
+                    if error.kind() == ErrorKind::FileTooLarge {
+                        // Reopening explicitly retries. Automatic reconnect must not
+                        // trigger an endless cycle of oversized catalogue replies.
+                        self.state.favourites.failed = true;
+                        cx.toast_tone(Tone::Warning, "Kodi reply exceeds 1 MiB");
+                    }
                 }
             }
             if self.state.online {
@@ -406,6 +450,10 @@ impl Client {
             }
         } else if self.timer == Some(t) {
             if let Some(s) = &mut self.session {
+                if self.state.browser.loading.is_some() && self.state.input.is_none() {
+                    self.state.browser.phase = self.state.browser.phase.wrapping_add(27);
+                    cx.redraw();
+                }
                 if s.tick().is_err() {
                     self.failed(cx);
                 }
@@ -437,8 +485,10 @@ impl Client {
         }
     }
 
-    pub fn peer(&self) -> Option<std::net::IpAddr> {
-        Some(self.session.as_ref()?.socket.peer_addr().ok()?.ip())
+    pub fn http_peer(&self) -> Option<std::net::SocketAddr> {
+        let mut addr = self.session.as_ref()?.socket.peer_addr().ok()?;
+        addr.set_port(self.http_port);
+        Some(addr)
     }
 
     pub fn load_favourites(&mut self, cx: &mut Cx) {
@@ -448,19 +498,113 @@ impl Client {
         }
     }
 
-    pub fn launch(&mut self, cx: &mut Cx) -> bool {
-        let Some(item) = self.state.favourites.selected() else {
+    pub fn http_port_changed(&mut self, port: u16, cx: &mut Cx) {
+        self.http.clear(cx);
+        self.user_action();
+        self.http_port = port;
+    }
+
+    pub fn manual_text(&mut self) {
+        self.user_action();
+        self.state.input = Some(Input::manual());
+    }
+
+    fn user_action(&mut self) {
+        if let Some(s) = &mut self.session {
+            s.cancelled = None;
+        }
+    }
+
+    fn post(&mut self, call: Call, req: Value, cx: &mut Cx) -> bool {
+        self.user_action();
+        let Some(addr) = self.http_peer().filter(|_| self.state.online) else {
+            offline(cx);
             return false;
         };
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.pending.iter().any(|p| p.call == Call::Launch))
-        {
-            cx.toast("Already opening a favourite");
+        if self.http.start(addr, call, req, cx).is_err() {
+            cx.toast("HTTP busy. Try again later");
             return false;
         }
-        self.command(Call::Launch, item.request(), cx)
+        true
+    }
+
+    fn http_reply(&mut self, reply: http::Reply, cx: &mut Cx) {
+        if reply.call == Call::Directory {
+            match reply.result {
+                Ok(v) => {
+                    self.state.browser.reply(&v);
+                }
+                Err(e) => self.state.browser.fail(e.message()),
+            }
+            return;
+        }
+        match (reply.result, reply.fallback) {
+            (Err(http::Error::NoConnection), Some(req)) => {
+                self.command(Call::Launch, req, cx);
+            }
+            (Err(e), _) => cx.toast_tone(Tone::Warning, e.message()),
+            (Ok(Value::Null), _) => cx.toast_tone(Tone::Warning, "Cannot open item. Check add-on"),
+            (Ok(_), _) => schedule(&mut self.refresh, cx),
+        }
+    }
+
+    pub fn load_folder(&mut self, call: Call, req: Value, cx: &mut Cx) {
+        let started = if call == Call::Directory {
+            self.post(call, req, cx)
+        } else {
+            self.command(call, req, cx)
+        };
+        if !started {
+            self.state.browser.fail(if self.state.online {
+                "Kodi busy. Go back and retry"
+            } else {
+                "Offline. Go back and retry"
+            });
+        }
+    }
+
+    pub fn cancel_folder(&mut self, cx: &mut Cx) {
+        self.state.browser.loading = None;
+        if let Some(session) = &mut self.session {
+            session.pending.retain(|p| p.call != Call::Addons);
+            session.cancelled = self.http.cancel_folder(cx);
+        }
+        if self
+            .state
+            .input
+            .take()
+            .is_some_and(|i| i.active(&self.state.gui))
+        {
+            self.command(
+                Call::Press(KeyAction::Back),
+                rpc("Input.Back", serde_json::json!({})),
+                cx,
+            );
+        }
+    }
+
+    pub fn launch(&mut self, call: Call, request: Value, cx: &mut Cx) -> bool {
+        if self.http.launching()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.pending.iter().any(|p| p.call.launch()))
+        {
+            cx.toast(if call == Call::Launch {
+                "Already opening a favourite"
+            } else {
+                "Already opening an item"
+            });
+            return false;
+        }
+        if request["params"]["item"]["file"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("plugin://"))
+        {
+            self.post(call, request, cx)
+        } else {
+            self.command(call, request, cx)
+        }
     }
 
     pub fn submit(&mut self, cx: &mut Cx) {
@@ -489,6 +633,7 @@ impl Client {
             cx.toast("Kodi busy. Command dropped");
             return false;
         }
+        s.cancelled = None;
         if s.send(call, v).is_err() {
             self.failed(cx);
             offline(cx);

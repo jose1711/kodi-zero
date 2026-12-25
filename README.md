@@ -11,18 +11,17 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.3.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.4.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
-Kodi Zero sends commands and text, including passwords, over plain TCP.
+The remote uses unencrypted TCP and HTTP. Typed text may include passwords.
 
 Open Kodi Zero, type the Kodi host name or IP address and press Enter.
 Tab cycles through host, TCP port (9090) and seek step (10 seconds, range
 1–600). Settings live in `~/.local/share/kodi-zero/settings.json`.
 Later launches connect directly to the last selected Kodi. The first save
 upgrades 0.1.0 and 0.2.0 settings automatically. Offline commands are discarded.
-While Kodi is busy, polling waits for pending replies. The remote reconnects
-after about 10 seconds of silence while awaiting a reply. A slow add-on
-gets up to 90 seconds of silence during a favourite launch.
+The remote reconnects after about 10 seconds of silence while waiting for
+a TCP reply. HTTP requests have separate time limits.
 
 ## Multiple Kodi instances
 
@@ -36,8 +35,40 @@ Press **W** to switch, even offline. With two connections it toggles them.
 With three or more, choose with F/X and Enter. The check marks the current
 Kodi. Its name appears in the top bar when several connections are saved.
 Switching discards the old draft, pending requests and held keys. While
-typing, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
+editing a remote text draft, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
 keeps the draft.
+
+## Video add-ons and YouTube
+
+For folders and YouTube search, enable remote control via HTTP in Kodi.
+Check the HTTP port under **P → Enter → HTTP** (default 8080). The app
+requires access without HTTP authentication. Use this only on a trusted
+network. Basic remote controls work without the web server.
+
+Press **E** to browse enabled video plug-ins. YouTube comes first when
+available. Type to filter the current list, use Fn+F/X or Up/Down to move,
+and press Enter to open a folder or play a video. Esc restores the parent
+list with its filter and selection. At the root, Esc returns to the remote.
+After playback starts, E resumes where you left off. Switching Kodi clears
+the history. It holds up to 12 levels and about 4 MiB of list data.
+Long selected titles wrap beside the list, below the preview when present.
+
+Press **Q** on the remote to search YouTube. Enter submits the query to
+Kodi's YouTube add-on. Esc discards it. In the results, typing filters the
+current list locally. A warning triangle marks YouTube actions such as
+signing out. These require a second Enter to confirm.
+
+Folders and `plugin://` launches use HTTP so the TCP channel stays free
+for shortcuts, text and notifications. Replies need a Content-Length header
+and may take up to 90 seconds. Esc stops waiting for a folder. Kodi may
+still finish the request, but the remote ignores its reply. Up to four HTTP
+RPCs can run at once, including cancelled requests still finishing.
+
+If the add-on opens a keyboard on the TV, type on the remote and press
+Enter to continue the same request. Esc also closes that keyboard. Kodi
+does not identify the source of a keyboard notification. After Esc the
+remote dismisses one late prompt only while that folder is still pending
+and no other command has intervened.
 
 ## Favourites and artwork
 
@@ -45,7 +76,9 @@ Press **R** and type any words from a title, in any order. Case and Slovak
 accents are ignored. F and X type letters here. Use Fn+F/X or Up/Down
 to select a row, Enter to play a file or open a folder, and Esc to return.
 The list refreshes on each visit and stays in memory until you switch Kodi.
-The maximum JSON reply is 1 MiB. Launches are never retried automatically.
+The maximum JSON reply is 1 MiB. A plug-in favourite can still launch via
+TCP if the HTTP connection could not be established. Once connected, even
+a missing reply or an HTTP error never triggers a second launch.
 
 Previews and video covers use Kodi's optional HTTP server. Set its port
 under P → Enter → HTTP (default 8080). If the server requires a password
@@ -67,6 +100,7 @@ its own executable and holds at most eight small previews in RAM.
 | N / D / A | Next subtitle / subtitles off / next audio track |
 | Y / U | Decrease / increase subtitle delay during video |
 | G | Open Kodi subtitle search during video |
+| E / Q | Browse video add-ons / search YouTube |
 | R | Search favourites |
 | T | Type text |
 | W / P | Switch Kodi / manage connections and seek step |
@@ -103,5 +137,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.3.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.4.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

@@ -17,7 +17,10 @@ impl Frames {
             if self.depth == 0 && b.is_ascii_whitespace() {
                 continue;
             }
-            if self.bytes.len() >= LIMIT || (self.depth == 0 && b != b'{') {
+            if self.depth == 0 && b != b'{' {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            if self.bytes.len() >= LIMIT {
                 return Err(ErrorKind::FileTooLarge.into());
             }
             self.bytes.push(b);
@@ -74,6 +77,8 @@ pub enum KeyAction {
     Settings,
     Switch,
     Browse,
+    Addons,
+    Youtube,
     Earlier,
     Later,
     Download,
@@ -94,6 +99,9 @@ pub enum Call {
     Subscribe,
     Favourites,
     Launch,
+    OpenFile,
+    Addons,
+    Directory,
     Gui,
     Players,
     Item(u8),
@@ -191,7 +199,7 @@ pub fn route(
                 json!({"window":"subtitlesearch"}),
             ))
         }
-        Text | Settings | Switch | Browse => return None,
+        Text | Settings | Switch | Browse | Addons | Youtube => return None,
     };
     Some(rpc(input, json!({})))
 }
@@ -207,6 +215,10 @@ pub fn rpc(method: &str, params: Value) -> Value {
 impl Call {
     pub fn repeats(self) -> bool {
         matches!(self, Self::Press(k) if k.repeats())
+    }
+
+    pub fn launch(self) -> bool {
+        matches!(self, Self::Launch | Self::OpenFile)
     }
 
     pub fn query(self) -> Value {
@@ -232,7 +244,13 @@ impl Call {
                 "Favourites.GetFavourites",
                 json!({"properties":["window","path","thumbnail","windowparameter"]}),
             ),
-            Self::Launch | Self::Press(_) | Self::Text => Value::Null,
+            Self::Addons => rpc(
+                "Addons.GetAddons",
+                json!({"type":"xbmc.addon.video","properties":["name","enabled"]}),
+            ),
+            Self::Launch | Self::OpenFile | Self::Directory | Self::Press(_) | Self::Text => {
+                Value::Null
+            }
         }
     }
 }
@@ -251,6 +269,11 @@ mod tests {
             f.feed(&data.as_bytes()[i..], &mut out).unwrap();
             assert_eq!(out, [a.clone(), json!({}), a.clone()]);
         }
+    }
+    #[test]
+    fn garbage_is_not_an_oversized_reply() {
+        let err = Frames::default().feed(b"  HTTP", &mut vec![]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidData);
     }
     #[test]
     fn invalid_or_unbounded_frames_fail_closed() {

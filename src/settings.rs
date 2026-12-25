@@ -13,6 +13,7 @@ pub enum Panel {
     #[default]
     Remote,
     Favourites,
+    Addons,
     Switch(List),
     Manage(List),
     Edit(Box<Editor>),
@@ -106,6 +107,9 @@ impl Remote {
             || self.config.current().map(|k| k.http_port) != next.current().map(|k| k.http_port)
         {
             self.art.clear(cx);
+            if let Some(k) = next.current() {
+                self.client.http_port_changed(k.http_port, cx);
+            }
         }
         self.config = next;
         cx.reset_interaction();
@@ -247,7 +251,7 @@ impl Remote {
                     }
                 }
             }
-            Panel::Remote | Panel::Favourites => {}
+            Panel::Remote | Panel::Favourites | Panel::Addons => {}
         }
     }
 

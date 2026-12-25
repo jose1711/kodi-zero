@@ -45,7 +45,8 @@ fn large_split_favourites_type_while_loading_and_slow_launch() {
         open["params"],
         json!({"item":{"file":"https://example.invalid/fox"}})
     );
-    f.ui.wait(16000).keys("h");
+    p.keep_alive(&mut f.ui, 16);
+    f.ui.keys("h");
     assert_eq!(f.ui.status().as_deref(), Some("Online"));
     p.answer("Input.Home", json!("OK"));
     f.ui.pump(20).keys("r\nenter");
@@ -78,7 +79,7 @@ fn cached_selection_survives_reorder_and_window_failure_is_private() {
     let req = p.recv("GUI.ActivateWindow");
     assert_eq!(
         req["params"],
-        json!({"window":"videos","parameters":["plugin://demo/films"]})
+        json!({"window":"videos","parameters":["plugin://demo/films","return"]})
     );
     p.write(
         json!({"id":req["id"],"error":{"message":"plugin://private:secret@demo"}})
@@ -175,7 +176,7 @@ fn subtitle_shortcuts_require_video_and_throttle_delay() {
     );
 }
 
-struct Web(TcpListener);
+pub(super) struct Web(pub(super) TcpListener);
 impl Web {
     fn new() -> (Fake, Hosts, Peer, Self) {
         let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -185,7 +186,7 @@ impl Web {
         let p = f.connect();
         (f, hosts, p, Self(web))
     }
-    fn request(&self, expected: &str) -> TcpStream {
+    fn accept(&self) -> (String, BufReader<TcpStream>) {
         let start = Instant::now();
         let socket = loop {
             if let Ok((s, _)) = self.0.accept() {
@@ -205,12 +206,46 @@ impl Web {
         while !header.ends_with("\r\n\r\n") {
             assert_ne!(reader.read_line(&mut header).unwrap(), 0);
         }
+        (header, reader)
+    }
+    pub(super) fn post(&self, method: &str) -> (Value, TcpStream) {
+        use std::io::Read;
+        let (header, mut reader) = self.accept();
+        assert!(header.starts_with("POST /jsonrpc HTTP/1.1\r\n"));
+        assert!(header.contains("Content-Type: application/json\r\n"));
+        assert!(header.contains(&format!("Host: {}\r\n", self.0.local_addr().unwrap())));
+        let len = header
+            .lines()
+            .find_map(|s| s.strip_prefix("Content-Length: "))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut bytes = vec![0; len];
+        reader.read_exact(&mut bytes).unwrap();
+        let req: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(req["jsonrpc"], "2.0");
+        assert_eq!(req["method"], method);
+        assert!(req["id"].is_u64());
+        (req, reader.into_inner())
+    }
+    pub(super) fn answer(&self, method: &str, result: Value) -> Value {
+        let (req, stream) = self.post(method);
+        respond(
+            stream,
+            json!({"id":req["id"],"result":result})
+                .to_string()
+                .as_bytes(),
+        );
+        req["params"].clone()
+    }
+    fn request(&self, expected: &str) -> TcpStream {
+        let (header, reader) = self.accept();
         assert!(header.starts_with("GET /image/image%3A%2F%2F"));
         assert!(header.contains(expected));
         reader.into_inner()
     }
 }
-fn respond(mut stream: TcpStream, bytes: &[u8]) {
+pub(super) fn respond(mut stream: TcpStream, bytes: &[u8]) {
     write!(
         stream,
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -343,4 +378,36 @@ fn cached_image_reappears_without_a_second_http_request() {
     f.ui.keys("down\nup").wait(200).pump(20);
     assert!(body(&mut f.ui) == painted);
     assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn addon_list_uses_thumbnail_cache_and_preserves_selection() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("q\ntype tatry\nenter");
+    p.answer(
+        "Addons.GetAddons",
+        json!({"addons":[{"addonid":"plugin.video.youtube","name":"YouTube","enabled":true}]}),
+    );
+    f.ui.pump(20);
+    web.answer("Files.GetDirectory",json!({"files":[
+        {"filetype":"directory","label":"Playlisty","file":"plugin://plugin.video.youtube/lists/"},
+        {"filetype":"file","label":"Na hrebeni Tatier – zimný prechod cez dolinu a návrat po západe slnka s Ľubošom","file":"plugin://plugin.video.youtube/play/?video_id=top","thumbnail":"image://ridge/"},
+        {"filetype":"file","label":"Zima v horách","file":"plugin://plugin.video.youtube/play/?video_id=snow"},
+        {"filetype":"directory","label":"Kanály","file":"plugin://plugin.video.youtube/channels/"},
+        {"filetype":"file","label":"Štrbské pleso z výšky – čo všetko uvidíte na chodníku pred príchodom prvých lúčov ranného slnka?","file":"plugin://plugin.video.youtube/play/?video_id=lake","thumbnail":"image://ridge/"}
+    ]}));
+    f.ui.pump(15).keys("down").wait(170);
+    let before = body(&mut f.ui);
+    respond(web.request("ridge%2F HTTP"), WIDE);
+    wait_change(&mut f.ui, &before);
+    screen(&mut f.ui, "youtube-preview");
+    f.ui.keys("up\nup").wait(180).pump(20);
+    screen(&mut f.ui, "youtube-long");
+    f.ui.keys("down\ndown").wait(180).pump(20);
+    assert!(web.0.accept().is_err());
+    f.ui.keys("enter");
+    assert_eq!(
+        web.post("Player.Open").0["params"]["item"]["file"],
+        "plugin://plugin.video.youtube/play/?video_id=top"
+    );
 }

@@ -1,9 +1,11 @@
 mod art;
+mod browser;
 mod decode;
 mod favourites;
 pub use decode::decode_art;
 mod client;
 mod config;
+mod http;
 mod palette;
 mod protocol;
 mod settings;
@@ -15,7 +17,6 @@ use config::Config;
 use gh0st_app::prelude::*;
 use protocol::KeyAction::{self, *};
 use settings::Panel;
-use state::Input;
 use std::path::PathBuf;
 
 // One definition for the keyboard, SDK Help and menu.
@@ -37,6 +38,8 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Quieter, "v", "Volume down"),
     (Louder, "b", "Volume up"),
     (Mute, "m", "Mute or unmute"),
+    (Addons, "e", "Video add-ons"),
+    (Youtube, "q", "Search YouTube"),
     (Browse, "r", "Favourites"),
     (Earlier, "y", "Subtitle delay -"),
     (Later, "u", "Subtitle delay +"),
@@ -84,6 +87,11 @@ impl Remote {
     fn update_art(&mut self, cx: &mut Cx) {
         let state = &self.client.state;
         let urls: &[String] = match self.panel {
+            Panel::Addons if state.input.is_none() => state
+                .browser
+                .visible()
+                .and_then(|list| list.selected())
+                .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
             Panel::Favourites => state
                 .favourites
                 .selected()
@@ -96,10 +104,7 @@ impl Remote {
             _ => &[],
         };
         let addr = if state.online && !urls.is_empty() {
-            self.client
-                .peer()
-                .zip(self.config.current())
-                .map(|(ip, k)| std::net::SocketAddr::new(ip, k.http_port))
+            self.client.http_peer()
         } else {
             None
         };
@@ -114,9 +119,18 @@ impl Remote {
         }
     }
 
+    fn waiting_folder(&self) -> bool {
+        matches!(self.panel, Panel::Addons)
+            && self.client.state.browser.loading.is_some()
+            && self.client.state.input.is_none()
+    }
+
     fn editing(&self) -> bool {
         matches!(self.panel, Panel::Edit(_) | Panel::Favourites)
-            || (matches!(self.panel, Panel::Remote) && self.client.state.input.is_some())
+            || (matches!(self.panel, Panel::Addons)
+                && self.client.state.browser.visible().is_some())
+            || (matches!(self.panel, Panel::Remote | Panel::Addons)
+                && self.client.state.input.is_some())
     }
 
     fn connect(&mut self, cx: &mut Cx) {
@@ -136,6 +150,8 @@ impl Page for Remote {
             .filter(|_| self.config.instances.len() > 1)
         {
             active.label()
+        } else if matches!(self.panel, Panel::Addons) {
+            self.client.state.browser.title()
         } else if matches!(self.panel, Panel::Favourites) {
             "Favourites"
         } else if !matches!(self.panel, Panel::Remote) {
@@ -152,7 +168,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        "Keys and text go to Kodi over plain TCP. Use a trusted network. R searches favourites. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. W switches Kodi. P manages connections. In full-screen video arrows seek."
+        "Keys and text go to Kodi over plain TCP. Use a trusted network. E browses video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. W switches Kodi. P manages connections. In full-screen video arrows seek."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -243,12 +259,30 @@ impl Page for Remote {
         if !self.can_back() {
             return true;
         }
-        self.close_panel(cx);
+        if matches!(self.panel, Panel::Addons) {
+            self.browser_back(cx);
+        } else {
+            self.close_panel(cx);
+        }
         self.update_art(cx);
         false
     }
 
     fn bars(&self) -> Bars {
+        if matches!(self.panel, Panel::Addons) && self.client.state.input.is_none() {
+            let bars = Bars::top().no_menu();
+            if let Some(list) = self.client.state.browser.visible() {
+                return bars.search(&list.search);
+            }
+            return bars.hints([(
+                "Esc",
+                if self.waiting_folder() {
+                    "cancel"
+                } else {
+                    "back"
+                },
+            )]);
+        }
         if matches!(self.panel, Panel::Favourites) {
             Bars::top()
                 .no_menu()
@@ -273,6 +307,7 @@ impl Page for Remote {
     fn commands(&self, c: &mut Commands) {
         match self.panel {
             Panel::Manage(_) => return self.management_commands(c),
+            Panel::Addons if self.waiting_folder() && self.typing_guard.is_none() => {}
             Panel::Remote if self.typing_guard.is_none() => {}
             _ => return,
         }
@@ -291,10 +326,16 @@ impl Page for Remote {
             if key.repeats() {
                 cmd = cmd.repeats();
             }
+            if self.waiting_folder() {
+                if !matches!(key, Select | Text | Browse | Addons | Youtube | Settings) {
+                    c.add(cmd.keys_only());
+                }
+                continue;
+            }
             c.add(match key {
                 Text => cmd.opens().chip(5, "keyboard", "Text"),
                 Home => cmd.chip(6, "house", "Home"),
-                Settings | Switch | Browse | Download => cmd.opens(),
+                Settings | Switch | Browse | Download | Addons | Youtube => cmd.opens(),
                 Earlier | Later => cmd,
                 Play if self.client.state.playing() => cmd.chip(7, "pause", "Pause"),
                 Play => cmd.chip(7, "play", "Play"),
@@ -308,7 +349,7 @@ impl Page for Remote {
         if matches!(self.panel, Panel::Manage(_)) {
             return self.manage(id, cx);
         }
-        if !matches!(self.panel, Panel::Remote)
+        if (!matches!(self.panel, Panel::Remote) && !self.waiting_folder())
             || self.typing_guard.is_some()
             || (self.editing() && id != Switch as u32)
         {
@@ -318,30 +359,49 @@ impl Page for Remote {
             return;
         };
         match key {
+            Addons => self.addons(None, cx),
+            Youtube => self.youtube(cx),
             Browse => {
                 self.panel = Panel::Favourites;
                 self.client.state.favourites.open();
                 self.client.load_favourites(cx);
             }
             Settings => self.setup(),
-            Switch => self.switch(cx),
-            Text => self.client.state.input = Some(Input::manual()),
+            Switch => {
+                if self.waiting_folder() && self.config.instances.len() > 1 {
+                    self.client.cancel_folder(cx);
+                    self.panel = Panel::Remote;
+                }
+                self.switch(cx)
+            }
+            Text => self.client.manual_text(),
             _ => self.client.press(key, self.config.step, cx),
         }
         self.update_art(cx);
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
-        self.settings_answer(id, answer, cx);
+        if matches!(self.panel, Panel::Manage(_)) {
+            self.settings_answer(id, answer, cx);
+        } else {
+            self.browser_answer(id, answer, cx);
+        }
     }
 
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.typing_guard.is_some() {
             self.guard(cx);
+        } else if matches!(self.panel, Panel::Addons) {
+            self.browser_key(key, cx);
         } else if matches!(self.panel, Panel::Favourites) {
-            if self.client.state.favourites.key(key) && self.client.launch(cx) {
-                self.close_panel(cx);
-                cx.toast("Opening favourite…");
+            let fav = &mut self.client.state.favourites;
+            if fav.key(key) {
+                let Some(entry) = fav.selected() else { return };
+                let request = entry.request();
+                if self.client.launch(protocol::Call::Launch, request, cx) {
+                    self.close_panel(cx);
+                    cx.toast("Opening favourite…");
+                }
             }
         } else if !matches!(self.panel, Panel::Remote) {
             self.settings_key(key, cx);

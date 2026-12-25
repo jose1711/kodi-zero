@@ -144,11 +144,101 @@ fn favourites(app: &Remote, ui: &mut Ui) {
         });
         return;
     }
+    catalogue(app, ui, fav, None);
+}
+
+fn catalogue(app: &Remote, ui: &mut Ui, fav: &crate::favourites::Catalogue, youtube: Option<bool>) {
     let rows: Vec<_> = fav
         .rows()
-        .map(|f| Row::text(&f.title).icon(if f.folder() { "folder" } else { "play" }))
+        .map(|f| {
+            let icon = if f.folder() {
+                "folder"
+            } else if youtube.is_some_and(|yt| f.confirm(yt)) {
+                "triangle-alert"
+            } else {
+                "play"
+            };
+            let row = Row::text(&f.title).icon(icon);
+            if youtube.is_some() {
+                row.plain()
+            } else {
+                row
+            }
+        })
         .collect();
-    beside_art(app, ui, 0, |ui| ui.list(&fav.list, &rows));
+    let r = ui.area();
+    let t = *ui.theme();
+    let image = app.art.image();
+    let title = fav.selected().map_or("", |item| item.title.as_str());
+    let label_width = r.w
+        - image.map_or(0, |img| img.w + t.m.margin)
+        - 2 * t.m.margin
+        - t.m.scrollbar_w
+        - t.m.row_icon
+        - 18;
+    if t.f.body_bold.measure(title) <= label_width {
+        return beside_art(app, ui, 0, |ui| ui.list(&fav.list, &rows));
+    }
+
+    // Keep the full height of the list. The static caption also works with
+    // system animations disabled and when Kodi has no thumbnail.
+    let width = r.w / 2 - t.m.margin;
+    let x = r.x + r.w - width - t.m.margin;
+    ui.region(Rect::new(r.x, r.y, x - r.x, r.h), |ui| {
+        ui.list(&fav.list, &rows)
+    });
+    let font = t.f.small;
+    let pitch = font.cap() + 5;
+    let art_h = image.map_or(0, |img| img.h + 4);
+    let count = ((r.h - art_h - 4) / pitch).max(1) as usize;
+    let mut lines: Vec<_> = font
+        .wrap(title, width)
+        .iter()
+        .flat_map(|line| font.wrap_chars(line, width))
+        .take(count + 1)
+        .collect();
+    if lines.len() > count {
+        lines.truncate(count);
+        lines[count - 1].push('…');
+    }
+    let mut y = r.y + (r.h - art_h - lines.len() as i32 * pitch) / 2;
+    if let Some(img) = image {
+        ui.canvas().image(x + (width - img.w) / 2, y, img);
+        y += art_h;
+    }
+    for line in lines {
+        font.draw_elided(
+            ui.canvas(),
+            x,
+            y + (pitch + font.cap()) / 2,
+            &line,
+            width,
+            t.c.fg,
+        );
+        y += pitch;
+    }
+}
+
+fn addons(app: &Remote, ui: &mut Ui) {
+    let browser = &app.client.state.browser;
+    let t = *ui.theme();
+    if let Some(message) = browser.error {
+        ui.heading("Unavailable");
+        ui.note(message);
+    } else if browser.loading.is_some() {
+        line(ui, t.f.title, t.m.head_h, t.c.fg, browser.title());
+        ui.space(t.m.gap);
+        ui.progress("Loading…", None, browser.phase);
+        ui.note("Remote shortcuts still work");
+    } else if let Some(list) = browser.visible() {
+        if list.selected().is_some() {
+            catalogue(app, ui, list, browser.current().map(|l| l.youtube));
+        } else if !list.empty() {
+            ui.heading("No matches");
+        } else {
+            ui.heading("Empty folder");
+        }
+    }
 }
 
 pub fn draw(app: &Remote, ui: &mut Ui) {
@@ -156,6 +246,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     let t = *ui.theme();
     let cfg = &app.config;
     match &app.panel {
+        Panel::Addons if state.input.is_none() => return addons(app, ui),
         Panel::Favourites => return favourites(app, ui),
         Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
         Panel::Switch(list) => {
@@ -185,7 +276,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             ui.note(&format!("Enter to edit   ·   Seek step {} s", cfg.step));
             return ui.list(list, &rows);
         }
-        Panel::Remote => {}
+        Panel::Remote | Panel::Addons => {}
     }
     let Some(active) = cfg.current() else { return };
     if let Some(input) = &state.input {

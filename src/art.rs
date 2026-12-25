@@ -2,7 +2,7 @@ use gh0st_app::{gfx::Image, Cx, Timer, Watch};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -14,9 +14,8 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-pub const MAX_BYTES: usize = 1024 * 1024;
+pub use crate::http::MAX_BYTES;
 pub const SIZE: usize = 84;
-const HEADER: usize = 8192;
 
 pub fn covers(item: &Value) -> Vec<String> {
     let art = &item["art"];
@@ -41,7 +40,7 @@ fn usable(url: &str) -> bool {
     !url.is_empty() && url.len() <= 4096 && !url.starts_with("image://Default")
 }
 
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     use std::fmt::Write;
     let mut out = String::new();
     for b in s.bytes() {
@@ -66,59 +65,7 @@ fn image_path(url: &str) -> String {
 // Only talk to the already-connected Kodi peer. No DNS, redirects or
 // direct access to a URL supplied by an add-on.
 fn fetch(addr: SocketAddr, url: &str, deadline: Instant) -> Option<Vec<u8>> {
-    let left = || deadline.checked_duration_since(Instant::now());
-    let mut stream = TcpStream::connect_timeout(&addr, left()?).ok()?;
-    stream.set_write_timeout(Some(left()?)).ok()?;
-    let request = format!(
-        "GET {} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n",
-        image_path(url)
-    );
-    stream.write_all(request.as_bytes()).ok()?;
-    let mut data = Vec::new();
-    let mut buf = [0; 8192];
-    let mut body = None;
-    loop {
-        stream.set_read_timeout(Some(left()?)).ok()?;
-        let n = stream.read(&mut buf).ok()?;
-        if n == 0 {
-            return None;
-        }
-        let start = data.len().saturating_sub(3);
-        data.extend_from_slice(&buf[..n]);
-        if body.is_none() {
-            if let Some(end) = data[start..].windows(4).position(|w| w == b"\r\n\r\n") {
-                let end = start + end;
-                if end > HEADER {
-                    return None;
-                }
-                let mut lines = std::str::from_utf8(&data[..end]).ok()?.lines();
-                if lines.next()?.split_whitespace().nth(1)? != "200" {
-                    return None;
-                }
-                let mut len = None;
-                for line in lines {
-                    let (key, value) = line.split_once(':')?;
-                    if key.eq_ignore_ascii_case("transfer-encoding") {
-                        return None;
-                    }
-                    if key.eq_ignore_ascii_case("content-length") {
-                        if len.is_some() {
-                            return None;
-                        }
-                        len = Some(value.trim().parse::<usize>().ok()?);
-                    }
-                }
-                body = Some((end + 4, len.filter(|n| (1..=MAX_BYTES).contains(n))?));
-            } else if data.len() > HEADER {
-                return None;
-            }
-        }
-        if let Some((offset, len)) = body {
-            if data.len() >= offset + len {
-                return Some(data[offset..offset + len].to_vec());
-            }
-        }
-    }
+    crate::http::get(addr, &image_path(url), deadline).ok()
 }
 
 // A decoder panic must not abort the remote. Use the same executable in

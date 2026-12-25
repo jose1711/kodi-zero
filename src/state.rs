@@ -237,7 +237,8 @@ impl Input {
 
 #[derive(Default)]
 pub struct State {
-    pub favourites: crate::favourites::Favourites,
+    pub favourites: crate::favourites::Catalogue,
+    pub browser: crate::browser::Browser,
     pub online: bool,
     pub gui: Gui,
     pub player: Option<Playback>,

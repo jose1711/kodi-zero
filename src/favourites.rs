@@ -31,18 +31,19 @@ fn fold(text: &str) -> String {
 // Never format a target for display, even on an RPC error.
 #[derive(PartialEq)]
 enum Target {
+    Directory(String),
     File(String),
     Window(String, String),
 }
 
-pub struct Favourite {
+pub struct Entry {
     pub title: String,
     pub thumbnail: String,
     folded: String,
     target: Target,
 }
 
-impl Favourite {
+impl Entry {
     fn parse(v: &Value) -> Option<Self> {
         let target = match v["type"].as_str()? {
             "media" => Target::File(v["path"].as_str().filter(|s| !s.is_empty())?.into()),
@@ -52,29 +53,93 @@ impl Favourite {
             ),
             _ => return None,
         };
-        let mut title = label(&v["title"]);
-        if title.is_empty() || matches!(&target, Target::File(path) if path == &title) {
+        Some(Self::new(label(&v["title"]), v, target))
+    }
+
+    fn new(mut title: String, v: &Value, target: Target) -> Self {
+        if title.is_empty()
+            || matches!(&target, Target::File(path) | Target::Directory(path) if path == &title)
+        {
             title = "Untitled".into();
         }
-        Some(Self {
+        Self {
             folded: fold(&title),
             title,
             target,
             thumbnail: v["thumbnail"].as_str().unwrap_or_default().into(),
-        })
+        }
+    }
+
+    pub fn addon(v: &Value) -> Option<Self> {
+        let id = v["addonid"].as_str()?;
+        if v["enabled"] != true
+            || !id.starts_with("plugin.video.")
+            || id.len() <= "plugin.video.".len()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return None;
+        }
+        let mut name = label(&v["name"]);
+        if name.is_empty() {
+            name = id.into();
+        }
+        Some(Self::new(
+            name,
+            v,
+            Target::Directory(format!("plugin://{id}/")),
+        ))
+    }
+
+    pub fn file(v: &Value) -> Option<Self> {
+        let file = v["file"].as_str().filter(|s| !s.is_empty())?;
+        let target = match v["filetype"].as_str()? {
+            "directory" => Target::Directory(file.into()),
+            "file" => Target::File(file.into()),
+            _ => return None,
+        };
+        // An add-on may copy the raw path to the label. Check before
+        // truncating or stripping markup, including paths without a scheme.
+        let title = if v["label"]
+            .as_str()
+            .is_some_and(|s| s == file || (file.contains('/') && s.contains(file)))
+        {
+            String::new()
+        } else {
+            label(&v["label"])
+        };
+        Some(Self::new(title, v, target))
+    }
+
+    pub fn youtube(&self) -> bool {
+        matches!(&self.target, Target::Directory(path) | Target::File(path) if path.starts_with("plugin://plugin.video.youtube/"))
+    }
+
+    pub fn confirm(&self, youtube: bool) -> bool {
+        matches!(&self.target, Target::File(path) if (youtube || self.youtube()) && !path.starts_with("plugin://plugin.video.youtube/play/"))
+    }
+
+    fn bytes(&self) -> usize {
+        let target = match &self.target {
+            Target::File(path) | Target::Directory(path) => path.capacity(),
+            Target::Window(a, b) => a.capacity() + b.capacity(),
+        };
+        target + self.title.capacity() + self.thumbnail.capacity() + self.folded.capacity()
     }
 
     pub fn folder(&self) -> bool {
-        matches!(self.target, Target::Window(..))
+        matches!(self.target, Target::Window(..) | Target::Directory(_))
     }
 
     pub fn request(&self) -> Value {
         match &self.target {
+            Target::Directory(path) => directory(path),
             Target::File(path) => rpc("Player.Open", json!({"item":{"file":path}})),
             Target::Window(window, param) => {
                 let mut args = json!({"window":window});
                 if !param.is_empty() {
-                    args["parameters"] = json!([param]);
+                    args["parameters"] = json!([param, "return"]);
                 }
                 rpc("GUI.ActivateWindow", args)
             }
@@ -82,9 +147,16 @@ impl Favourite {
     }
 }
 
+pub fn directory(path: &str) -> Value {
+    rpc(
+        "Files.GetDirectory",
+        json!({"directory":path,"media":"video","properties":["thumbnail","duration"]}),
+    )
+}
+
 #[derive(Default)]
-pub struct Favourites {
-    items: Vec<Favourite>,
+pub struct Catalogue {
+    items: Vec<Entry>,
     visible: Vec<usize>,
     pub list: List,
     pub search: Search,
@@ -92,7 +164,22 @@ pub struct Favourites {
     pub failed: bool,
 }
 
-impl Favourites {
+impl Catalogue {
+    pub fn from_items(items: Vec<Entry>) -> Self {
+        let mut result = Self {
+            items,
+            ..Default::default()
+        };
+        result.open();
+        result
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.items.capacity() * std::mem::size_of::<Entry>()
+            + self.items.len() * std::mem::size_of::<usize>()
+            + self.items.iter().map(Entry::bytes).sum::<usize>()
+    }
+
     pub fn open(&mut self) {
         let selected = self.visible.get(self.list.selected()).copied().unwrap_or(0);
         self.failed = false;
@@ -108,7 +195,7 @@ impl Favourites {
             return;
         };
         self.failed = false;
-        let items: Vec<_> = rows.iter().filter_map(Favourite::parse).collect();
+        let items: Vec<_> = rows.iter().filter_map(Entry::parse).collect();
         let pos = self.list.selected();
         let keep = self.selected().and_then(|old| {
             items
@@ -138,15 +225,19 @@ impl Favourites {
         self.list.set_len(self.visible.len());
     }
 
-    pub fn rows(&self) -> impl Iterator<Item = &Favourite> {
+    pub fn rows(&self) -> impl Iterator<Item = &Entry> {
         self.visible.iter().map(|&i| &self.items[i])
+    }
+
+    pub fn has_youtube(&self) -> bool {
+        self.items.iter().any(Entry::youtube)
     }
 
     pub fn empty(&self) -> bool {
         self.items.is_empty()
     }
 
-    pub fn selected(&self) -> Option<&Favourite> {
+    pub fn selected(&self) -> Option<&Entry> {
         self.items.get(*self.visible.get(self.list.selected())?)
     }
 
@@ -166,7 +257,7 @@ mod tests {
     use super::*;
     #[test]
     fn search_folds_words_and_keeps_distinct_targets_on_refresh() {
-        let mut f = Favourites::default();
+        let mut f = Catalogue::default();
         let data = json!({"favourites":[
             {"type":"media","title":"  [B][COLOR=lime][I]Čierny[/I][/COLOR] [LIGHT]kôň[/LIGHT][/B] [AD]","path":"plugin://a"},
             {"type":"media","title":"Čierny kôň [AD]","path":"plugin://b"},
@@ -192,7 +283,7 @@ mod tests {
 
     #[test]
     fn malformed_entries_and_credentials_are_not_labels() {
-        let mut f = Favourites::default();
+        let mut f = Catalogue::default();
         f.update(
             &json!({"favourites":[null,{"type":"media","title":"No file"},
             {"type":"media","title":"[B][/B]","path":"https://user:secret@example.invalid/v"},
