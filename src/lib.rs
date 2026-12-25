@@ -1,5 +1,6 @@
 mod client;
 mod config;
+mod palette;
 mod protocol;
 mod state;
 mod ui;
@@ -111,6 +112,10 @@ impl Remote {
 }
 
 impl Page for Remote {
+    fn app_palette(&self) -> Option<gh0st_app::gfx::theme::Palette> {
+        Some(palette::KODI)
+    }
+
     fn title(&self) -> &str {
         if self.setup.is_some() {
             "Kodi setup"

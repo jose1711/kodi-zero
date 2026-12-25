@@ -1,0 +1,16 @@
+# The workspace subset required by the unmodified upstream crate manifest.
+[workspace]
+resolver = "3"
+members = ["crates/gh0st-app"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+
+[workspace.dependencies]
+gh0st-core = { git = "https://github.com/therezor/CardPuterZeroOS", rev = "8e5f043" }
+gh0st-dbus = { git = "https://github.com/therezor/CardPuterZeroOS", rev = "8e5f043" }
+gh0st-ui = { git = "https://github.com/therezor/CardPuterZeroOS", rev = "8e5f043" }
+gh0st-keyringd = { git = "https://github.com/therezor/CardPuterZeroOS", rev = "8e5f043" }
+libc = "0.2"

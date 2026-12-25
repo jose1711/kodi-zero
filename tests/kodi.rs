@@ -1,4 +1,4 @@
-use gh0st_app::gfx::theme::PALETTES;
+use gh0st_app::gfx::color::hex;
 use gh0st_app::testing::Driver;
 use gh0st_app::{codes, Target};
 use kodi_zero::Remote;
@@ -126,11 +126,12 @@ impl Peer {
 }
 
 fn screen(d: &mut Driver, name: &str) {
-    for palette in PALETTES {
-        let issues = d.palette(palette.name).lint();
-        assert!(issues.is_empty(), "{name} {} {issues:?}", palette.name);
-    }
-    d.palette("Mint");
+    let issues = d.lint();
+    assert!(issues.is_empty(), "{name} {issues:?}");
+    assert!(
+        d.frame().pixels().contains(&hex("#17b2e7")),
+        "{name} missing Kodi blue"
+    );
     if std::env::var_os("KODI_SHOTS").is_some() {
         let dir = std::path::Path::new("dist/shots");
         fs::create_dir_all(dir).unwrap();
@@ -146,6 +147,7 @@ fn first_run_and_invalid_host() {
     screen(&mut d, "setup");
     d.keys("enter");
     assert_eq!(d.toast(), Some("Enter a host name or IP address"));
+    screen(&mut d, "toast");
     d.keys("type fxc8z\ntab").wait(5000);
     assert!(!d.menu_open());
     assert_eq!(d.idle_wakes(5000), 0);

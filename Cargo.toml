@@ -6,7 +6,7 @@ description = "Kodi remote for the CardputerZero"
 license = "MIT"
 
 [dependencies]
-gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", rev = "8e5f043" }
+gh0st-app = { path = "vendor/crates/gh0st-app" }
 serde_json = "1"
 
 [profile.release]

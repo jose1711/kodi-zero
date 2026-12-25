@@ -119,7 +119,6 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 [[package]]
 name = "gh0st-app"
 version = "1.0.0"
-source = "git+https://github.com/therezor/CardPuterZeroOS?rev=8e5f043#8e5f043e84b17b750606b9b434546901fdc075d0"
 dependencies = [
  "gh0st-core",
  "gh0st-dbus",

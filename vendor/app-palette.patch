@@ -1,0 +1,103 @@
+--- a/crates/gh0st-app/src/page.rs
++++ b/crates/gh0st-app/src/page.rs
+@@ -24,6 +24,11 @@
+     /// The page's name in the top bar.
+     fn title(&self) -> &str;
+ 
++    /// Optional fixed palette for the whole app, read once on its root page.
++    fn app_palette(&self) -> Option<gh0st_ui::theme::Palette> {
++        None
++    }
++
+     /// The page's icon in the top bar, a Lucide name. Empty takes the first
+     /// page's, then the gh0st mark.
+     fn icon(&self) -> &str {
+--- a/crates/gh0st-app/src/runtime.rs
++++ b/crates/gh0st-app/src/runtime.rs
+@@ -336,7 +336,8 @@
+     pointer_down: Option<(Target, Option<u16>)>,
+     /// The button is down: what it pressed, where, and what a drag does.
+     drag: Option<Drag>,
+-    palette: String,
++    // None when the root page supplied an app palette.
++    system_palette: Option<String>,
+     pub dirty: bool,
+     pub quit: bool,
+ }
+@@ -346,8 +347,13 @@
+     /// follow it.
+     pub fn new(page: Box<dyn Page>, config: Option<PathBuf>, size: (i32, i32)) -> Runtime {
+         let mut s = Shared::new(Theme::default(), config);
+-        let palette = s.settings.config().palette_name().unwrap_or("").to_string();
+-        s.theme = Theme::sized(theme::named(Some(&palette)), size.0, size.1);
++        let mut system_palette = None;
++        let palette = page.app_palette().unwrap_or_else(|| {
++            let name = s.settings.config().palette_name().unwrap_or("");
++            system_palette = Some(name.to_string());
++            theme::named(Some(name))
++        });
++        s.theme = Theme::sized(palette, size.0, size.1);
+         let t = s.theme;
+         Runtime {
+             stack: vec![page],
+@@ -403,7 +409,7 @@
+             press_dropped: false,
+             pointer_down: None,
+             drag: None,
+-            palette,
++            system_palette,
+             dirty: true,
+             quit: false,
+         }
+@@ -812,9 +818,12 @@
+ 
+     /// Follows `gh0st.palette`, so a change to it shows at once.
+     pub(crate) fn retheme(&mut self) {
++        let Some(palette) = &mut self.system_palette else {
++            return;
++        };
+         let name = self.s.settings.config().palette_name().unwrap_or("");
+-        if name != self.palette {
+-            self.palette = name.to_string();
++        if name != palette {
++            *palette = name.to_string();
+             let m = self.s.theme.m;
+             self.s.theme = Theme::sized(theme::named(Some(name)), m.width, m.height);
+             self.dirty = true;
+@@ -1427,6 +1436,12 @@
+         self.shell_keys = m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_KEYS);
+         let offered =
+             self.shell_v >= 4 && m.iter().skip(2).any(|w| w == gh0st_core::link::OFFERS_BAR);
++        // The shell cannot paint an app palette. Keep the SDK's local bar,
++        // including its clock and battery updates, and decline the overlay.
++        if offered && self.system_palette.is_none() {
++            send_bar(&self.link, &mut self.bar_sent, None);
++            return;
++        }
+         if offered != self.shell_bar {
+             self.shell_bar = offered;
+             self.bar_sent = None;
+--- a/crates/gh0st-app/src/testing.rs
++++ b/crates/gh0st-app/src/testing.rs
+@@ -106,6 +106,21 @@
+             "gh0st-app-test-{}-{n}/config.json",
+             std::process::id()
+         ));
++        Self::configured(page, opts, home, size, config)
++    }
++
++    /// Start with a pre-populated scratch config instead of an empty file.
++    pub fn with_config(page: impl Page + 'static, config: &std::path::Path) -> Driver {
++        Self::configured(page, Options::default(), None, None, config.to_owned())
++    }
++
++    fn configured(
++        page: impl Page + 'static,
++        opts: Options,
++        home: Option<std::path::PathBuf>,
++        size: Option<(i32, i32)>,
++        config: std::path::PathBuf,
++    ) -> Driver {
+         let notices = config.with_file_name("notify");
+         let home = home.unwrap_or_else(|| config.with_file_name("home"));
+         let mut rt = Runtime::new(

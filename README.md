@@ -5,6 +5,9 @@ Browse the selected Kodi item while a compact playback panel shows the
 title, status, time and progress. Full-screen video and music visualization
 give the whole screen to the current track, episode or channel.
 
+Kodi Zero uses a built-in blue palette and leaves the system theme unchanged.
+See [the SDK patch notes](vendor/README.md) for the local changes.
+
 ## Install
 
 Copy the arm64 package to the device and run
