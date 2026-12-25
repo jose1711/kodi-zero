@@ -237,6 +237,8 @@ impl Input {
 
 #[derive(Default)]
 pub struct State {
+    pub system: Vec<crate::power::System>,
+    pub confirm: Option<crate::power::System>,
     pub favourites: crate::favourites::Catalogue,
     pub browser: crate::browser::Browser,
     pub online: bool,

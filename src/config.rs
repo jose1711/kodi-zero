@@ -1,3 +1,4 @@
+use crate::wake::Mac;
 use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -14,6 +15,7 @@ pub struct Instance {
     pub host: String,
     pub port: u16,
     pub http_port: u16,
+    pub mac: Option<Mac>,
 }
 
 impl Instance {
@@ -50,6 +52,7 @@ impl Instance {
             host: host.into(),
             port,
             http_port: HTTP_PORT,
+            mac: None,
         })
     }
 
@@ -62,6 +65,7 @@ impl Instance {
         if let Some(port) = v["http_port"].as_u64().filter(|n| (1..=65535).contains(n)) {
             item.http_port = port as u16;
         }
+        item.mac = v["mac"].as_str().and_then(Mac::parse);
         Some(item)
     }
 }
@@ -143,7 +147,7 @@ impl Config {
         let items: Vec<_> = self
             .instances
             .iter()
-            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port}))
+            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port,"mac":k.mac.map(Mac::text)}))
             .collect();
         let data = json!({"instances":items,"active":self.active,"step":self.step});
         f.write_all(data.to_string().as_bytes())?;
@@ -236,6 +240,8 @@ mod tests {
             fs::write(&path, value.to_string()).unwrap();
             let mut cfg = Config::load(&path).unwrap();
             assert_eq!(cfg.current().unwrap().http_port, 8080);
+            assert_eq!(cfg.current().unwrap().mac, None);
+            cfg.instances[0].mac = Mac::parse("020000000042");
             cfg.instances[0].http_port = 5432;
             cfg.save(&path).unwrap();
             assert_eq!(Config::load(&path), Some(cfg));

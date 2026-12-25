@@ -14,6 +14,8 @@ pub enum Panel {
     Remote,
     Favourites,
     Addons,
+    Power(List),
+    Timer(List),
     Switch(List),
     Manage(List),
     Edit(Box<Editor>),
@@ -27,7 +29,7 @@ fn list(cfg: &Config, index: usize) -> List {
 }
 
 pub struct Editor {
-    pub fields: [TextField; 4],
+    pub fields: [TextField; 5],
     pub focus: usize,
     pub index: usize,
 }
@@ -41,6 +43,9 @@ impl Editor {
         if let Some(k) = item {
             fields[0].set(&k.host);
             fields[2].set(&k.name);
+            if let Some(mac) = k.mac {
+                fields[4].set(&mac.text());
+            }
         } else if cfg.instances.is_empty() {
             fields[2].set(&cfg.step.to_string());
         }
@@ -52,7 +57,7 @@ impl Editor {
     }
 
     fn candidate(&self, cfg: &Config) -> Result<Config, (usize, &'static str)> {
-        let [host, port, last, http] = &self.fields;
+        let [host, port, last, http, mac] = &self.fields;
         if cfg.instances.is_empty() {
             return Config::parse(host.text(), port.text(), last.text());
         }
@@ -66,8 +71,17 @@ impl Editor {
                 .filter(|&p| p > 0)
                 .ok_or((3, "HTTP port must be 1 to 65535"))?
         };
+        if !mac.text().trim().is_empty() {
+            item.mac = Some(
+                crate::wake::Mac::parse(mac.text())
+                    .ok_or((4, "Use 12 hexadecimal digits for MAC"))?,
+            );
+        }
         let mut next = cfg.clone();
         if let Some(old) = next.instances.get_mut(self.index) {
+            if old.host != item.host && old.mac == item.mac {
+                item.mac = None;
+            }
             *old = item;
         } else {
             next.instances.push(item);
@@ -229,7 +243,7 @@ impl Remote {
                         % if self.config.current().is_none() {
                             3
                         } else {
-                            4
+                            5
                         };
                 } else if edit(&mut form.fields[form.focus], key) {
                     let index = form.index;
@@ -251,13 +265,23 @@ impl Remote {
                     }
                 }
             }
-            Panel::Remote | Panel::Favourites | Panel::Addons => {}
+            Panel::Power(_)
+            | Panel::Timer(_)
+            | Panel::Remote
+            | Panel::Favourites
+            | Panel::Addons => {}
         }
     }
 
     pub(crate) fn close_panel(&mut self, cx: &mut Cx) {
         cx.reset_interaction();
         self.panel = match &self.panel {
+            Panel::Timer(_) => {
+                let mut list = List::new();
+                list.set_len(4);
+                list.select(3);
+                Panel::Power(list)
+            }
             Panel::Edit(form) => Panel::Manage(list(
                 &self.config,
                 form.index

@@ -11,15 +11,15 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.4.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.5.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
-The remote uses unencrypted TCP and HTTP. Typed text may include passwords.
+The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
 Open Kodi Zero, type the Kodi host name or IP address and press Enter.
 Tab cycles through host, TCP port (9090) and seek step (10 seconds, range
 1–600). Settings live in `~/.local/share/kodi-zero/settings.json`.
-Later launches connect directly to the last selected Kodi. The first save
-upgrades 0.1.0 and 0.2.0 settings automatically. Offline commands are discarded.
+Later launches connect directly to the last selected Kodi. Older settings load
+automatically. While offline, only Wake on LAN sends a command.
 The remote reconnects after about 10 seconds of silence while waiting for
 a TCP reply. HTTP requests have separate time limits.
 
@@ -28,7 +28,8 @@ a TCP reply. HTTP requests have separate time limits.
 Press **P** to manage up to 12 connections. Use F/X or the arrows to select
 one. Enter edits it, A or 5 adds one, S or 6 changes the shared seek step,
 and D or 7 asks before deleting. Tab moves between host, TCP port,
-optional name and HTTP port. Enter saves and Esc goes back. Names can include spaces and accents
+optional name, HTTP port and optional wake MAC. Enter saves and Esc goes
+back. Names can include spaces and accents
 (up to 64 characters). A blank name shows the host.
 
 Press **W** to switch, even offline. With two connections it toggles them.
@@ -37,6 +38,34 @@ Kodi. Its name appears in the top bar when several connections are saved.
 Switching discards the old draft, pending requests and held keys. While
 editing a remote text draft, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
 keeps the draft.
+
+## TV, power and sleep timer
+
+Press **1** for TV and power or **2** to wake the TV and select Kodi's
+HDMI input. The panel also offers TV standby and toggle. Enable HDMI-CEC
+and allow remote control from other systems in Kodi. Before sending, Kodi
+Zero checks EventServer, remote access and the configured UDP port
+(normally 9777). A sent message confirms only local UDP transmission.
+
+Choose **Sleep timer** for 15, 30, 60 or 90 minutes. Kodi runs two named
+alarms, one to stop playback and one to put the TV on standby. They keep
+running when Kodi Zero closes. Setting a new timer replaces both alarms.
+Cancel timer clears both. Each action uses two separate UDP packets, so
+delivery of both cannot be guaranteed.
+
+Suspend, shutdown and reboot require confirmation. Only actions supported
+by the current Kodi appear. Prefer suspend if you plan to wake Kodi later.
+
+When Kodi is offline press **3** to wake it. The remote saves the MAC
+from the local IPv4 ARP table on the first successful connection if
+available. To set it manually, press P, select the host, press Enter and
+Tab past HTTP. Enter 12 hex digits with optional colons or hyphens.
+Changing the host clears the previous MAC unless you supply a new one.
+
+Wake sends a magic packet to the LAN and limited broadcast addresses on
+UDP port 9. Kodi Zero tries to reconnect more frequently for 90 seconds.
+Wake on LAN requires support in the host, firmware and network adapter.
+It may work from suspend only.
 
 ## Video add-ons and YouTube
 
@@ -58,8 +87,11 @@ Kodi's YouTube add-on. Esc discards it. In the results, typing filters the
 current list locally. A warning triangle marks YouTube actions such as
 signing out. These require a second Enter to confirm.
 
+Start typing while a folder loads to filter the incoming list. Letters
+and spaces stay local. Esc cancels and Ctrl+W switches Kodi during loading.
+
 Folders and `plugin://` launches use HTTP so the TCP channel stays free
-for shortcuts, text and notifications. Replies need a Content-Length header
+for status, text and notifications. Replies need a Content-Length header
 and may take up to 90 seconds. Esc stops waiting for a folder. Kodi may
 still finish the request, but the remote ignores its reply. Up to four HTTP
 RPCs can run at once, including cancelled requests still finishing.
@@ -91,6 +123,7 @@ its own executable and holds at most eight small previews in RAM.
 
 | Key | Action |
 | --- | --- |
+| 1 / 2 / 3 | TV and power / TV on and select Kodi / wake offline Kodi |
 | F X Z C, with or without Fn | Up, down, left, right |
 | Enter / Backspace | Select / back |
 | H / K / I / O | Home / context menu / info / on-screen controls |
@@ -137,5 +170,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.4.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.5.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

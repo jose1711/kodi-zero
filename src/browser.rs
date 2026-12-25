@@ -34,6 +34,7 @@ pub struct Browser {
     pub loading: Option<Load>,
     pub error: Option<&'static str>,
     pub phase: u8,
+    pub filter: Search,
 }
 
 impl Browser {
@@ -57,10 +58,14 @@ impl Browser {
 
     pub fn fail(&mut self, message: &'static str) {
         self.loading = None;
+        self.filter.cancel();
         self.error = Some(message);
     }
 
     fn start(&mut self, load: Load) {
+        if !self.filter.active() {
+            self.filter.start();
+        }
         self.error = None;
         self.phase = 0;
         self.loading = Some(load);
@@ -108,7 +113,10 @@ impl Browser {
                 )
             }
         };
-        let list = Catalogue::from_items(items);
+        let mut list = Catalogue::from_items(items);
+        if query.is_none() {
+            list.apply_filter(std::mem::take(&mut self.filter));
+        }
         let used: usize = self.stack.iter().map(|level| level.list.bytes()).sum();
         if used + list.bytes() > MAX_BYTES {
             self.fail("List too large. Go back first");
@@ -119,6 +127,7 @@ impl Browser {
             list,
             youtube,
         });
+        // A quick search first checks Addons. Keep typing for its results.
         query.and_then(|q| self.query(&q))
     }
 }
@@ -178,8 +187,12 @@ impl Remote {
             if crate::edit(&mut input.field, key) {
                 self.client.submit(cx);
             }
+        } else if state.browser.loading.is_some() {
+            let filter = &mut state.browser.filter;
+            if !matches!(key, Key::Char(_)) || filter.query().len() < 128 {
+                filter.key(key);
+            }
         } else if state.browser.error.is_none()
-            && state.browser.loading.is_none()
             && state
                 .browser
                 .stack

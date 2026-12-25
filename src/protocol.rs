@@ -82,6 +82,9 @@ pub enum KeyAction {
     Earlier,
     Later,
     Download,
+    Power,
+    TvOn,
+    Wake,
 }
 
 impl KeyAction {
@@ -97,6 +100,9 @@ impl KeyAction {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Call {
     Subscribe,
+    Capabilities,
+    Check(crate::power::Event, crate::power::Check),
+    System,
     Favourites,
     Launch,
     OpenFile,
@@ -199,7 +205,7 @@ pub fn route(
                 json!({"window":"subtitlesearch"}),
             ))
         }
-        Text | Settings | Switch | Browse | Addons | Youtube => return None,
+        Power | TvOn | Wake | Text | Settings | Switch | Browse | Addons | Youtube => return None,
     };
     Some(rpc(input, json!({})))
 }
@@ -223,6 +229,11 @@ impl Call {
 
     pub fn query(self) -> Value {
         match self {
+            Self::Capabilities => rpc(
+                "System.GetProperties",
+                json!({"properties":["cansuspend","canshutdown","canreboot"]}),
+            ),
+            Self::Check(_, check) => check.request(),
             Self::Subscribe => rpc(
                 "JSONRPC.SetConfiguration",
                 json!({"notifications":{"player":true,"input":true}}),
@@ -248,9 +259,12 @@ impl Call {
                 "Addons.GetAddons",
                 json!({"type":"xbmc.addon.video","properties":["name","enabled"]}),
             ),
-            Self::Launch | Self::OpenFile | Self::Directory | Self::Press(_) | Self::Text => {
-                Value::Null
-            }
+            Self::System
+            | Self::Launch
+            | Self::OpenFile
+            | Self::Directory
+            | Self::Press(_)
+            | Self::Text => Value::Null,
         }
     }
 }

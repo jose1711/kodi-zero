@@ -15,6 +15,12 @@ fn line(ui: &mut Ui, font: Font, h: i32, color: Color, text: &str) {
 
 fn settings(s: &Editor, count: usize, ui: &mut Ui) {
     let first = count == 0;
+    if s.focus == 4 {
+        ui.note("Wake on LAN · MAC address");
+        ui.field(&s.fields[4], "Optional · 12 hex digits", true);
+        ui.note("Learned automatically on a local network. Tab returns to host.");
+        return;
+    }
     ui.note(if first {
         "Kodi host"
     } else if s.index == count {
@@ -44,7 +50,11 @@ fn settings(s: &Editor, count: usize, ui: &mut Ui) {
         x += w;
     }
     ui.space(ui.theme().m.gap);
-    ui.note("Use a trusted network. No encryption.");
+    ui.note(if first {
+        "Use a trusted network. No encryption."
+    } else {
+        "Tab after HTTP to edit wake MAC"
+    });
 }
 
 fn clock(seconds: f64) -> String {
@@ -229,7 +239,7 @@ fn addons(app: &Remote, ui: &mut Ui) {
         line(ui, t.f.title, t.m.head_h, t.c.fg, browser.title());
         ui.space(t.m.gap);
         ui.progress("Loading…", None, browser.phase);
-        ui.note("Remote shortcuts still work");
+        ui.note("Type to filter while loading");
     } else if let Some(list) = browser.visible() {
         if list.selected().is_some() {
             catalogue(app, ui, list, browser.current().map(|l| l.youtube));
@@ -246,6 +256,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     let t = *ui.theme();
     let cfg = &app.config;
     match &app.panel {
+        Panel::Power(list) | Panel::Timer(list) => return app.draw_power(list, ui),
         Panel::Addons if state.input.is_none() => return addons(app, ui),
         Panel::Favourites => return favourites(app, ui),
         Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
@@ -301,7 +312,9 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     let space = KeyHint::new("Space", if state.playing() { "pause" } else { "play" });
     if !state.online {
         ui.space(t.m.margin_v);
-        ui.heading(if app.client.connecting() {
+        ui.heading(if app.client.waking() {
+            "Waiting for Kodi…"
+        } else if app.client.connecting() {
             "Connecting…"
         } else {
             "Reconnecting…"
@@ -351,7 +364,15 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         } else {
             KeyHint::new("Fn h", "help")
         };
-        ui.keys(&[KeyHint::new("p", "settings"), extra]);
+        if active.mac.is_some() && !app.client.waking() {
+            ui.keys(&[
+                KeyHint::new("3", "wake Kodi"),
+                KeyHint::new("p", "settings"),
+                extra,
+            ]);
+        } else {
+            ui.keys(&[KeyHint::new("p", "settings"), extra]);
+        }
     } else if full {
         ui.keys(&[
             space,

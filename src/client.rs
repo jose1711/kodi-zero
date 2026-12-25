@@ -1,5 +1,6 @@
 use crate::config::{Config, Instance};
 use crate::http;
+use crate::power::{Check, Event, System};
 use crate::protocol::{route, rpc, send_text, Call, Frames, KeyAction};
 use crate::state::{active, Gui, Input, Media, Playback, State};
 use gh0st_app::{Cx, Timer, Tone, Watch};
@@ -58,6 +59,7 @@ struct Session {
     ticks: u8,
     silent_ticks: u8,
     sync_due: bool,
+    expected_disconnect: u8,
     // A notification has no RPC id. Attribute it to Esc only while that
     // worker is still waiting and no other user action has intervened.
     cancelled: Option<std::sync::Weak<()>>,
@@ -97,6 +99,7 @@ impl Session {
     }
 
     fn tick(&mut self) -> io::Result<()> {
+        self.expected_disconnect = self.expected_disconnect.saturating_sub(1);
         if self.waiting() {
             self.silent_ticks += 1;
             if self.silent_ticks >= 10 {
@@ -149,7 +152,14 @@ impl Session {
                         continue;
                     }
                     if v.get("error").is_some() {
-                        if call == Call::OpenFile {
+                        if matches!(call, Call::Check(..)) {
+                            cx.toast_tone(Tone::Warning, "Cannot check Kodi EventServer settings");
+                        } else if call == Call::Capabilities {
+                            cx.toast_tone(Tone::Warning, "Cannot check Kodi power options");
+                        } else if call == Call::System {
+                            self.expected_disconnect = 0;
+                            cx.toast_tone(Tone::Warning, "Kodi rejected power request");
+                        } else if call == Call::OpenFile {
                             cx.toast_tone(Tone::Warning, "Cannot open item. Check add-on");
                             cx.redraw();
                         } else if call == Call::Launch {
@@ -214,6 +224,49 @@ impl Session {
         refresh: &mut Option<Timer>,
     ) -> io::Result<()> {
         match call {
+            Call::Capabilities => {
+                state.system = System::allowed(v);
+                cx.redraw();
+            }
+            Call::System => {}
+            Call::Check(event, check) => {
+                let value = &v["value"];
+                match check {
+                    Check::Enabled if value != true => cx.toast_tone(
+                        Tone::Warning,
+                        "Enable Kodi EventServer in Settings > Services > Control",
+                    ),
+                    Check::Interfaces if value != true => cx.toast_tone(
+                        Tone::Warning,
+                        "Allow remote control from other systems in Kodi",
+                    ),
+                    Check::Port => {
+                        let Some(port) = value
+                            .as_u64()
+                            .and_then(|n| u16::try_from(n).ok())
+                            .filter(|p| *p > 0)
+                        else {
+                            cx.toast_tone(Tone::Warning, "Check Kodi EventServer port");
+                            return Ok(());
+                        };
+                        let mut addr = self.socket.peer_addr()?;
+                        addr.set_port(port);
+                        if event.send(addr).is_ok() {
+                            cx.toast("Command sent to Kodi");
+                        } else {
+                            cx.toast_tone(Tone::Warning, "Could not send to EventServer");
+                        }
+                    }
+                    stage => {
+                        let next = if stage == Check::Enabled {
+                            Check::Interfaces
+                        } else {
+                            Check::Port
+                        };
+                        self.query(Call::Check(event, next))?;
+                    }
+                }
+            }
             Call::Subscribe | Call::Directory | Call::Addons => {}
             Call::Favourites => {
                 state.favourites.update(v);
@@ -300,11 +353,65 @@ pub struct Client {
     timer: Option<Timer>,
     refresh: Option<Timer>,
     failures: u8,
+    wake: Option<Timer>,
+    pub last_ip: Option<std::net::Ipv4Addr>,
     http: http::Jobs,
     http_port: u16,
 }
 
 impl Client {
+    pub fn waking(&self) -> bool {
+        self.wake.is_some()
+    }
+
+    pub fn end_wake(&mut self, cx: &mut Cx) {
+        if let Some(t) = self.wake.take() {
+            cx.cancel(t);
+        }
+    }
+
+    pub fn begin_wake(&mut self, cfg: &Config, cx: &mut Cx) {
+        self.wake = Some(cx.after(90000));
+        self.failures = 0;
+        if !self.connecting() {
+            self.start(cfg, cx);
+        }
+        cx.redraw();
+    }
+
+    pub fn capabilities(&mut self, cx: &mut Cx) {
+        self.state.system.clear();
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.pending.iter().any(|p| p.call == Call::Capabilities))
+        {
+            self.command(Call::Capabilities, Call::Capabilities.query(), cx);
+        }
+    }
+
+    pub fn event(&mut self, event: Event, cx: &mut Cx) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.pending.iter().any(|p| matches!(p.call, Call::Check(..))))
+        {
+            cx.toast("Checking EventServer");
+            return;
+        }
+        let call = Call::Check(event, Check::Enabled);
+        self.command(call, call.query(), cx);
+    }
+
+    pub fn system(&mut self, system: System, cx: &mut Cx) {
+        if self.command(Call::System, system.request(), cx) {
+            if let Some(s) = &mut self.session {
+                s.expected_disconnect = 20;
+            }
+            cx.toast("Power request sent");
+        }
+    }
+
     pub fn connecting(&self) -> bool {
         self.attempt.is_some() || self.session.is_some() && !self.state.online
     }
@@ -343,6 +450,8 @@ impl Client {
     }
 
     pub fn change_target(&mut self, cfg: &Config, cx: &mut Cx) {
+        self.end_wake(cx);
+        self.last_ip = None;
         self.state.input = None;
         self.state.favourites = Default::default();
         self.state.browser = Default::default();
@@ -368,14 +477,19 @@ impl Client {
 
     fn failed(&mut self, cx: &mut Cx) {
         if self.session.as_ref().is_some_and(|s| {
-            s.pending
-                .iter()
-                .any(|p| matches!(p.call, Call::Press(_) | Call::Text))
+            s.expected_disconnect == 0
+                && s.pending
+                    .iter()
+                    .any(|p| matches!(p.call, Call::Press(_) | Call::Text | Call::Check(..)))
         }) {
             cx.toast_tone(Tone::Warning, "Disconnected. Command unconfirmed");
         }
         self.stop(cx);
-        self.timer = Some(cx.after(1000 << self.failures));
+        self.timer = Some(cx.after(if self.waking() {
+            2000
+        } else {
+            1000 << self.failures
+        }));
         self.failures = (self.failures + 1).min(3);
         cx.redraw();
     }
@@ -391,6 +505,7 @@ impl Client {
             ticks: 0,
             silent_ticks: 0,
             sync_due: false,
+            expected_disconnect: 0,
             cancelled: None,
         };
         s.query(Call::Subscribe)?;
@@ -433,13 +548,18 @@ impl Client {
                 }
             }
             if self.state.online {
+                self.end_wake(cx);
                 self.failures = 0;
             }
         }
     }
 
     pub fn timer(&mut self, t: Timer, cfg: &Config, cx: &mut Cx) {
-        if self.refresh == Some(t) {
+        if self.wake == Some(t) {
+            self.wake = None;
+            cx.toast_tone(Tone::Warning, "Kodi did not respond to wake");
+            cx.redraw();
+        } else if self.refresh == Some(t) {
             self.refresh = None;
             if let Some(s) = &mut self.session {
                 if s.waiting() {
@@ -565,6 +685,7 @@ impl Client {
 
     pub fn cancel_folder(&mut self, cx: &mut Cx) {
         self.state.browser.loading = None;
+        self.state.browser.filter.cancel();
         if let Some(session) = &mut self.session {
             session.pending.retain(|p| p.call != Call::Addons);
             session.cancelled = self.http.cancel_folder(cx);

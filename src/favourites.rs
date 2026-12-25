@@ -211,6 +211,11 @@ impl Catalogue {
             .select(selected.min(self.visible.len().saturating_sub(1)));
     }
 
+    pub fn apply_filter(&mut self, search: Search) {
+        self.search = search;
+        self.filter();
+    }
+
     fn filter(&mut self) {
         let query = fold(self.search.query());
         let words: Vec<_> = query.split_whitespace().collect();

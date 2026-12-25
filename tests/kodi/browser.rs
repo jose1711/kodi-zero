@@ -155,10 +155,8 @@ fn slow_directory_allows_remote_and_only_one_request() {
     f.ui.keys("enter");
     let req = web.post(DIR);
     p.keep_alive(&mut f.ui, 31);
-    f.ui.keys("enter\nh");
+    f.ui.keys("enter\ntype nove videa").wait(1000);
     assert_eq!(f.ui.status().as_deref(), Some("Online"));
-    p.answer("Input.Home", json!("OK"));
-    f.ui.pump(15).wait(150);
     p.gui(10000);
     p.answer("Player.GetActivePlayers", json!([]));
     p.quiet();
@@ -348,7 +346,7 @@ fn switching_hosts_while_loading_clears_all_levels() {
     old.answer(ADDONS, addons(true));
     f.ui.pump(20).keys("enter");
     let late = web.post(DIR);
-    f.ui.keys("w");
+    f.ui.keys("ctrl+w");
     old.closed_without_more_requests();
     let mut next = hosts.connect(&mut f, 1);
     f.ui.keys("e");
@@ -611,7 +609,7 @@ fn shared_tcp_dispatcher_stays_free_during_http_directory() {
                     .unwrap()
                     .unwrap();
                 let method = req["method"].as_str().unwrap();
-                if !matches!(method, "GUI.GetProperties" | "Player.GetActivePlayers") {
+                if method != "Player.GetActivePlayers" {
                     seen.send(req.clone()).unwrap();
                 }
                 let result = match method {
@@ -622,7 +620,7 @@ fn shared_tcp_dispatcher_stays_free_during_http_directory() {
                         menu()
                     }
                     "JSONRPC.Ping" => json!("pong"),
-                    "Input.Home" | "Input.SendText" => json!("OK"),
+                    "Input.SendText" => json!("OK"),
                     other => panic!("unexpected TCP method {other}"),
                 };
                 p.write(
@@ -651,10 +649,10 @@ fn shared_tcp_dispatcher_stays_free_during_http_directory() {
 
     f.ui.keys("down\nenter");
     let held = web.post(DIR);
-    f.ui.keys("h");
+    f.ui.wait(1000);
     assert_eq!(
         requests.recv_timeout(Duration::from_millis(500)).unwrap()["method"],
-        "Input.Home"
+        "GUI.GetProperties"
     );
     probe.write_all(ping).unwrap();
     assert_eq!(
@@ -674,4 +672,46 @@ fn shared_tcp_dispatcher_stays_free_during_http_directory() {
     assert!(web.0.accept().is_err());
     stop.send(()).unwrap();
     server.join().unwrap();
+}
+
+#[test]
+fn typing_ahead_filters_the_new_level_without_sending_stop_or_space() {
+    let (mut f, mut peer, web) = root();
+    f.ui.keys("down\nenter\ntype simpsons\nspace\ntype 42");
+    let held = web.post(DIR);
+    peer.quiet();
+    reply(
+        held,
+        json!({"files":[
+            {"filetype":"file","label":"Simpsons 12","file":"plugin://demo/12"},
+            {"filetype":"file","label":"42 Simpsons","file":"plugin://demo/42"}
+        ]}),
+    );
+    f.ui.pump(20).keys("enter");
+    assert_eq!(
+        web.post("Player.Open").0["params"]["item"]["file"],
+        "plugin://demo/42"
+    );
+    peer.quiet();
+}
+
+#[test]
+fn early_query_filter_survives_addon_preflight_and_is_not_in_the_url() {
+    let (mut f, mut peer, web) = start();
+    f.ui.keys("q\ntype trip\nenter\ntype strbske");
+    peer.answer(ADDONS, addons(true));
+    f.ui.pump(20).keys("space\ntype pleso");
+    let held = web.post(DIR);
+    assert_eq!(
+        held.0["params"]["directory"],
+        format!("{YT}kodion/search/query/?q=trip")
+    );
+    peer.gui(10000);
+    reply(held, results());
+    f.ui.pump(20).keys("enter");
+    assert_eq!(
+        web.post("Player.Open").0["params"]["item"]["file"],
+        format!("{YT}play/?video_id=second")
+    );
+    peer.quiet();
 }

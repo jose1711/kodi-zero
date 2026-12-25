@@ -7,10 +7,12 @@ mod client;
 mod config;
 mod http;
 mod palette;
+mod power;
 mod protocol;
 mod settings;
 mod state;
 mod ui;
+mod wake;
 
 use client::Client;
 use config::Config;
@@ -50,6 +52,9 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Text, "t", "Send text"),
     (Switch, "w", "Switch Kodi"),
     (Settings, "p", "Manage Kodi / seek step"),
+    (Power, "1", "TV and power"),
+    (TvOn, "2", "TV on and switch to Kodi"),
+    (Wake, "3", "Wake Kodi over LAN"),
 ];
 
 fn edit(field: &mut TextField, key: Key) -> bool {
@@ -67,6 +72,7 @@ pub struct Remote {
     client: Client,
     art: art::Art,
     typing_guard: Option<Timer>,
+    local_test: Option<wake::LocalTest>,
 }
 
 impl Remote {
@@ -74,6 +80,7 @@ impl Remote {
     pub fn with_file(file: PathBuf) -> Self {
         Self {
             file: Some(file),
+            local_test: Some(Default::default()),
             ..Self::default()
         }
     }
@@ -126,11 +133,10 @@ impl Remote {
     }
 
     fn editing(&self) -> bool {
-        matches!(self.panel, Panel::Edit(_) | Panel::Favourites)
-            || (matches!(self.panel, Panel::Addons)
-                && self.client.state.browser.visible().is_some())
-            || (matches!(self.panel, Panel::Remote | Panel::Addons)
-                && self.client.state.input.is_some())
+        matches!(
+            self.panel,
+            Panel::Addons | Panel::Edit(_) | Panel::Favourites
+        ) || (matches!(self.panel, Panel::Remote) && self.client.state.input.is_some())
     }
 
     fn connect(&mut self, cx: &mut Cx) {
@@ -152,6 +158,10 @@ impl Page for Remote {
             active.label()
         } else if matches!(self.panel, Panel::Addons) {
             self.client.state.browser.title()
+        } else if matches!(self.panel, Panel::Power(_)) {
+            "TV and power"
+        } else if matches!(self.panel, Panel::Timer(_)) {
+            "Sleep timer"
         } else if matches!(self.panel, Panel::Favourites) {
             "Favourites"
         } else if !matches!(self.panel, Panel::Remote) {
@@ -168,7 +178,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        "Keys and text go to Kodi over plain TCP. Use a trusted network. E browses video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. W switches Kodi. P manages connections. In full-screen video arrows seek."
+        "Keys and text go to Kodi over plain TCP. Use a trusted network. E browses video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -195,6 +205,7 @@ impl Page for Remote {
 
     fn stop(&mut self, cx: &mut Cx) {
         self.art.clear(cx);
+        self.client.end_wake(cx);
         self.client.stop(cx);
     }
 
@@ -209,6 +220,7 @@ impl Page for Remote {
                 cx.cancel(t);
             }
             self.art.clear(cx);
+            self.client.end_wake(cx);
             self.client.stop(cx);
         }
     }
@@ -220,6 +232,12 @@ impl Page for Remote {
         let online = self.client.state.online;
         let was_editing = self.editing();
         self.client.ready(w, cx);
+        if !online && self.client.state.online {
+            self.learn_mac(cx);
+            if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
+                self.client.capabilities(cx);
+            }
+        }
         if !online
             && self.client.state.online
             && !self.client.state.favourites.failed
@@ -269,19 +287,22 @@ impl Page for Remote {
     }
 
     fn bars(&self) -> Bars {
+        if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
+            return Bars::top().no_menu().hints([
+                ("Esc", "back"),
+                ("F X", "move"),
+                ("Enter", "select"),
+            ]);
+        }
         if matches!(self.panel, Panel::Addons) && self.client.state.input.is_none() {
             let bars = Bars::top().no_menu();
             if let Some(list) = self.client.state.browser.visible() {
                 return bars.search(&list.search);
             }
-            return bars.hints([(
-                "Esc",
-                if self.waiting_folder() {
-                    "cancel"
-                } else {
-                    "back"
-                },
-            )]);
+            if self.waiting_folder() {
+                return bars.search(&self.client.state.browser.filter);
+            }
+            return bars.hints([("Esc", "back")]);
         }
         if matches!(self.panel, Panel::Favourites) {
             Bars::top()
@@ -326,17 +347,11 @@ impl Page for Remote {
             if key.repeats() {
                 cmd = cmd.repeats();
             }
-            if self.waiting_folder() {
-                if !matches!(key, Select | Text | Browse | Addons | Youtube | Settings) {
-                    c.add(cmd.keys_only());
-                }
-                continue;
-            }
             c.add(match key {
                 Text => cmd.opens().chip(5, "keyboard", "Text"),
                 Home => cmd.chip(6, "house", "Home"),
-                Settings | Switch | Browse | Download | Addons | Youtube => cmd.opens(),
-                Earlier | Later => cmd,
+                Power | Settings | Switch | Browse | Download | Addons | Youtube => cmd.opens(),
+                TvOn | Wake | Earlier | Later => cmd,
                 Play if self.client.state.playing() => cmd.chip(7, "pause", "Pause"),
                 Play => cmd.chip(7, "play", "Play"),
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
@@ -359,6 +374,9 @@ impl Page for Remote {
             return;
         };
         match key {
+            Power => self.power_panel(cx),
+            TvOn => self.client.event(power::Event::On, cx),
+            Wake => self.wake(cx),
             Addons => self.addons(None, cx),
             Youtube => self.youtube(cx),
             Browse => {
@@ -383,6 +401,8 @@ impl Page for Remote {
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
         if matches!(self.panel, Panel::Manage(_)) {
             self.settings_answer(id, answer, cx);
+        } else if matches!(self.panel, Panel::Power(_)) {
+            self.power_answer(id, answer, cx);
         } else {
             self.browser_answer(id, answer, cx);
         }
@@ -391,6 +411,8 @@ impl Page for Remote {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.typing_guard.is_some() {
             self.guard(cx);
+        } else if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
+            self.power_key(key, cx);
         } else if matches!(self.panel, Panel::Addons) {
             self.browser_key(key, cx);
         } else if matches!(self.panel, Panel::Favourites) {

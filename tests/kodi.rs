@@ -674,6 +674,16 @@ impl Hosts {
     }
 
     fn with_http(names: &[&str], active: usize, http: u16) -> (Fake, Self) {
+        Self::with_network(names, active, http, 0, String::new())
+    }
+
+    fn with_network(
+        names: &[&str],
+        active: usize,
+        http: u16,
+        wake: u16,
+        arp: String,
+    ) -> (Fake, Self) {
         let sockets: Vec<_> = names
             .iter()
             .map(|_| {
@@ -705,6 +715,7 @@ impl Hosts {
             listener: sockets[active].try_clone().unwrap(),
             ui: Driver::new(
                 Remote::with_file(file.clone())
+                    .with_loopback_wake(wake, arp)
                     .with_image_helper(env!("CARGO_BIN_EXE_kodi-zero").into()),
             ),
         };
@@ -999,3 +1010,6 @@ mod features;
 
 #[path = "kodi/browser.rs"]
 mod browser;
+
+#[path = "kodi/power.rs"]
+mod power;
