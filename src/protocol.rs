@@ -1,0 +1,267 @@
+use serde_json::{json, Value};
+use std::io::{self, ErrorKind};
+
+// Kodi concatenates JSON objects. Only ASCII syntax matters until a frame is complete.
+const LIMIT: usize = 128 * 1024;
+#[derive(Default)]
+pub struct Frames {
+    bytes: Vec<u8>,
+    depth: usize,
+    string: bool,
+    escape: bool,
+}
+
+impl Frames {
+    pub fn feed(&mut self, data: &[u8], out: &mut Vec<Value>) -> io::Result<()> {
+        for &b in data {
+            if self.depth == 0 && b.is_ascii_whitespace() {
+                continue;
+            }
+            if self.bytes.len() >= LIMIT || (self.depth == 0 && b != b'{') {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            self.bytes.push(b);
+            if self.string {
+                if self.escape {
+                    self.escape = false;
+                } else if b == b'\\' {
+                    self.escape = true;
+                } else if b == b'"' {
+                    self.string = false;
+                }
+            } else {
+                match b {
+                    b'"' => self.string = true,
+                    b'{' => self.depth += 1,
+                    b'}' => {
+                        self.depth -= 1;
+                        if self.depth == 0 {
+                            out.push(serde_json::from_slice(&self.bytes)?);
+                            self.bytes.clear();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum KeyAction {
+    Up,
+    Down,
+    Left,
+    Right,
+    Select,
+    Back,
+    Home,
+    Context,
+    Info,
+    Osd,
+    Play,
+    Stop,
+    Rewind,
+    Forward,
+    Quieter,
+    Louder,
+    Mute,
+    Subtitle,
+    SubOff,
+    Audio,
+    Text,
+    Settings,
+}
+
+impl KeyAction {
+    pub fn repeats(self) -> bool {
+        use KeyAction::*;
+        matches!(
+            self,
+            Up | Down | Left | Right | Rewind | Forward | Quieter | Louder
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Call {
+    Subscribe,
+    Gui,
+    Players,
+    Item(u8),
+    Time(u8),
+    Press(KeyAction),
+    Text,
+}
+
+pub const VIDEO_WINDOW: i64 = 12005;
+
+pub fn route(
+    action: KeyAction,
+    window: Option<i64>,
+    player: Option<u8>,
+    step: i32,
+) -> Option<Value> {
+    use KeyAction::*;
+    let full = window == Some(VIDEO_WINDOW);
+    let seek = |seconds| {
+        Some(rpc(
+            "Player.Seek",
+            json!({"playerid":player?, "value":{"seconds":seconds}}),
+        ))
+    };
+    let input = match action {
+        Left if full => return seek(-step),
+        Right if full => return seek(step),
+        Up | Down if full => {
+            let jump = if action == Up {
+                "bigforward"
+            } else {
+                "bigbackward"
+            };
+            return Some(rpc(
+                "Player.Seek",
+                json!({"playerid":player?, "value":{"step":jump}}),
+            ));
+        }
+        Select if full => "Input.ShowOSD",
+        Up => "Input.Up",
+        Down => "Input.Down",
+        Left => "Input.Left",
+        Right => "Input.Right",
+        Select => "Input.Select",
+        Back => "Input.Back",
+        Home => "Input.Home",
+        Info => "Input.Info",
+        Context => "Input.ContextMenu",
+        Osd => "Input.ShowOSD",
+        Rewind => return seek(-step),
+        Forward => return seek(step),
+        Quieter | Louder => {
+            let v = if action == Louder {
+                "increment"
+            } else {
+                "decrement"
+            };
+            return Some(rpc("Application.SetVolume", json!({"volume":v})));
+        }
+        Mute => return Some(rpc("Application.SetMute", json!({"mute":"toggle"}))),
+        Play if player.is_none() => {
+            return Some(rpc("Input.ExecuteAction", json!({"action":"playpause"})))
+        }
+        Play => return Some(rpc("Player.PlayPause", json!({"playerid":player?}))),
+        Stop => return Some(rpc("Player.Stop", json!({"playerid":player?}))),
+        Subtitle => {
+            return Some(rpc(
+                "Player.SetSubtitle",
+                json!({"playerid":player?,"subtitle":"next","enable":true}),
+            ))
+        }
+        SubOff => {
+            return Some(rpc(
+                "Player.SetSubtitle",
+                json!({"playerid":player?,"subtitle":"off"}),
+            ))
+        }
+        Audio => {
+            return Some(rpc(
+                "Player.SetAudioStream",
+                json!({"playerid":player?,"stream":"next"}),
+            ))
+        }
+        Text | Settings => return None,
+    };
+    Some(rpc(input, json!({})))
+}
+
+pub fn send_text(text: &str) -> Value {
+    rpc("Input.SendText", json!({"text":text,"done":true}))
+}
+
+fn rpc(method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0","method":method,"params":params})
+}
+
+impl Call {
+    pub fn repeats(self) -> bool {
+        matches!(self, Self::Press(k) if k.repeats())
+    }
+
+    pub fn query(self) -> Value {
+        match self {
+            Self::Subscribe => rpc(
+                "JSONRPC.SetConfiguration",
+                json!({"notifications":{"player":true,"input":true}}),
+            ),
+            Self::Gui => rpc(
+                "GUI.GetProperties",
+                json!({"properties":["currentwindow","currentcontrol"]}),
+            ),
+            Self::Players => rpc("Player.GetActivePlayers", json!({})),
+            Self::Time(id) => rpc(
+                "Player.GetProperties",
+                json!({"playerid":id,"properties":["speed","time","totaltime","live","percentage"]}),
+            ),
+            Self::Item(id) => rpc(
+                "Player.GetItem",
+                json!({"playerid":id,"properties":["title","showtitle","season","episode","artist","channel"]}),
+            ),
+            Self::Press(_) | Self::Text => Value::Null,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_split_of_escaped_utf8_and_adjacent_frames() {
+        let a = json!({"label":"Žltý kôň } \" { \\", "data":[{"b":"č"}]});
+        let data = format!(" {a}{{}}\n{a}");
+        for i in 0..=data.len() {
+            let mut f = Frames::default();
+            let mut out = vec![];
+            f.feed(&data.as_bytes()[..i], &mut out).unwrap();
+            f.feed(&data.as_bytes()[i..], &mut out).unwrap();
+            assert_eq!(out, [a.clone(), json!({}), a.clone()]);
+        }
+    }
+    #[test]
+    fn invalid_or_unbounded_frames_fail_closed() {
+        for data in [
+            b"}".to_vec(),
+            b"{bad}".to_vec(),
+            vec![b'{'; LIMIT + 1],
+            b"{\"x\":\"\xff\"}".to_vec(),
+        ] {
+            assert!(Frames::default().feed(&data, &mut vec![]).is_err());
+        }
+    }
+    #[test]
+    fn fullscreen_only_seeks_without_overlay() {
+        use KeyAction::*;
+        for (key, method, value) in [
+            (Up, "Input.Up", json!({"step":"bigforward"})),
+            (Down, "Input.Down", json!({"step":"bigbackward"})),
+            (Left, "Input.Left", json!({"seconds":-15})),
+            (Right, "Input.Right", json!({"seconds":15})),
+            (Select, "Input.Select", Value::Null),
+        ] {
+            for id in [None, Some(12901), Some(10000)] {
+                assert_eq!(route(key, id, Some(1), 15).unwrap()["method"], method);
+            }
+            let v = route(key, Some(12005), Some(1), 15).unwrap();
+            assert_eq!(
+                v["method"],
+                if key == Select {
+                    "Input.ShowOSD"
+                } else {
+                    "Player.Seek"
+                }
+            );
+            assert_eq!(v["params"]["value"], value);
+        }
+        assert!(route(Forward, None, None, 10).is_none());
+    }
+}

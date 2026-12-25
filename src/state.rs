@@ -1,0 +1,264 @@
+use gh0st_app::TextField;
+use serde_json::Value;
+use std::time::Instant;
+
+#[derive(Default, PartialEq)]
+pub struct Gui {
+    pub id: Option<i64>,
+    pub window: String,
+    pub control: String,
+}
+
+fn label(v: &Value) -> String {
+    v.as_str()
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(256)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+impl Gui {
+    pub fn from(v: &Value) -> Self {
+        Self {
+            id: v["currentwindow"]["id"].as_i64(),
+            window: label(&v["currentwindow"]["label"]),
+            control: label(&v["currentcontrol"]["label"]),
+        }
+    }
+}
+
+pub fn active(v: &Value) -> Option<u8> {
+    v.as_array()?
+        .iter()
+        .filter_map(|p| {
+            let rank = match p["type"].as_str()? {
+                "video" => 0,
+                "audio" => 1,
+                "picture" => 2,
+                _ => return None,
+            };
+            let id = p["playerid"].as_u64()?;
+            (id <= 2).then_some((rank, id as u8))
+        })
+        .min()
+        .map(|(_, id)| id)
+}
+
+#[derive(Default, PartialEq)]
+pub struct Media {
+    pub title: String,
+    pub detail: String,
+}
+
+impl Media {
+    pub fn from(item: &Value) -> Self {
+        let mut title = label(&item["title"]);
+        let fallback = label(&item["label"]);
+        if title.is_empty() {
+            title.clone_from(&fallback);
+        }
+        let channel = label(&item["channel"]);
+        if !channel.is_empty() || item["type"] == "channel" {
+            let name = if channel.is_empty() {
+                fallback
+            } else {
+                channel
+            };
+            if !name.is_empty() {
+                let detail = if name == title { String::new() } else { title };
+                return Self {
+                    title: name,
+                    detail,
+                };
+            }
+        }
+        let show = label(&item["showtitle"]);
+        let mut detail = String::new();
+        if !show.is_empty() || item["type"] == "episode" {
+            if let (Some(s), Some(e)) = (item["season"].as_u64(), item["episode"].as_u64()) {
+                detail = format!("S{s:02}E{e:02}  ");
+            }
+            if !show.is_empty() {
+                detail.push_str(&title);
+                title = show;
+            }
+        } else if let Some(artists) = item["artist"].as_array() {
+            detail = artists
+                .iter()
+                .take(4)
+                .map(label)
+                .filter(|a| !a.is_empty())
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        Self { title, detail }
+    }
+}
+
+pub struct Playback {
+    pub id: u8,
+    pub media: Media,
+    pub speed: i32,
+    pub live: bool,
+    pub total: f64,
+    pub percent: f64,
+    start: Instant,
+    offset: f64,
+}
+
+fn seconds(t: &Value) -> f64 {
+    let n = |k: &str, max| t[k].as_u64().unwrap_or(0).min(max) as f64;
+    n("hours", 9999) * 3600.
+        + n("minutes", 59) * 60.
+        + n("seconds", 59)
+        + n("milliseconds", 999) / 1000.
+}
+
+impl Playback {
+    pub fn new(id: u8) -> Self {
+        Self {
+            id,
+            media: Media::default(),
+            speed: 0,
+            live: false,
+            total: 0.,
+            percent: 0.,
+            start: Instant::now(),
+            offset: 0.,
+        }
+    }
+
+    pub fn sync(&mut self, props: &Value) {
+        self.start = Instant::now();
+        self.offset = seconds(&props["time"]);
+        self.total = seconds(&props["totaltime"]);
+        self.percent = props["percentage"].as_f64().unwrap_or(0.).clamp(0., 100.);
+        self.speed = props["speed"].as_i64().unwrap_or(0).clamp(-64, 64) as i32;
+        self.live = props["live"].as_bool().unwrap_or(false);
+    }
+
+    pub fn elapsed(&self) -> f64 {
+        self.position(self.start.elapsed().as_secs_f64())
+    }
+
+    fn position(&self, delta: f64) -> f64 {
+        let pos = (self.offset + delta * f64::from(self.speed)).max(0.);
+        if self.total > 0. {
+            pos.min(self.total)
+        } else {
+            pos
+        }
+    }
+}
+
+pub struct Input {
+    pub title: String,
+    pub field: TextField,
+    pub requested: bool,
+}
+
+impl Input {
+    pub fn manual() -> Self {
+        Self {
+            title: "Send text".into(),
+            field: TextField::new(),
+            requested: false,
+        }
+    }
+
+    pub fn from(data: &Value) -> Self {
+        let secret = matches!(data["type"].as_str(), Some("password" | "numericpassword"));
+        let mut field = if secret {
+            TextField::masked()
+        } else {
+            TextField::new()
+        };
+        field.set(
+            &data["value"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(4096)
+                .collect::<String>(),
+        );
+        let mut title = label(&data["title"]);
+        if title.is_empty() {
+            title = if secret { "Password" } else { "Kodi input" }.into();
+        }
+        Self {
+            title,
+            field,
+            requested: true,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    pub online: bool,
+    pub gui: Gui,
+    pub player: Option<Playback>,
+    pub input: Option<Input>,
+}
+
+impl State {
+    pub fn player_id(&self) -> Option<u8> {
+        self.player.as_ref().map(|p| p.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn player_priority_and_bad_values() {
+        for v in [
+            json!([]),
+            Value::Null,
+            json!([null,{"type":"video","playerid":7}]),
+        ] {
+            assert_eq!(active(&v), None);
+        }
+        assert_eq!(
+            active(&json!([{},{"type":"audio","playerid":0},{"type":"video","playerid":1}])),
+            Some(1)
+        );
+    }
+    #[test]
+    fn local_time_handles_speed_pause_and_bounds() {
+        let mut p = Playback::new(1);
+        for (rate, want) in [(0, 4.5), (2, 8.5), (-4, 0.), (32, 10.)] {
+            p.sync(&json!({"time":{"seconds":4,"milliseconds":500},"totaltime":{"seconds":10},"speed":rate}));
+            assert_eq!(p.position(2.), want);
+        }
+        p.sync(&Value::Null);
+        assert_eq!(p.position(1.), 0.);
+    }
+    #[test]
+    fn episode_music_channel_and_missing_metadata() {
+        let ep =
+            Media::from(&json!({"showtitle":"Tajomstvo","title":"Kľúč","season":1,"episode":5}));
+        assert_eq!(ep.title, "Tajomstvo");
+        assert_eq!(ep.detail, "S01E05  Kľúč");
+        let song = Media::from(&json!({"label":"Song","artist":["A",null,"B"]}));
+        assert_eq!(song.title, "Song");
+        assert_eq!(song.detail, "A, B");
+        assert_eq!(
+            Media::from(&json!({"channel":"TV","title":"Show"})).title,
+            "TV"
+        );
+        assert!(Media::from(&Value::Null).title.is_empty());
+    }
+    #[test]
+    fn both_password_types_are_masked() {
+        for kind in ["password", "numericpassword", "keyboard"] {
+            let field = Input::from(&json!({"type":kind,"title":"Field","value":"šč"}));
+            assert_eq!(field.field.is_masked(), kind != "keyboard");
+            assert_eq!(field.field.text(), "šč");
+            assert_eq!(field.title, "Field");
+        }
+    }
+}

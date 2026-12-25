@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kodi Zero
+Comment=Control Kodi over the local network
+Exec=/usr/share/APPLaunch/bin/kodi-zero
+Icon=share/images/kodi-zero.png
+Terminal=false
+X-Gh0st-SDK=1
+X-Gh0st-Permissions=network
+X-Gh0st-Screen=any

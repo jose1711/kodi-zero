@@ -1,0 +1,9 @@
+Package: kodi-zero
+Version: 0.1.0
+Architecture: arm64
+Maintainer: Kodi Zero contributors <kodi-zero@example.invalid>
+Section: APPLaunch
+Priority: optional
+Description: Keyboard remote for Kodi on CardputerZero
+ Control Kodi over TCP, browse the current selection, enter text
+ and follow playback on the built-in screen.
