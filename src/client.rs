@@ -88,11 +88,22 @@ impl Session {
         self.query(Call::Players)
     }
 
+    fn waiting(&self) -> bool {
+        self.pending.iter().any(|p| p.call != Call::Launch)
+    }
+
     fn tick(&mut self) -> io::Result<()> {
         // Kodi can serialize RPCs behind slow add-ons. Don't queue more polls.
-        if !self.pending.is_empty() {
+        if self.waiting() {
             self.silent_ticks += 1;
-            if self.silent_ticks >= 10 {
+            // A plug-in can keep Player.Open and its first following poll
+            // waiting together. Continue accepting keys, never replay Open.
+            let grace = if self.pending.iter().any(|p| p.call == Call::Launch) {
+                90
+            } else {
+                10
+            };
+            if self.silent_ticks >= grace {
                 return Err(ErrorKind::TimedOut.into());
             }
             return Ok(());
@@ -131,7 +142,14 @@ impl Session {
                     };
                     let call = self.pending.swap_remove(index).call;
                     if v.get("error").is_some() {
-                        if matches!(call, Call::Press(_) | Call::Text) {
+                        if call == Call::Launch {
+                            cx.toast_tone(Tone::Warning, "Cannot open favourite. Check add-on");
+                            cx.redraw();
+                        } else if call == Call::Favourites {
+                            state.favourites.update(&Value::Null);
+                            cx.toast_tone(Tone::Warning, "Cannot load favourites");
+                            cx.redraw();
+                        } else if matches!(call, Call::Press(_) | Call::Text) {
                             cx.toast_tone(Tone::Warning, "Kodi rejected the command");
                             cx.redraw();
                         } else if call == Call::Gui {
@@ -156,7 +174,7 @@ impl Session {
                 }
             }
         }
-        if self.pending.is_empty() && self.sync_due {
+        if !self.waiting() && self.sync_due {
             self.sync_due = false;
             self.sync()?;
         }
@@ -173,6 +191,11 @@ impl Session {
     ) -> io::Result<()> {
         match call {
             Call::Subscribe => {}
+            Call::Favourites => {
+                state.favourites.update(v);
+                cx.redraw();
+            }
+            Call::Launch => schedule(refresh, cx),
             Call::Gui => {
                 if !v.is_object() {
                     return Err(ErrorKind::InvalidData.into());
@@ -186,8 +209,18 @@ impl Session {
             }
             Call::Players => {
                 let id = active(v);
-                if state.player_id() != id {
+                let video = v.as_array().is_some_and(|players| {
+                    players.iter().any(|p| {
+                        p["type"] == "video" && p["playerid"].as_u64() == id.map(u64::from)
+                    })
+                });
+                if state.player_id() != id
+                    || state.player.as_ref().is_some_and(|p| p.video != video)
+                {
                     state.player = id.map(Playback::new);
+                    if let Some(p) = &mut state.player {
+                        p.video = video;
+                    }
                     cx.redraw();
                 }
                 if let Some(id) = id {
@@ -204,7 +237,9 @@ impl Session {
             Call::Item(id) => {
                 if let Some(p) = state.player.as_mut().filter(|p| p.id == id) {
                     let media = Media::from(&v["item"]);
-                    if media != p.media {
+                    let art = crate::art::covers(&v["item"]);
+                    if media != p.media || art != p.art {
+                        p.art = art;
                         p.media = media;
                         cx.redraw();
                     }
@@ -266,7 +301,10 @@ impl Client {
         if let Some(i) = &mut input {
             i.requested = false;
         }
+        let mut favourites = std::mem::take(&mut self.state.favourites);
+        favourites.loading = false;
         self.state = State {
+            favourites,
             input,
             ..State::default()
         };
@@ -274,6 +312,7 @@ impl Client {
 
     pub fn change_target(&mut self, cfg: &Config, cx: &mut Cx) {
         self.state.input = None;
+        self.state.favourites = Default::default();
         self.failures = 0;
         self.start(cfg, cx);
     }
@@ -340,8 +379,14 @@ impl Client {
             }
             self.failed(cx);
         } else if let Some(s) = &mut self.session {
-            if s.read(&mut self.state, cx, &mut self.refresh).is_err() {
+            if let Err(error) = s.read(&mut self.state, cx, &mut self.refresh) {
                 self.failed(cx);
+                if error.kind() == ErrorKind::FileTooLarge {
+                    // Reopening explicitly retries. Automatic reconnect must not
+                    // trigger an endless cycle of oversized catalogue replies.
+                    self.state.favourites.failed = true;
+                    cx.toast_tone(Tone::Warning, "Kodi reply exceeds 1 MiB");
+                }
             }
             if self.state.online {
                 self.failures = 0;
@@ -353,7 +398,7 @@ impl Client {
         if self.refresh == Some(t) {
             self.refresh = None;
             if let Some(s) = &mut self.session {
-                if !s.pending.is_empty() {
+                if s.waiting() {
                     s.sync_due = true;
                 } else if s.sync().is_err() {
                     self.failed(cx);
@@ -377,11 +422,45 @@ impl Client {
             offline(cx);
             return;
         }
+        if matches!(
+            key,
+            KeyAction::Earlier | KeyAction::Later | KeyAction::Download
+        ) && !self.state.player.as_ref().is_some_and(|p| p.video)
+        {
+            cx.toast("Play a video first");
+            return;
+        }
         if let Some(request) = route(key, self.state.gui.id, self.state.player_id(), step) {
             self.command(Call::Press(key), request, cx);
         } else {
             cx.toast("Nothing playing");
         }
+    }
+
+    pub fn peer(&self) -> Option<std::net::IpAddr> {
+        Some(self.session.as_ref()?.socket.peer_addr().ok()?.ip())
+    }
+
+    pub fn load_favourites(&mut self, cx: &mut Cx) {
+        if self.state.online && !self.state.favourites.loading {
+            let call = Call::Favourites;
+            self.state.favourites.loading = self.command(call, call.query(), cx);
+        }
+    }
+
+    pub fn launch(&mut self, cx: &mut Cx) -> bool {
+        let Some(item) = self.state.favourites.selected() else {
+            return false;
+        };
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.pending.iter().any(|p| p.call == Call::Launch))
+        {
+            cx.toast("Already opening a favourite");
+            return false;
+        }
+        self.command(Call::Launch, item.request(), cx)
     }
 
     pub fn submit(&mut self, cx: &mut Cx) {

@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 pub const LIMIT: usize = 12;
+pub const HTTP_PORT: u16 = 8080;
 pub const DEFAULT_PORT: u16 = 9090;
 type Invalid = (usize, &'static str);
 
@@ -12,6 +13,7 @@ pub struct Instance {
     pub name: String,
     pub host: String,
     pub port: u16,
+    pub http_port: u16,
 }
 
 impl Instance {
@@ -47,6 +49,7 @@ impl Instance {
             name: name.into(),
             host: host.into(),
             port,
+            http_port: HTTP_PORT,
         })
     }
 
@@ -55,7 +58,11 @@ impl Instance {
             None | Some(Value::Null) => "",
             Some(value) => value.as_str()?,
         };
-        Self::parse(v["host"].as_str()?, &v["port"].to_string(), name).ok()
+        let mut item = Self::parse(v["host"].as_str()?, &v["port"].to_string(), name).ok()?;
+        if let Some(port) = v["http_port"].as_u64().filter(|n| (1..=65535).contains(n)) {
+            item.http_port = port as u16;
+        }
+        Some(item)
     }
 }
 
@@ -136,7 +143,7 @@ impl Config {
         let items: Vec<_> = self
             .instances
             .iter()
-            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name}))
+            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port}))
             .collect();
         let data = json!({"instances":items,"active":self.active,"step":self.step});
         f.write_all(data.to_string().as_bytes())?;
@@ -218,6 +225,21 @@ mod tests {
         cfg.instances.push(k);
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap().instances.len(), LIMIT);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn http_port_defaults_on_both_legacy_formats_and_round_trips() {
+        let path = std::env::temp_dir().join(format!("http-{}.json", std::process::id()));
+        let old = json!({"host":"demo.invalid","port":9090,"step":15});
+        for value in [old.clone(), json!({"active":0,"instances":[old],"step":15})] {
+            fs::write(&path, value.to_string()).unwrap();
+            let mut cfg = Config::load(&path).unwrap();
+            assert_eq!(cfg.current().unwrap().http_port, 8080);
+            cfg.instances[0].http_port = 5432;
+            cfg.save(&path).unwrap();
+            assert_eq!(Config::load(&path), Some(cfg));
+        }
         fs::remove_file(path).unwrap();
     }
 }

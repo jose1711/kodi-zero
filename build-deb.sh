@@ -29,7 +29,7 @@ packages = {p["name"]: pathlib.Path(p["manifest_path"]).parent
             for p in json.loads(pathlib.Path(sys.argv[1]).read_text())["packages"]}
 (doc / "gh0st-app-NOTICES.txt").write_bytes((packages["gh0st-app"] / "NOTICES.txt").read_bytes())
 with (doc / "copyright").open("a") as out:
-    for name in ("serde_json", "serde_core", "itoa", "memchr", "zmij"):
+    for name in ("serde_json", "serde_core", "itoa", "memchr", "zmij", "zune-core", "zune-jpeg"):
         print("\n" + name, file=out)
         print((packages[name] / "LICENSE-MIT").read_text(), file=out)
 PY

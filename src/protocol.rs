@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::io::{self, ErrorKind};
 
 // Kodi concatenates JSON objects. Only ASCII syntax matters until a frame is complete.
-const LIMIT: usize = 128 * 1024;
+const LIMIT: usize = 1024 * 1024;
 #[derive(Default)]
 pub struct Frames {
     bytes: Vec<u8>,
@@ -18,7 +18,7 @@ impl Frames {
                 continue;
             }
             if self.bytes.len() >= LIMIT || (self.depth == 0 && b != b'{') {
-                return Err(ErrorKind::InvalidData.into());
+                return Err(ErrorKind::FileTooLarge.into());
             }
             self.bytes.push(b);
             if self.string {
@@ -73,6 +73,10 @@ pub enum KeyAction {
     Text,
     Settings,
     Switch,
+    Browse,
+    Earlier,
+    Later,
+    Download,
 }
 
 impl KeyAction {
@@ -80,7 +84,7 @@ impl KeyAction {
         use KeyAction::*;
         matches!(
             self,
-            Up | Down | Left | Right | Rewind | Forward | Quieter | Louder
+            Up | Down | Left | Right | Rewind | Forward | Quieter | Louder | Earlier | Later
         )
     }
 }
@@ -88,6 +92,8 @@ impl KeyAction {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Call {
     Subscribe,
+    Favourites,
+    Launch,
     Gui,
     Players,
     Item(u8),
@@ -171,7 +177,21 @@ pub fn route(
                 json!({"playerid":player?,"stream":"next"}),
             ))
         }
-        Text | Settings | Switch => return None,
+        Earlier | Later => {
+            let action = if action == Earlier {
+                "subtitledelayminus"
+            } else {
+                "subtitledelayplus"
+            };
+            return Some(rpc("Input.ExecuteAction", json!({"action":action})));
+        }
+        Download => {
+            return Some(rpc(
+                "GUI.ActivateWindow",
+                json!({"window":"subtitlesearch"}),
+            ))
+        }
+        Text | Settings | Switch | Browse => return None,
     };
     Some(rpc(input, json!({})))
 }
@@ -180,7 +200,7 @@ pub fn send_text(text: &str) -> Value {
     rpc("Input.SendText", json!({"text":text,"done":true}))
 }
 
-fn rpc(method: &str, params: Value) -> Value {
+pub fn rpc(method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","method":method,"params":params})
 }
 
@@ -206,9 +226,13 @@ impl Call {
             ),
             Self::Item(id) => rpc(
                 "Player.GetItem",
-                json!({"playerid":id,"properties":["title","showtitle","season","episode","artist","channel"]}),
+                json!({"playerid":id,"properties":["title","showtitle","season","episode","artist","channel","art","thumbnail","fanart"]}),
             ),
-            Self::Press(_) | Self::Text => Value::Null,
+            Self::Favourites => rpc(
+                "Favourites.GetFavourites",
+                json!({"properties":["window","path","thumbnail","windowparameter"]}),
+            ),
+            Self::Launch | Self::Press(_) | Self::Text => Value::Null,
         }
     }
 }

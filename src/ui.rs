@@ -24,20 +24,24 @@ fn settings(s: &Editor, count: usize, ui: &mut Ui) {
     });
     ui.field(&s.fields[0], "Host name or IP address", s.focus == 0);
     let r = ui.take(ui.theme().m.note_h + ui.theme().m.field_h + ui.theme().m.field_gap);
-    let width = if first { r.w / 2 } else { r.w / 3 };
-    let last = if first {
-        "Seek step (s)"
+    let port = if first { r.w / 2 } else { 84 };
+    let name_width = r.w - 2 * port;
+    let columns: &[_] = if first {
+        &[(1, "TCP port", port), (2, "Seek step (s)", r.w - port)]
     } else {
-        "Name (optional)"
+        &[
+            (1, "TCP port", port),
+            (2, "Name", name_width),
+            (3, "HTTP", port),
+        ]
     };
-    for (i, label, x, w) in [
-        (1, "TCP port", r.x, width),
-        (2, last, r.x + width, r.w - width),
-    ] {
+    let mut x = r.x;
+    for &(i, label, w) in columns {
         ui.region(Rect::new(x, r.y, w, r.h), |ui| {
             ui.note(label);
             ui.field(&s.fields[i], "", s.focus == i);
         });
+        x += w;
     }
     ui.space(ui.theme().m.gap);
     ui.note("Use a trusted network. No encryption.");
@@ -107,11 +111,52 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
     }
 }
 
+fn beside_art(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut Ui)) {
+    if let Some(img) = app.art.image() {
+        let r = ui.area();
+        let h = r.h - bottom;
+        let margin = ui.theme().m.margin;
+        ui.canvas()
+            .image(r.x + r.w - img.w - margin, r.y + (h - img.h) / 2, img);
+        ui.region(Rect::new(r.x, r.y, r.w - img.w - margin, h), draw);
+    } else {
+        draw(ui);
+    }
+}
+
+fn favourites(app: &Remote, ui: &mut Ui) {
+    let state = &app.client.state;
+    let fav = &state.favourites;
+    if !state.online {
+        ui.heading("Offline");
+        ui.note("Waiting for Kodi");
+        return;
+    }
+    if fav.selected().is_none() {
+        ui.heading(if fav.empty() && fav.loading {
+            "Loading favourites…"
+        } else if fav.empty() && fav.failed {
+            "Cannot load favourites"
+        } else if fav.empty() {
+            "No favourites yet"
+        } else {
+            "No matches"
+        });
+        return;
+    }
+    let rows: Vec<_> = fav
+        .rows()
+        .map(|f| Row::text(&f.title).icon(if f.folder() { "folder" } else { "play" }))
+        .collect();
+    beside_art(app, ui, 0, |ui| ui.list(&fav.list, &rows));
+}
+
 pub fn draw(app: &Remote, ui: &mut Ui) {
     let state = &app.client.state;
     let t = *ui.theme();
     let cfg = &app.config;
     match &app.panel {
+        Panel::Favourites => return favourites(app, ui),
         Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
         Panel::Switch(list) => {
             let rows: Vec<_> = cfg
@@ -178,31 +223,35 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             &format!("{}  ·  {}", active.host, active.port),
         );
         ui.note("Commands are dropped while offline");
-    } else if let Some(player) = media {
-        playing(player, ui, false);
     } else {
-        let gui = &state.gui;
-        let window = if gui.window.is_empty() {
-            "Kodi"
-        } else {
-            &gui.window
-        };
-        let control = if gui.control.is_empty() {
-            "No selection"
-        } else {
-            &gui.control
-        };
-        if let Some(player) = &state.player {
-            line(ui, t.f.small_bold, t.m.note_h, t.c.accent, window);
-            line(ui, t.f.title, t.m.head_h, t.c.fg, control);
-            ui.space(t.m.margin_v);
-            playing(player, ui, true);
-        } else {
-            ui.space(t.m.margin_v);
-            line(ui, t.f.body_bold, t.m.head_h, t.c.accent, window);
-            ui.space(t.m.gap);
-            ui.text_max(control, 2);
-        }
+        beside_art(app, ui, t.m.pill_h + 2 * t.m.margin_v, |ui| {
+            if let Some(player) = media {
+                playing(player, ui, false);
+            } else {
+                let gui = &state.gui;
+                let window = if gui.window.is_empty() {
+                    "Kodi"
+                } else {
+                    &gui.window
+                };
+                let control = if gui.control.is_empty() {
+                    "No selection"
+                } else {
+                    &gui.control
+                };
+                if let Some(player) = &state.player {
+                    line(ui, t.f.small_bold, t.m.note_h, t.c.accent, window);
+                    line(ui, t.f.title, t.m.head_h, t.c.fg, control);
+                    ui.space(t.m.margin_v);
+                    playing(player, ui, true);
+                } else {
+                    ui.space(t.m.margin_v);
+                    line(ui, t.f.body_bold, t.m.head_h, t.c.accent, window);
+                    ui.space(t.m.gap);
+                    ui.text_max(control, 2);
+                }
+            }
+        });
     }
     ui.space((ui.rest().h - t.m.pill_h - 2 * t.m.margin_v).max(0));
     if !state.online {

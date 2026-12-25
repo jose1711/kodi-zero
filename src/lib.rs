@@ -1,3 +1,7 @@
+mod art;
+mod decode;
+mod favourites;
+pub use decode::decode_art;
 mod client;
 mod config;
 mod palette;
@@ -33,6 +37,10 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Quieter, "v", "Volume down"),
     (Louder, "b", "Volume up"),
     (Mute, "m", "Mute or unmute"),
+    (Browse, "r", "Favourites"),
+    (Earlier, "y", "Subtitle delay -"),
+    (Later, "u", "Subtitle delay +"),
+    (Download, "g", "Find subtitles"),
     (Subtitle, "n", "Next subtitle"),
     (SubOff, "d", "Subtitles off"),
     (Audio, "a", "Next audio track"),
@@ -54,6 +62,7 @@ pub struct Remote {
     file: Option<PathBuf>,
     panel: Panel,
     client: Client,
+    art: art::Art,
     typing_guard: Option<Timer>,
 }
 
@@ -66,6 +75,37 @@ impl Remote {
         }
     }
 
+    /// The simulator runs inside a test harness rather than the app executable.
+    pub fn with_image_helper(mut self, binary: PathBuf) -> Self {
+        self.art.helper = Some(binary);
+        self
+    }
+
+    fn update_art(&mut self, cx: &mut Cx) {
+        let state = &self.client.state;
+        let urls: &[String] = match self.panel {
+            Panel::Favourites => state
+                .favourites
+                .selected()
+                .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
+            Panel::Remote if state.input.is_none() => state
+                .player
+                .as_ref()
+                .filter(|p| p.video)
+                .map_or(&[], |p| &p.art),
+            _ => &[],
+        };
+        let addr = if state.online && !urls.is_empty() {
+            self.client
+                .peer()
+                .zip(self.config.current())
+                .map(|(ip, k)| std::net::SocketAddr::new(ip, k.http_port))
+        } else {
+            None
+        };
+        self.art.want(addr, urls, cx);
+    }
+
     // Keep SDK text routing until even a held key has gone quiet. The SDK
     // starts repeating after 500 ms, so the first repeat must land inside it.
     fn guard(&mut self, cx: &mut Cx) {
@@ -75,7 +115,7 @@ impl Remote {
     }
 
     fn editing(&self) -> bool {
-        matches!(self.panel, Panel::Edit(_))
+        matches!(self.panel, Panel::Edit(_) | Panel::Favourites)
             || (matches!(self.panel, Panel::Remote) && self.client.state.input.is_some())
     }
 
@@ -96,6 +136,8 @@ impl Page for Remote {
             .filter(|_| self.config.instances.len() > 1)
         {
             active.label()
+        } else if matches!(self.panel, Panel::Favourites) {
+            "Favourites"
         } else if !matches!(self.panel, Panel::Remote) {
             "Kodi setup"
         } else if self.editing() {
@@ -110,7 +152,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        "Keys and text go to Kodi over plain TCP. Use a trusted network. W switches Kodi. P manages connections and the shared seek step. In full-screen video arrows seek."
+        "Keys and text go to Kodi over plain TCP. Use a trusted network. R searches favourites. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. W switches Kodi. P manages connections. In full-screen video arrows seek."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -136,6 +178,7 @@ impl Page for Remote {
     }
 
     fn stop(&mut self, cx: &mut Cx) {
+        self.art.clear(cx);
         self.client.stop(cx);
     }
 
@@ -149,13 +192,26 @@ impl Page for Remote {
             if let Some(t) = self.typing_guard {
                 cx.cancel(t);
             }
+            self.art.clear(cx);
             self.client.stop(cx);
         }
     }
 
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
+        if self.art.ready(w, cx) {
+            return;
+        }
+        let online = self.client.state.online;
         let was_editing = self.editing();
         self.client.ready(w, cx);
+        if !online
+            && self.client.state.online
+            && !self.client.state.favourites.failed
+            && matches!(self.panel, Panel::Favourites)
+        {
+            self.client.load_favourites(cx);
+        }
+        self.update_art(cx);
         if was_editing && !self.editing() {
             self.guard(cx);
         } else if self.editing() {
@@ -170,6 +226,8 @@ impl Page for Remote {
             self.typing_guard = None;
         } else {
             self.client.timer(t, &self.config, cx);
+            self.update_art(cx);
+            self.art.timer(t, cx);
         }
     }
 
@@ -186,11 +244,16 @@ impl Page for Remote {
             return true;
         }
         self.close_panel(cx);
+        self.update_art(cx);
         false
     }
 
     fn bars(&self) -> Bars {
-        if matches!(self.panel, Panel::Switch(_)) {
+        if matches!(self.panel, Panel::Favourites) {
+            Bars::top()
+                .no_menu()
+                .search(&self.client.state.favourites.search)
+        } else if matches!(self.panel, Panel::Switch(_)) {
             Bars::top()
                 .no_menu()
                 .hints([("Esc", "cancel"), ("F X", "move"), ("Enter", "switch")])
@@ -231,7 +294,8 @@ impl Page for Remote {
             c.add(match key {
                 Text => cmd.opens().chip(5, "keyboard", "Text"),
                 Home => cmd.chip(6, "house", "Home"),
-                Settings | Switch => cmd.opens(),
+                Settings | Switch | Browse | Download => cmd.opens(),
+                Earlier | Later => cmd,
                 Play if self.client.state.playing() => cmd.chip(7, "pause", "Pause"),
                 Play => cmd.chip(7, "play", "Play"),
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
@@ -254,11 +318,17 @@ impl Page for Remote {
             return;
         };
         match key {
+            Browse => {
+                self.panel = Panel::Favourites;
+                self.client.state.favourites.open();
+                self.client.load_favourites(cx);
+            }
             Settings => self.setup(),
             Switch => self.switch(cx),
             Text => self.client.state.input = Some(Input::manual()),
             _ => self.client.press(key, self.config.step, cx),
         }
+        self.update_art(cx);
     }
 
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
@@ -268,6 +338,11 @@ impl Page for Remote {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.typing_guard.is_some() {
             self.guard(cx);
+        } else if matches!(self.panel, Panel::Favourites) {
+            if self.client.state.favourites.key(key) && self.client.launch(cx) {
+                self.close_panel(cx);
+                cx.toast("Opening favourite…");
+            }
         } else if !matches!(self.panel, Panel::Remote) {
             self.settings_key(key, cx);
         } else if let Some(input) = &mut self.client.state.input {
@@ -275,6 +350,7 @@ impl Page for Remote {
                 self.client.submit(cx);
             }
         }
+        self.update_art(cx);
     }
 
     fn draw(&self, ui: &mut Ui) {
@@ -334,7 +410,7 @@ mod tests {
                 count >= 1 && log.borrow().iter().all(|&id| id == key as u32),
                 "{name}"
             );
-            assert_eq!(count > 1, "fxzcjlvb".contains(&name), "{name}");
+            assert_eq!(count > 1, "fxzcjlvbyu".contains(&name), "{name}");
             d.wait(1000);
             assert_eq!(log.borrow().len(), count);
         }

@@ -1,0 +1,109 @@
+use crate::art::{MAX_BYTES, SIZE};
+use gh0st_app::gfx::{color::rgb, Image};
+use std::io::{self, Read, Write};
+use zune_jpeg::{
+    zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions},
+    JpegDecoder, JpegScale,
+};
+
+fn allowed(w: usize, h: usize) -> bool {
+    (1..=4096).contains(&w) && (1..=4096).contains(&h) && w * h <= 4_194_304
+}
+
+fn decode(data: &[u8]) -> Option<Image> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let w = u32::from_be_bytes(data.get(16..20)?.try_into().ok()?) as usize;
+        let h = u32::from_be_bytes(data.get(20..24)?.try_into().ok()?) as usize;
+        if !allowed(w, h) {
+            return None;
+        }
+        return Image::from_png(data, SIZE as u32).ok();
+    }
+    if !data.starts_with(&[255, 216]) || !data.ends_with(&[255, 217]) {
+        return None;
+    }
+    let options = DecoderOptions::default()
+        .set_max_width(4096)
+        .set_max_height(4096)
+        .set_strict_mode(true)
+        .jpeg_set_max_scans(20)
+        .jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    decoder.decode_headers().ok()?;
+    let (mut w, mut h) = decoder.dimensions()?;
+    if !allowed(w, h) {
+        return None;
+    }
+    let scale = match w.max(h) / SIZE {
+        8.. => Some(JpegScale::Eighth),
+        4.. => Some(JpegScale::Quarter),
+        2.. => Some(JpegScale::Half),
+        _ => None,
+    };
+    let bytes = if let Some(scale) = scale {
+        (w, h) = decoder.scaled_dimensions(scale)?;
+        let mut output = vec![0; decoder.scaled_output_buffer_size(scale)?];
+        decoder.decode_scaled_into(scale, &mut output).ok()?;
+        output
+    } else {
+        decoder.decode().ok()?
+    };
+    if !allowed(w, h) || bytes.len() != 3 * w * h {
+        return None;
+    }
+    let side = w.max(h).max(SIZE);
+    let (dw, dh) = ((w * SIZE / side).max(1), (h * SIZE / side).max(1));
+    let mut px = Vec::with_capacity(dw * dh);
+    for y in 0..dh {
+        for x in 0..dw {
+            let at = 3 * ((y * h / dh) * w + x * w / dw);
+            px.push(rgb(bytes[at], bytes[at + 1], bytes[at + 2]));
+        }
+    }
+    Some(Image {
+        w: dw as i32,
+        h: dh as i32,
+        px,
+        alpha: vec![255; dw * dh],
+    })
+}
+
+pub fn decode_art() -> Option<()> {
+    let mut data = Vec::new();
+    io::stdin()
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() > MAX_BYTES {
+        return None;
+    }
+    let image = decode(&data)?;
+    let mut out = vec![image.w as u8, image.h as u8];
+    for (pixel, a) in image.px.into_iter().zip(image.alpha) {
+        out.extend(pixel.to_le_bytes());
+        out.push(a);
+    }
+    io::stdout().write_all(&out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn jpeg_and_png_keep_aspect_and_bad_dimensions_are_rejected() {
+        let jpeg = include_bytes!("../tests/data/ridge.jpg");
+        let img = decode(jpeg).unwrap();
+        assert_eq!((img.w, img.h), (84, 47));
+        let mut jpg = jpeg.to_vec();
+        let sof = jpg.windows(2).position(|w| w == [255, 192]).unwrap();
+        jpg[sof + 5..sof + 9].fill(255);
+        assert!(decode(&jpg).is_none());
+        assert!(decode(&[255, 216, 1, 2, 3, 255, 217]).is_none());
+        assert!(decode(&jpeg[..150]).is_none());
+        let mut png = include_bytes!("../icon.png").to_vec();
+        let img = decode(&png).unwrap();
+        assert_eq!((img.w, img.h), (84, 84));
+        png[16..24].fill(255);
+        assert!(decode(&png).is_none());
+    }
+}

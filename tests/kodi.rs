@@ -381,8 +381,13 @@ fn unresponsive_on_start_and_oversized_input_drop_the_session() {
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
     f.ui.wait(1000);
     let mut p = f.connect();
-    p.write(&vec![b'{'; 131073]);
+    for _ in 0..16 {
+        p.write(&vec![b'{'; 65536]);
+        f.ui.pump(10);
+    }
+    p.write(b"{");
     f.ui.pump(50);
+    assert_eq!(f.ui.toast(), Some("Kodi reply exceeds 1 MiB"));
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
 }
 
@@ -649,6 +654,10 @@ struct Hosts {
 
 impl Hosts {
     fn start(names: &[&str], active: usize) -> (Fake, Self) {
+        Self::with_http(names, active, 8080)
+    }
+
+    fn with_http(names: &[&str], active: usize, http: u16) -> (Fake, Self) {
         let sockets: Vec<_> = names
             .iter()
             .map(|_| {
@@ -667,7 +676,7 @@ impl Hosts {
             .zip(&sockets)
             .map(|(name, s)| {
                 let addr = s.local_addr().unwrap();
-                json!({"host":addr.ip().to_string(),"port":addr.port(),"name":name})
+                json!({"host":addr.ip().to_string(),"port":addr.port(),"name":name,"http_port":http})
             })
             .collect();
         let data = if names.len() == 1 {
@@ -678,7 +687,10 @@ impl Hosts {
         fs::write(&file, data.to_string()).unwrap();
         let f = Fake {
             listener: sockets[active].try_clone().unwrap(),
-            ui: Driver::new(Remote::with_file(file.clone())),
+            ui: Driver::new(
+                Remote::with_file(file.clone())
+                    .with_image_helper(env!("CARGO_BIN_EXE_kodi-zero").into()),
+            ),
         };
         (f, Self { file, sockets })
     }
@@ -965,3 +977,6 @@ fn save_error_keeps_draft_and_reopens_step_dialog_for_retry() {
     assert_eq!(hosts.saved()["step"], 18);
     assert_eq!(hosts.saved()["active"], 0);
 }
+
+#[path = "kodi/features.rs"]
+mod features;

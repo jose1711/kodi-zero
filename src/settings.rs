@@ -1,5 +1,5 @@
 use crate::{
-    config::{Config, Instance, DEFAULT_PORT, LIMIT},
+    config::{Config, Instance, DEFAULT_PORT, HTTP_PORT, LIMIT},
     edit, Remote,
 };
 use gh0st_app::prelude::*;
@@ -12,6 +12,7 @@ const DELETE: u32 = 102;
 pub enum Panel {
     #[default]
     Remote,
+    Favourites,
     Switch(List),
     Manage(List),
     Edit(Box<Editor>),
@@ -25,16 +26,17 @@ fn list(cfg: &Config, index: usize) -> List {
 }
 
 pub struct Editor {
-    pub fields: [TextField; 3],
+    pub fields: [TextField; 4],
     pub focus: usize,
     pub index: usize,
 }
 
 impl Editor {
     fn open(cfg: &Config, index: usize) -> Panel {
-        let mut fields = [TextField::new(), TextField::new(), TextField::new()];
+        let mut fields = std::array::from_fn(|_| TextField::new());
         let item = cfg.instances.get(index);
         fields[1].set(&item.map_or(DEFAULT_PORT, |k| k.port).to_string());
+        fields[3].set(&item.map_or(HTTP_PORT, |k| k.http_port).to_string());
         if let Some(k) = item {
             fields[0].set(&k.host);
             fields[2].set(&k.name);
@@ -49,11 +51,20 @@ impl Editor {
     }
 
     fn candidate(&self, cfg: &Config) -> Result<Config, (usize, &'static str)> {
-        let [host, port, last] = &self.fields;
+        let [host, port, last, http] = &self.fields;
         if cfg.instances.is_empty() {
             return Config::parse(host.text(), port.text(), last.text());
         }
-        let item = Instance::parse(host.text(), port.text(), last.text())?;
+        let mut item = Instance::parse(host.text(), port.text(), last.text())?;
+        item.http_port = if http.text().is_empty() {
+            HTTP_PORT
+        } else {
+            http.text()
+                .parse()
+                .ok()
+                .filter(|&p| p > 0)
+                .ok_or((3, "HTTP port must be 1 to 65535"))?
+        };
         let mut next = cfg.clone();
         if let Some(old) = next.instances.get_mut(self.index) {
             *old = item;
@@ -91,6 +102,11 @@ impl Remote {
         }
         let reconnect =
             switched || self.config.current().map(endpoint) != next.current().map(endpoint);
+        if reconnect
+            || self.config.current().map(|k| k.http_port) != next.current().map(|k| k.http_port)
+        {
+            self.art.clear(cx);
+        }
         self.config = next;
         cx.reset_interaction();
         if reconnect {
@@ -205,7 +221,12 @@ impl Remote {
             }
             Panel::Edit(form) => {
                 if key == Key::Tab {
-                    form.focus = (form.focus + 1) % form.fields.len();
+                    form.focus = (form.focus + 1)
+                        % if self.config.current().is_none() {
+                            3
+                        } else {
+                            4
+                        };
                 } else if edit(&mut form.fields[form.focus], key) {
                     let index = form.index;
                     let first = self.config.instances.is_empty();
@@ -226,7 +247,7 @@ impl Remote {
                     }
                 }
             }
-            Panel::Remote => {}
+            Panel::Remote | Panel::Favourites => {}
         }
     }
 

@@ -9,7 +9,7 @@ pub struct Gui {
     pub control: String,
 }
 
-fn label(v: &Value) -> String {
+pub fn label(v: &Value) -> String {
     // Strip only Kodi's formatting tokens, leaving e.g. [AD] intact.
     let mut parts = v.as_str().unwrap_or("").split('[');
     let mut out = String::from(parts.next().unwrap_or(""));
@@ -26,6 +26,10 @@ fn label(v: &Value) -> String {
         out.push('[');
         out.push_str(part);
     }
+    // Some add-ons echo a stream URL as a fallback title or selection.
+    if out.contains("://") {
+        return String::new();
+    }
     out.trim()
         .chars()
         .take(256)
@@ -40,6 +44,7 @@ fn formatting(tag: &str) -> bool {
     ) || tag == "/COLOR"
         || tag
             .strip_prefix("COLOR ")
+            .or_else(|| tag.strip_prefix("COLOR="))
             .is_some_and(|v| !v.trim().is_empty())
         || tag
             .strip_prefix("TABS ")
@@ -127,6 +132,8 @@ impl Media {
 pub struct Playback {
     pub id: u8,
     pub media: Media,
+    pub video: bool,
+    pub art: Vec<String>,
     pub speed: i32,
     pub live: bool,
     pub total: f64,
@@ -148,6 +155,8 @@ impl Playback {
         Self {
             id,
             media: Media::default(),
+            video: false,
+            art: vec![],
             speed: 0,
             live: false,
             total: 0.,
@@ -228,6 +237,7 @@ impl Input {
 
 #[derive(Default)]
 pub struct State {
+    pub favourites: crate::favourites::Favourites,
     pub online: bool,
     pub gui: Gui,
     pub player: Option<Playback>,
