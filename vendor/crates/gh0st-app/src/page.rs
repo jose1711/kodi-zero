@@ -384,6 +384,7 @@ pub(crate) enum Request {
     Done,
     Quit,
     Toast(String, Tone),
+    ResetInteraction,
     Timer {
         id: u64,
         ms: u64,
@@ -617,6 +618,11 @@ impl Cx<'_> {
     /// Closes every page and exits.
     pub fn quit(&mut self) {
         self.s.requests.push(Request::Quit);
+    }
+
+    /// Forget held keys and dismiss old feedback when the target changes.
+    pub fn reset_interaction(&mut self) {
+        self.s.requests.push(Request::ResetInteraction);
     }
 
     /// A short message that floats above the action bar for two seconds,

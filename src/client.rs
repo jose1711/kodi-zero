@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, Instance};
 use crate::protocol::{route, send_text, Call, Frames, KeyAction};
 use crate::state::{active, Gui, Input, Media, Playback, State};
 use gh0st_app::{Cx, Timer, Tone, Watch};
@@ -19,7 +19,7 @@ struct Attempt {
 }
 
 impl Attempt {
-    fn start(cfg: &Config) -> io::Result<Self> {
+    fn start(cfg: &Instance) -> io::Result<Self> {
         let (signal, done) = UnixStream::pair()?;
         let signal = Arc::new(signal);
         let alive = Arc::downgrade(&signal);
@@ -272,11 +272,17 @@ impl Client {
         };
     }
 
+    pub fn change_target(&mut self, cfg: &Config, cx: &mut Cx) {
+        self.state.input = None;
+        self.failures = 0;
+        self.start(cfg, cx);
+    }
+
     pub fn start(&mut self, cfg: &Config, cx: &mut Cx) {
         self.stop(cx);
-        if cfg.host.is_empty() {
+        let Some(cfg) = cfg.current() else {
             return;
-        }
+        };
         match Attempt::start(cfg) {
             Ok(a) => {
                 self.watch = Some(cx.watch(a.signal.as_raw_fd()));

@@ -1,0 +1,36 @@
+--- a/crates/gh0st-app/src/page.rs
++++ b/crates/gh0st-app/src/page.rs
+@@ -384,6 +384,7 @@
+     Done,
+     Quit,
+     Toast(String, Tone),
++    ResetInteraction,
+     Timer {
+         id: u64,
+         ms: u64,
+@@ -619,6 +620,11 @@
+         self.s.requests.push(Request::Quit);
+     }
+ 
++    /// Forget held keys and dismiss old feedback when the target changes.
++    pub fn reset_interaction(&mut self) {
++        self.s.requests.push(Request::ResetInteraction);
++    }
++
+     /// A short message that floats above the action bar for two seconds,
+     /// longer where it wraps. Past six lines it is cut.
+     pub fn toast(&mut self, text: &str) {
+--- a/crates/gh0st-app/src/runtime.rs
++++ b/crates/gh0st-app/src/runtime.rs
+@@ -607,6 +607,11 @@
+                     closed = self.pop(now) && mine;
+                 }
+                 Request::Quit => self.quit_all(),
++                Request::ResetInteraction => {
++                    self.kb.reset();
++                    self.toast = None;
++                    self.dirty = true;
++                }
+                 Request::Toast(text, tone) => self.show_toast(text, tone, now),
+                 Request::Busy(Some(text)) => match &mut self.busy {
+                     Some(b) => {

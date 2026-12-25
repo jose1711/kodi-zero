@@ -607,6 +607,11 @@ impl Runtime {
                     closed = self.pop(now) && mine;
                 }
                 Request::Quit => self.quit_all(),
+                Request::ResetInteraction => {
+                    self.kb.reset();
+                    self.toast = None;
+                    self.dirty = true;
+                }
                 Request::Toast(text, tone) => self.show_toast(text, tone, now),
                 Request::Busy(Some(text)) => match &mut self.busy {
                     Some(b) => {

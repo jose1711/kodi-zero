@@ -2,6 +2,7 @@ mod client;
 mod config;
 mod palette;
 mod protocol;
+mod settings;
 mod state;
 mod ui;
 
@@ -9,6 +10,7 @@ use client::Client;
 use config::Config;
 use gh0st_app::prelude::*;
 use protocol::KeyAction::{self, *};
+use settings::Panel;
 use state::Input;
 use std::path::PathBuf;
 
@@ -35,39 +37,9 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (SubOff, "d", "Subtitles off"),
     (Audio, "a", "Next audio track"),
     (Text, "t", "Send text"),
-    (Settings, "p", "Settings"),
+    (Switch, "w", "Switch Kodi"),
+    (Settings, "p", "Manage Kodi / seek step"),
 ];
-
-struct Setup {
-    fields: [TextField; 3],
-    focus: usize,
-}
-
-impl Setup {
-    fn new(cfg: &Config) -> Self {
-        let mut fields = [TextField::new(), TextField::new(), TextField::new()];
-        fields[0].set(&cfg.host);
-        fields[1].set(&cfg.port.to_string());
-        fields[2].set(&cfg.step.to_string());
-        Self { fields, focus: 0 }
-    }
-
-    fn key(&mut self, key: Key, cx: &mut Cx) -> Option<Config> {
-        if key == Key::Tab {
-            self.focus = (self.focus + 1) % 3;
-        } else if edit(&mut self.fields[self.focus], key) {
-            let [host, port, step] = &self.fields;
-            match Config::parse(host.text(), port.text(), step.text()) {
-                Ok(cfg) => return Some(cfg),
-                Err((n, msg)) => {
-                    self.focus = n;
-                    cx.toast_tone(Tone::Warning, msg);
-                }
-            }
-        }
-        None
-    }
-}
 
 fn edit(field: &mut TextField, key: Key) -> bool {
     if matches!(key, Key::Char(_)) && field.text().len() >= 16384 {
@@ -80,7 +52,7 @@ fn edit(field: &mut TextField, key: Key) -> bool {
 pub struct Remote {
     config: Config,
     file: Option<PathBuf>,
-    setup: Option<Setup>,
+    panel: Panel,
     client: Client,
     typing_guard: Option<Timer>,
 }
@@ -103,7 +75,8 @@ impl Remote {
     }
 
     fn editing(&self) -> bool {
-        self.setup.is_some() || self.client.state.input.is_some()
+        matches!(self.panel, Panel::Edit(_))
+            || (matches!(self.panel, Panel::Remote) && self.client.state.input.is_some())
     }
 
     fn connect(&mut self, cx: &mut Cx) {
@@ -117,7 +90,13 @@ impl Page for Remote {
     }
 
     fn title(&self) -> &str {
-        if self.setup.is_some() {
+        if let Some(active) = self
+            .config
+            .current()
+            .filter(|_| self.config.instances.len() > 1)
+        {
+            active.label()
+        } else if !matches!(self.panel, Panel::Remote) {
             "Kodi setup"
         } else if self.editing() {
             "Kodi text"
@@ -131,7 +110,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        "Keys and text go to Kodi over plain TCP. Use a trusted network. Arrows also work with Fn. In full-screen video they seek."
+        "Keys and text go to Kodi over plain TCP. Use a trusted network. W switches Kodi. P manages connections and the shared seek step. In full-screen video arrows seek."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -148,11 +127,11 @@ impl Page for Remote {
         let path = self
             .file
             .get_or_insert_with(|| cx.data_dir().join("settings.json"));
-        if let Some(cfg) = Config::load(path) {
-            self.config = cfg;
+        self.config = Config::load(path).unwrap_or_default();
+        if self.config.current().is_some() {
             self.connect(cx);
         } else {
-            self.setup = Some(Setup::new(&self.config));
+            self.setup();
         }
     }
 
@@ -199,23 +178,23 @@ impl Page for Remote {
     }
 
     fn can_back(&self) -> bool {
-        self.editing() && !self.config.host.is_empty()
+        self.config.current().is_some() && (!matches!(self.panel, Panel::Remote) || self.editing())
     }
 
-    fn back(&mut self, _: &mut Cx) -> bool {
+    fn back(&mut self, cx: &mut Cx) -> bool {
         if !self.can_back() {
             return true;
         }
-        if self.setup.is_some() {
-            self.setup = None;
-        } else {
-            self.client.state.input = None;
-        }
+        self.close_panel(cx);
         false
     }
 
     fn bars(&self) -> Bars {
-        if self.setup.is_some() {
+        if matches!(self.panel, Panel::Switch(_)) {
+            Bars::top()
+                .no_menu()
+                .hints([("Esc", "cancel"), ("F X", "move"), ("Enter", "switch")])
+        } else if matches!(self.panel, Panel::Edit(_)) {
             if self.can_back() {
                 Bars::top().hints([("Esc", "cancel"), ("Tab", "next"), ("Enter", "save")])
             } else {
@@ -229,7 +208,19 @@ impl Page for Remote {
     }
 
     fn commands(&self, c: &mut Commands) {
-        if self.typing() {
+        match self.panel {
+            Panel::Manage(_) => return self.management_commands(c),
+            Panel::Remote if self.typing_guard.is_none() => {}
+            _ => return,
+        }
+        if self.editing() {
+            if self.config.instances.len() > 1 {
+                c.add(
+                    Command::action(Switch as u32, "Switch Kodi and discard draft")
+                        .keys("Ctrl+w")
+                        .keys_only(),
+                );
+            }
             return;
         }
         for &(key, spec, label) in KEYS {
@@ -240,7 +231,7 @@ impl Page for Remote {
             c.add(match key {
                 Text => cmd.opens().chip(5, "keyboard", "Text"),
                 Home => cmd.chip(6, "house", "Home"),
-                Settings => cmd.opens(),
+                Settings | Switch => cmd.opens(),
                 Play if self.client.state.playing() => cmd.chip(7, "pause", "Pause"),
                 Play => cmd.chip(7, "play", "Play"),
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
@@ -250,36 +241,35 @@ impl Page for Remote {
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
-        if self.typing() {
+        if matches!(self.panel, Panel::Manage(_)) {
+            return self.manage(id, cx);
+        }
+        if !matches!(self.panel, Panel::Remote)
+            || self.typing_guard.is_some()
+            || (self.editing() && id != Switch as u32)
+        {
             return;
         }
         let Some(&(key, _, _)) = KEYS.iter().find(|(key, _, _)| *key as u32 == id) else {
             return;
         };
         match key {
-            Settings => self.setup = Some(Setup::new(&self.config)),
+            Settings => self.setup(),
+            Switch => self.switch(cx),
             Text => self.client.state.input = Some(Input::manual()),
             _ => self.client.press(key, self.config.step, cx),
         }
     }
 
+    fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        self.settings_answer(id, answer, cx);
+    }
+
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.typing_guard.is_some() {
             self.guard(cx);
-        } else if let Some(setup) = &mut self.setup {
-            if let Some(cfg) = setup.key(key, cx) {
-                if !self.file.as_ref().is_some_and(|p| cfg.save(p).is_ok()) {
-                    cx.toast_tone(Tone::Critical, "Could not save settings");
-                    return;
-                }
-                let changed =
-                    (cfg.host.as_str(), cfg.port) != (self.config.host.as_str(), self.config.port);
-                self.config = cfg;
-                self.setup = None;
-                if changed || !self.client.state.online {
-                    self.connect(cx);
-                }
-            }
+        } else if !matches!(self.panel, Panel::Remote) {
+            self.settings_key(key, cx);
         } else if let Some(input) = &mut self.client.state.input {
             if edit(&mut input.field, key) {
                 self.client.submit(cx);

@@ -1,0 +1,248 @@
+use crate::{
+    config::{Config, Instance, DEFAULT_PORT, LIMIT},
+    edit, Remote,
+};
+use gh0st_app::prelude::*;
+
+const ADD: u32 = 100;
+const STEP: u32 = 101;
+const DELETE: u32 = 102;
+
+#[derive(Default)]
+pub enum Panel {
+    #[default]
+    Remote,
+    Switch(List),
+    Manage(List),
+    Edit(Box<Editor>),
+}
+
+fn list(cfg: &Config, index: usize) -> List {
+    let mut list = List::new();
+    list.set_len(cfg.instances.len());
+    list.select(index);
+    list
+}
+
+pub struct Editor {
+    pub fields: [TextField; 3],
+    pub focus: usize,
+    pub index: usize,
+}
+
+impl Editor {
+    fn open(cfg: &Config, index: usize) -> Panel {
+        let mut fields = [TextField::new(), TextField::new(), TextField::new()];
+        let item = cfg.instances.get(index);
+        fields[1].set(&item.map_or(DEFAULT_PORT, |k| k.port).to_string());
+        if let Some(k) = item {
+            fields[0].set(&k.host);
+            fields[2].set(&k.name);
+        } else if cfg.instances.is_empty() {
+            fields[2].set(&cfg.step.to_string());
+        }
+        Panel::Edit(Box::new(Self {
+            fields,
+            focus: 0,
+            index,
+        }))
+    }
+
+    fn candidate(&self, cfg: &Config) -> Result<Config, (usize, &'static str)> {
+        let [host, port, last] = &self.fields;
+        if cfg.instances.is_empty() {
+            return Config::parse(host.text(), port.text(), last.text());
+        }
+        let item = Instance::parse(host.text(), port.text(), last.text())?;
+        let mut next = cfg.clone();
+        if let Some(old) = next.instances.get_mut(self.index) {
+            *old = item;
+        } else {
+            next.instances.push(item);
+        }
+        Ok(next)
+    }
+}
+
+fn step_dialog(value: &str) -> Dialog {
+    Dialog::text("Seek step in seconds", "1 to 600")
+        .value(value)
+        .yes("save")
+}
+
+impl Remote {
+    pub(crate) fn setup(&mut self) {
+        self.panel = if self.config.current().is_none() {
+            Editor::open(&self.config, 0)
+        } else {
+            Panel::Manage(list(&self.config, self.config.active))
+        };
+    }
+
+    // Only commit a new target after the complete file has been saved. Even
+    // two profiles sharing a network address must never share a draft/session.
+    fn save(&mut self, next: Config, switched: bool, cx: &mut Cx) -> bool {
+        if !self.file.as_ref().is_some_and(|p| next.save(p).is_ok()) {
+            cx.toast_tone(Tone::Critical, "Could not save settings");
+            return false;
+        }
+        fn endpoint(k: &Instance) -> (&str, u16) {
+            (&k.host, k.port)
+        }
+        let reconnect =
+            switched || self.config.current().map(endpoint) != next.current().map(endpoint);
+        self.config = next;
+        cx.reset_interaction();
+        if reconnect {
+            self.client.change_target(&self.config, cx);
+        }
+        true
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Cx) {
+        if index != self.config.active {
+            let mut next = self.config.clone();
+            next.active = index;
+            if !self.save(next, true, cx) {
+                return;
+            }
+        } else {
+            cx.reset_interaction();
+        }
+        self.panel = Panel::Remote;
+    }
+
+    pub(crate) fn switch(&mut self, cx: &mut Cx) {
+        match self.config.instances.len() {
+            0 | 1 => cx.toast("Press P, then Add to set up another Kodi"),
+            2 => self.select(1 - self.config.active, cx),
+            _ => self.panel = Panel::Switch(list(&self.config, self.config.active)),
+        }
+    }
+
+    pub(crate) fn management_commands(&self, c: &mut Commands) {
+        c.add(
+            Command::action(ADD, "Add Kodi")
+                .keys("a")
+                .opens()
+                .chip(5, "plus", "Add")
+                .enabled(self.config.instances.len() < LIMIT),
+        );
+        c.add(
+            Command::action(STEP, "Seek step")
+                .keys("s")
+                .opens()
+                .chip(6, "timer", "Step"),
+        );
+        c.add(
+            Command::action(DELETE, "Delete Kodi")
+                .keys("d")
+                .opens()
+                .chip(7, "trash-2", "Delete"),
+        );
+    }
+
+    pub(crate) fn manage(&mut self, id: u32, cx: &mut Cx) {
+        let Panel::Manage(list) = &self.panel else {
+            return;
+        };
+        match id {
+            ADD if self.config.instances.len() < LIMIT => {
+                self.panel = Editor::open(&self.config, self.config.instances.len());
+            }
+            STEP => cx.ask(STEP, step_dialog(&self.config.step.to_string())),
+            DELETE => {
+                let item = &self.config.instances[list.selected()];
+                cx.ask(
+                    DELETE,
+                    Dialog::confirm("Delete this Kodi?", item.label())
+                        .danger()
+                        .yes("delete"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn settings_answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+        let (Panel::Manage(list), Answer::Yes(value)) = (&self.panel, answer) else {
+            return;
+        };
+        let mut next = self.config.clone();
+        match id {
+            DELETE => {
+                let index = list.selected();
+                next.remove(index);
+                if self.save(next, index == self.config.active, cx) {
+                    self.setup();
+                }
+            }
+            STEP => match Config::parse_step(&value) {
+                Ok(step) => {
+                    next.step = step;
+                    if !self.save(next, false, cx) {
+                        cx.ask(STEP, step_dialog(&value).error("Could not save settings"));
+                    }
+                }
+                Err(msg) => cx.ask(STEP, step_dialog(&value).error(msg)),
+            },
+            _ => {}
+        }
+    }
+
+    pub(crate) fn settings_key(&mut self, key: Key, cx: &mut Cx) {
+        match &mut self.panel {
+            Panel::Manage(rows) => {
+                if let Some(Action::Open(i)) = rows.key(key) {
+                    cx.reset_interaction();
+                    self.panel = Editor::open(&self.config, i);
+                }
+            }
+            Panel::Switch(rows) => {
+                if let Some(Action::Open(i)) = rows.key(key) {
+                    self.select(i, cx);
+                }
+            }
+            Panel::Edit(form) => {
+                if key == Key::Tab {
+                    form.focus = (form.focus + 1) % form.fields.len();
+                } else if edit(&mut form.fields[form.focus], key) {
+                    let index = form.index;
+                    let first = self.config.instances.is_empty();
+                    match form.candidate(&self.config) {
+                        Ok(next) => {
+                            if self.save(next, false, cx) {
+                                self.panel = if first {
+                                    Panel::Remote
+                                } else {
+                                    Panel::Manage(list(&self.config, index))
+                                };
+                            }
+                        }
+                        Err((n, msg)) => {
+                            form.focus = n;
+                            cx.toast_tone(Tone::Warning, msg);
+                        }
+                    }
+                }
+            }
+            Panel::Remote => {}
+        }
+    }
+
+    pub(crate) fn close_panel(&mut self, cx: &mut Cx) {
+        cx.reset_interaction();
+        self.panel = match &self.panel {
+            Panel::Edit(form) => Panel::Manage(list(
+                &self.config,
+                form.index
+                    .min(self.config.instances.len().saturating_sub(1)),
+            )),
+            Panel::Remote => {
+                self.client.state.input = None;
+                Panel::Remote
+            }
+            _ => Panel::Remote,
+        }
+    }
+}

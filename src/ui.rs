@@ -1,4 +1,9 @@
-use crate::{protocol::VIDEO_WINDOW, state::Playback, Remote, Setup};
+use crate::{
+    protocol::VIDEO_WINDOW,
+    settings::{Editor, Panel},
+    state::Playback,
+    Remote,
+};
 use gh0st_app::gfx::{Color, Font, Rect};
 use gh0st_app::prelude::*;
 
@@ -8,13 +13,28 @@ fn line(ui: &mut Ui, font: Font, h: i32, color: Color, text: &str) {
     font.draw_elided(ui.canvas(), x, y, text, w, color);
 }
 
-fn settings(s: &Setup, ui: &mut Ui) {
-    ui.note("Kodi host");
+fn settings(s: &Editor, count: usize, ui: &mut Ui) {
+    let first = count == 0;
+    ui.note(if first {
+        "Kodi host"
+    } else if s.index == count {
+        "Add Kodi · Host"
+    } else {
+        "Edit Kodi · Host"
+    });
     ui.field(&s.fields[0], "Host name or IP address", s.focus == 0);
     let r = ui.take(ui.theme().m.note_h + ui.theme().m.field_h + ui.theme().m.field_gap);
-    for (i, label) in [(1, "TCP port"), (2, "Seek step (s)")] {
-        let x = if i == 1 { r.x } else { r.x + r.w / 2 };
-        ui.region(Rect::new(x, r.y, r.w / 2, r.h), |ui| {
+    let width = if first { r.w / 2 } else { r.w / 3 };
+    let last = if first {
+        "Seek step (s)"
+    } else {
+        "Name (optional)"
+    };
+    for (i, label, x, w) in [
+        (1, "TCP port", r.x, width),
+        (2, last, r.x + width, r.w - width),
+    ] {
+        ui.region(Rect::new(x, r.y, w, r.h), |ui| {
             ui.note(label);
             ui.field(&s.fields[i], "", s.focus == i);
         });
@@ -90,9 +110,39 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
 pub fn draw(app: &Remote, ui: &mut Ui) {
     let state = &app.client.state;
     let t = *ui.theme();
-    if let Some(setup) = &app.setup {
-        return settings(setup, ui);
+    let cfg = &app.config;
+    match &app.panel {
+        Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
+        Panel::Switch(list) => {
+            let rows: Vec<_> = cfg
+                .instances
+                .iter()
+                .enumerate()
+                .map(|(i, k)| Row::pick(k.label(), i == cfg.active))
+                .collect();
+            ui.note("Switch Kodi");
+            return ui.list(list, &rows);
+        }
+        Panel::Manage(list) => {
+            let rows: Vec<_> = cfg
+                .instances
+                .iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    let row = Row::link(k.label());
+                    if i == cfg.active {
+                        row.value("Active")
+                    } else {
+                        row
+                    }
+                })
+                .collect();
+            ui.note(&format!("Enter to edit   ·   Seek step {} s", cfg.step));
+            return ui.list(list, &rows);
+        }
+        Panel::Remote => {}
     }
+    let Some(active) = cfg.current() else { return };
     if let Some(input) = &state.input {
         ui.space(t.m.margin_v);
         line(ui, t.f.title, t.m.head_h, t.c.fg, &input.title);
@@ -125,7 +175,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             t.f.body,
             t.m.head_h,
             t.c.muted,
-            &format!("{}  ·  {}", app.config.host, app.config.port),
+            &format!("{}  ·  {}", active.host, active.port),
         );
         ui.note("Commands are dropped while offline");
     } else if let Some(player) = media {
@@ -156,7 +206,12 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     }
     ui.space((ui.rest().h - t.m.pill_h - 2 * t.m.margin_v).max(0));
     if !state.online {
-        ui.keys(&[KeyHint::new("p", "settings"), KeyHint::new("Fn h", "help")]);
+        let extra = if cfg.instances.len() > 1 {
+            KeyHint::new("w", "switch")
+        } else {
+            KeyHint::new("Fn h", "help")
+        };
+        ui.keys(&[KeyHint::new("p", "settings"), extra]);
     } else if full {
         ui.keys(&[
             space,

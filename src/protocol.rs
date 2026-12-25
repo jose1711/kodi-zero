@@ -72,6 +72,7 @@ pub enum KeyAction {
     Audio,
     Text,
     Settings,
+    Switch,
 }
 
 impl KeyAction {
@@ -170,7 +171,7 @@ pub fn route(
                 json!({"playerid":player?,"stream":"next"}),
             ))
         }
-        Text | Settings => return None,
+        Text | Settings | Switch => return None,
     };
     Some(rpc(input, json!({})))
 }

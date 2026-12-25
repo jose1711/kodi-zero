@@ -29,3 +29,11 @@ of this subset at the revision above. The copy here already has the patch.
   that bar. System overlays such as the hold-to-close strip stay with the OS.
 - `Driver::with_config` starts a test with an existing scratch configuration
   so tests can check startup and reload without changing `HOME`.
+
+## Switching remotes
+
+Apply [reset-interaction.patch](reset-interaction.patch) after the palette
+patch. It adds `Cx::reset_interaction()` to clear the SDK keyboard's held
+keys and the current toast between targets. Enter on a list does not itself
+cancel a repeating arrow. Without this reset a held arrow could be sent to
+the newly selected Kodi. The patch is included in this copy.

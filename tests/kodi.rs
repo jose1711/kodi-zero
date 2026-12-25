@@ -637,3 +637,331 @@ fn slow_addon_then_response_resumes_polling_on_same_socket() {
     p.answer("Input.Select", json!("OK"));
     assert!(f.listener.accept().is_err());
 }
+
+const LIVING: &str = "Obývačka";
+const LONG: &str = "Spálňa na poschodí pri veľkej knižnici a čitateľskom kresle";
+const STUDY: &str = "Pracovňa";
+
+struct Hosts {
+    file: std::path::PathBuf,
+    sockets: Vec<TcpListener>,
+}
+
+impl Hosts {
+    fn start(names: &[&str], active: usize) -> (Fake, Self) {
+        let sockets: Vec<_> = names
+            .iter()
+            .map(|_| {
+                let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                socket.set_nonblocking(true).unwrap();
+                socket
+            })
+            .collect();
+        let file = std::env::temp_dir().join(format!(
+            "hosts-{}-{}.json",
+            std::process::id(),
+            sockets[0].local_addr().unwrap().port()
+        ));
+        let items: Vec<_> = names
+            .iter()
+            .zip(&sockets)
+            .map(|(name, s)| {
+                let addr = s.local_addr().unwrap();
+                json!({"host":addr.ip().to_string(),"port":addr.port(),"name":name})
+            })
+            .collect();
+        let data = if names.len() == 1 {
+            json!({"host":items[0]["host"],"port":items[0]["port"],"step":23})
+        } else {
+            json!({"instances":items,"active":active,"step":15})
+        };
+        fs::write(&file, data.to_string()).unwrap();
+        let f = Fake {
+            listener: sockets[active].try_clone().unwrap(),
+            ui: Driver::new(Remote::with_file(file.clone())),
+        };
+        (f, Self { file, sockets })
+    }
+
+    fn connect(&self, f: &mut Fake, index: usize) -> Peer {
+        f.listener = self.sockets[index].try_clone().unwrap();
+        f.connect()
+    }
+
+    fn saved(&self) -> Value {
+        serde_json::from_slice(&fs::read(&self.file).unwrap()).unwrap()
+    }
+}
+
+impl Drop for Hosts {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.file);
+    }
+}
+
+impl Peer {
+    fn closed_without_more_requests(&mut self) {
+        assert!(self.0.fill_buf().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn one_host_explains_add_and_first_save_migrates_without_reconnecting() {
+    let (mut f, hosts) = Hosts::start(&[""], 0);
+    let old = fs::read_to_string(&hosts.file).unwrap();
+    assert!(hosts.saved().get("instances").is_none());
+    let mut p = f.connect();
+    assert_eq!(f.ui.title(), "Kodi Zero");
+    f.ui.keys("w");
+    assert!(f.ui.toast().unwrap().contains("Press P"));
+    f.ui.keys("p\nesc");
+    assert_eq!(fs::read_to_string(&hosts.file).unwrap(), old);
+    f.ui.keys("p\nenter\ntab\ntab\ntype Blue Room\nenter\nesc\nh");
+    p.answer("Input.Home", json!("OK"));
+    assert_eq!(hosts.saved()["instances"][0]["name"], "Blue Room");
+    assert_eq!(hosts.saved()["step"], 23);
+    assert_eq!(hosts.saved()["active"], 0);
+}
+
+#[test]
+fn two_hosts_drop_pending_and_offline_commands_and_restore_last_target() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
+    let mut old = f.connect();
+    assert_eq!(f.ui.title(), LIVING);
+    screen(&mut f.ui, "named-remote");
+    f.ui.keys("down f");
+    old.recv("Input.Up"); // deliberately leave the command unacknowledged
+    f.ui.keys("w\ns");
+    assert_eq!(f.ui.title(), STUDY);
+    assert_eq!(f.ui.status().as_deref(), Some("Linking"));
+    assert_eq!(f.ui.toast(), Some("Offline. Command dropped"));
+    old.closed_without_more_requests();
+    let mut new = hosts.connect(&mut f, 1);
+    f.ui.wait(650).keys("up f");
+    new.quiet();
+    f.ui.keys("c");
+    new.answer("Input.Right", json!("OK"));
+    f.ui.pump(10).pause().wait(3000).resume();
+    new.closed_without_more_requests();
+    let mut resumed = hosts.connect(&mut f, 1);
+    f.ui.keys("h");
+    resumed.answer("Input.Home", json!("OK"));
+    assert_eq!(hosts.saved()["active"], 1);
+    f.ui = Driver::new(Remote::with_file(hosts.file.clone()));
+    assert_eq!(f.ui.title(), STUDY);
+    hosts.connect(&mut f, 1).quiet();
+    assert!(hosts.sockets[0].accept().is_err());
+}
+
+#[test]
+fn manage_screens_fit_long_names_and_dialogs() {
+    let (mut f, _hosts) = Hosts::start(&[LIVING, LONG, STUDY], 1);
+    let _peer = f.connect();
+    assert_eq!(f.ui.title(), LONG);
+    screen(&mut f.ui, "long-name");
+    f.ui.keys("p");
+    screen(&mut f.ui, "manage");
+    f.ui.keys("5");
+    screen(&mut f.ui, "add");
+    f.ui.keys("esc\n6");
+    screen(&mut f.ui, "step");
+    f.ui.keys("esc\nesc\np");
+    f.ui.keys("enter");
+    screen(&mut f.ui, "edit");
+    f.ui.keys("esc\nd");
+    screen(&mut f.ui, "delete");
+    f.ui.keys("esc\nesc");
+    assert_eq!(f.ui.title(), LONG);
+}
+
+#[test]
+fn three_hosts_select_with_arrows_and_stop_list_repeat_before_routing() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, LONG, STUDY], 1);
+    let mut old = f.connect();
+    f.ui.keys("w");
+    screen(&mut f.ui, "switch");
+    f.ui.keys("up\nx\nf\ndown x\nenter\nup x");
+    assert_eq!(hosts.saved()["active"], 1);
+    f.ui.keys("w\ndown x\nenter");
+    assert_eq!(f.ui.title(), STUDY);
+    old.closed_without_more_requests();
+    let mut new = hosts.connect(&mut f, 2);
+    f.ui.wait(750).keys("up x");
+    new.quiet();
+    f.ui.keys("f");
+    new.answer("Input.Up", json!("OK"));
+}
+
+#[test]
+fn switch_ignores_late_connection_result_and_old_retry_timer() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
+    // Let connect() finish, without pumping the completion watch.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut abandoned = loop {
+        if let Ok((s, _)) = hosts.sockets[0].accept() {
+            s.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            break Peer(BufReader::new(s));
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    f.ui.keys("w");
+    let new = hosts.connect(&mut f, 1);
+    abandoned.closed_without_more_requests();
+    drop(new);
+    f.ui.pump(20);
+    assert_eq!(f.ui.status().as_deref(), Some("Offline"));
+    f.ui.keys("w");
+    let mut again = hosts.connect(&mut f, 0);
+    f.ui.wait(1500).keys("h");
+    again.answer("Input.Home", json!("OK"));
+    assert!(hosts.sockets[1].accept().is_err());
+}
+
+#[test]
+fn switching_from_editor_drops_draft_and_cancelling_picker_keeps_it() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY, LONG], 0);
+    let mut old = f.connect();
+    f.ui.keys("t\ntype wow\nctrl+w\nesc\nenter");
+    assert_eq!(old.answer("Input.SendText", json!("OK"))["text"], "wow");
+    f.ui.pump(20).wait(150);
+    old.recv("GUI.GetProperties");
+    old.recv("Player.GetActivePlayers");
+    old.notify(
+        "Input.OnInputRequested",
+        json!({"type":"keyboard","value":"secret"}),
+    );
+    f.ui.pump(20).keys("type draft\nctrl+w\nx\nenter");
+    old.closed_without_more_requests();
+    let mut new = hosts.connect(&mut f, 1);
+    new.quiet();
+    f.ui.keys("enter\nt\ntype new\nenter");
+    new.answer("Input.Select", json!("OK"));
+    assert_eq!(new.answer("Input.SendText", json!("OK"))["text"], "new");
+}
+
+#[test]
+fn delete_inactive_then_active_then_last_with_confirmation() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY, LONG], 1);
+    let mut p = f.connect();
+    f.ui.keys("p\nf\n7");
+    assert!(f.ui.dialog().is_some());
+    f.ui.keys("esc");
+    assert_eq!(hosts.saved()["instances"].as_array().unwrap().len(), 3);
+    f.ui.keys("d\nenter\nesc\nh");
+    assert_eq!(hosts.saved()["active"], 0);
+    assert_eq!(f.ui.title(), STUDY);
+    p.recv("Input.Home");
+    f.ui.keys("p\nd\nenter");
+    p.closed_without_more_requests();
+    let mut last = hosts.connect(&mut f, 2);
+    assert_eq!(hosts.saved()["instances"][0]["name"], LONG);
+    f.ui.keys("d\nenter");
+    last.closed_without_more_requests();
+    assert_eq!(hosts.saved()["instances"], json!([]));
+    assert_eq!(f.ui.title(), "Kodi setup");
+    f.ui.keys("enter");
+    assert_eq!(f.ui.toast(), Some("Enter a host name or IP address"));
+}
+
+#[test]
+fn rename_step_and_add_keep_socket_but_editing_active_port_reconnects() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
+    let mut p = f.connect();
+    f.ui.keys("p\nenter\ntab\ntab\nspace\ntype TV\nenter");
+    assert_eq!(f.ui.title(), "Obývačka TV");
+    f.ui.keys("6\nbackspace\nbackspace\ntype 42\nenter");
+    assert_eq!(hosts.saved()["step"], 42);
+    let addr = hosts.sockets[1].local_addr().unwrap();
+    f.ui.keys(&format!("5\ntype {}\nenter\nesc\nh", addr.ip()));
+    assert_eq!(hosts.saved()["instances"].as_array().unwrap().len(), 3);
+    assert_eq!(hosts.saved()["instances"][2]["name"], "");
+    p.answer("Input.Home", json!("OK"));
+    f.ui.pump(10).keys("p\nenter\ntab");
+    f.ui.keys(
+        &"backspace\n".repeat(
+            hosts.sockets[0]
+                .local_addr()
+                .unwrap()
+                .port()
+                .to_string()
+                .len(),
+        ),
+    );
+    f.ui.keys(&format!("type {}\nenter", addr.port()));
+    let mut new = hosts.connect(&mut f, 1);
+    f.ui.keys("esc\nh");
+    new.answer("Input.Home", json!("OK"));
+}
+
+#[test]
+fn save_error_retains_current_connection_and_unsaved_form() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
+    let mut old = f.connect();
+    let blocked = hosts.file.with_extension("tmp");
+    fs::create_dir(&blocked).unwrap();
+    f.ui.keys("w");
+    assert_eq!(f.ui.toast(), Some("Could not save settings"));
+    assert_eq!(f.ui.title(), LIVING);
+    f.ui.keys("h\np\nenter\ntab\ntab\ntype abc\nenter");
+    old.answer("Input.Home", json!("OK"));
+    assert_eq!(hosts.saved()["instances"][0]["name"], LIVING);
+    fs::remove_dir(blocked).unwrap();
+    f.ui.keys("enter");
+    assert_eq!(hosts.saved()["instances"][0]["name"], "Obývačkaabc");
+}
+
+#[test]
+fn switch_clears_fullscreen_window_player_and_volume_feedback() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, ""], 0);
+    let mut old = f.connect();
+    old.notify("Player.OnPlay", json!({}));
+    f.ui.pump(20).wait(150);
+    old.gui(12005);
+    old.answer(
+        "Player.GetActivePlayers",
+        json!([{"playerid":1,"type":"video"}]),
+    );
+    f.ui.pump(20);
+    old.answer("Player.GetProperties", json!({"speed":1}));
+    old.answer("Player.GetItem", json!({"item":{"title":"First video"}}));
+    f.ui.pump(20).keys("b");
+    old.answer("Application.SetVolume", json!(23));
+    f.ui.pump(20);
+    assert_eq!(f.ui.toast(), Some("Volume 23%"));
+    assert!(hint(&mut f.ui, codes::SPACE));
+    f.ui.keys("w");
+    assert_eq!(f.ui.toast(), None);
+    assert_eq!(f.ui.title(), Ipv4Addr::LOCALHOST.to_string());
+    old.closed_without_more_requests();
+    assert!(!hint(&mut f.ui, codes::SPACE));
+    f.listener = hosts.sockets[1].try_clone().unwrap();
+    let mut new = f.accept();
+    new.answer("JSONRPC.SetConfiguration", json!({}));
+    new.gui(10000);
+    f.ui.pump(20);
+    // Even before the new player query returns, the old player must be gone.
+    let before = f.ui.frame().pixels()[320 * 18..].to_vec();
+    new.answer("Player.GetActivePlayers", json!([]));
+    f.ui.pump(20);
+    assert!(before == f.ui.frame().pixels()[320 * 18..]);
+    f.ui.keys("c");
+    new.answer("Input.Right", json!("OK"));
+}
+
+#[test]
+fn save_error_keeps_draft_and_reopens_step_dialog_for_retry() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
+    let mut p = f.connect();
+    let blocked = hosts.file.with_extension("tmp");
+    fs::create_dir(&blocked).unwrap();
+    f.ui.keys("t\ntype draft\nctrl+w\nenter");
+    assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "draft");
+    f.ui.keys("p\ns\nbackspace\nbackspace\ntype 18\nenter");
+    assert!(f.ui.dialog().is_some());
+    assert_eq!(hosts.saved()["step"], 15);
+    fs::remove_dir(blocked).unwrap();
+    f.ui.keys("enter");
+    assert_eq!(hosts.saved()["step"], 18);
+    assert_eq!(hosts.saved()["active"], 0);
+}
