@@ -18,6 +18,7 @@ pub enum Panel {
     Pick,
     Log,
     Learn,
+    Camera,
     Buttons(List),
     Addons,
     Power(List),
@@ -286,6 +287,7 @@ impl Remote {
             | Panel::Remote
             | Panel::Log
             | Panel::Learn
+            | Panel::Camera
             | Panel::Buttons(_)
             | Panel::Recent
             | Panel::Pick
@@ -322,6 +324,10 @@ impl Remote {
                     list.select(row);
                     Panel::Buttons(list)
                 })
+            }
+            Panel::Camera => {
+                self.camera_off(cx);
+                Panel::Remote
             }
             Panel::Pick => {
                 self.client.state.picker = None;

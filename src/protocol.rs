@@ -87,6 +87,7 @@ pub enum KeyAction {
     TvOn,
     Wake,
     Layout,
+    Camera,
     TvLouder,
     TvQuieter,
     TvMute,
@@ -265,7 +266,7 @@ pub fn route(
         Layout | Power | TvOn | Wake | Text | Settings | Switch | Browse | Channels | Addons
         | Youtube | TvLouder | TvQuieter | LearnLouder | LearnQuieter | TvMute | TvPower
         | TvInput | LearnMute | LearnPower | LearnInput | Recent | Previous | Jump | Subtitles
-        | Tracks | Queue => return None,
+        | Tracks | Queue | Camera => return None,
     };
     Some(rpc(input, json!({})))
 }

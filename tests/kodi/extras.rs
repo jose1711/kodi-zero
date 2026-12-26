@@ -3,7 +3,7 @@
 use super::*;
 use features::Web;
 
-const OPEN: &str = "Player.Open";
+pub(super) const OPEN: &str = "Player.Open";
 const PROPS: &str = "Player.GetProperties";
 
 fn channel(f: &mut Fake, web: &Web, number: u32) {
@@ -26,15 +26,15 @@ fn opened(f: &mut Fake, web: &Web) -> Value {
 }
 
 /// A Kodi that keeps answering the regular reads about what it plays.
-struct Player {
-    p: Peer,
-    props: Value,
-    title: &'static str,
-    item: Option<Value>,
+pub(super) struct Player {
+    pub(super) p: Peer,
+    pub(super) props: Value,
+    pub(super) title: &'static str,
+    pub(super) item: Option<Value>,
 }
 
 impl Player {
-    fn new(p: Peer) -> Self {
+    pub(super) fn new(p: Peer) -> Self {
         Self {
             p,
             props: Value::Null,
@@ -43,12 +43,12 @@ impl Player {
         }
     }
 
-    fn reply(&mut self, v: &Value, result: Value) {
+    pub(super) fn reply(&mut self, v: &Value, result: Value) {
         self.p
             .write(json!({"id":v["id"],"result":result}).to_string().as_bytes());
     }
 
-    fn poll(&mut self, v: &Value) -> bool {
+    pub(super) fn poll(&mut self, v: &Value) -> bool {
         let result = match v["method"].as_str().unwrap() {
             "GUI.GetProperties" => json!({"currentwindow":{"id":10025,"label":"Filmy"}}),
             "Player.GetActivePlayers" if self.props.is_null() => json!([]),
@@ -64,7 +64,7 @@ impl Player {
         true
     }
 
-    fn next(&mut self) -> Value {
+    pub(super) fn next(&mut self) -> Value {
         serde_json::Deserializer::from_reader(&mut self.p.0)
             .into_iter()
             .next()
@@ -72,7 +72,7 @@ impl Player {
             .unwrap()
     }
 
-    fn answer(&mut self, f: &mut Fake, method: &str, result: Value) -> Value {
+    pub(super) fn answer(&mut self, f: &mut Fake, method: &str, result: Value) -> Value {
         loop {
             f.ui.pump(5);
             let v = self.next();
@@ -86,7 +86,7 @@ impl Player {
     }
 
     /// Announces a change and answers until the app has read all of it.
-    fn plays(&mut self, f: &mut Fake, props: Value, title: &'static str) {
+    pub(super) fn plays(&mut self, f: &mut Fake, props: Value, title: &'static str) {
         self.idle(f);
         (self.props, self.title) = (props, title);
         self.p.notify("Player.OnPropertyChanged", json!({}));
@@ -101,7 +101,7 @@ impl Player {
     }
 
     /// Nothing but regular reads has arrived.
-    fn idle(&mut self, f: &mut Fake) {
+    pub(super) fn idle(&mut self, f: &mut Fake) {
         loop {
             f.ui.pump(15);
             self.p.0.get_ref().set_nonblocking(true).unwrap();
@@ -116,7 +116,7 @@ impl Player {
     }
 }
 
-fn film(seconds: u32, speed: i32) -> Value {
+pub(super) fn film(seconds: u32, speed: i32) -> Value {
     json!({"speed":speed,"position":0,
         "time":{"hours":seconds / 3600,"minutes":seconds / 60 % 60,"seconds":seconds % 60},
         "totaltime":{"hours":2,"minutes":0}})

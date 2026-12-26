@@ -542,6 +542,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         Panel::Favourites => return favourites(app, ui),
         Panel::Channels => return channels(app, ui),
         Panel::Learn => return app.draw_learn(ui),
+        Panel::Camera => return app.draw_camera(ui),
         Panel::Buttons(list) => return app.draw_buttons(list, ui),
         Panel::Pick => return app.draw_pick(ui),
         Panel::Recent => return recent(app, ui),

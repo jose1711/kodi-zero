@@ -798,6 +798,13 @@ impl Client {
         true
     }
 
+    /// Zero's own address and Kodi's, as the connection has them.
+    pub fn addresses(&self) -> Option<(std::net::IpAddr, std::net::IpAddr)> {
+        let socket = &self.session.as_ref().filter(|_| self.state.online)?.socket;
+        let ip = |a: std::net::SocketAddr| a.ip().to_canonical();
+        Some((ip(socket.local_addr().ok()?), ip(socket.peer_addr().ok()?)))
+    }
+
     pub fn http_peer(&self) -> Option<std::net::SocketAddr> {
         let mut addr = self.session.as_ref()?.socket.peer_addr().ok()?;
         addr.set_port(self.http_port);

@@ -1,0 +1,300 @@
+//! The camera on the TV, with a stand-in for the helper and for its camera.
+use super::extras::{film, Player, OPEN};
+use super::*;
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+
+/// Tells what the app sent, says what the test writes and notes its end.
+const HELPER: &str = r#"read -r s; echo "$s" > "$0/setup.new"; mv "$0/setup.new" "$0/setup"
+exec 3<>"$0/say"; cat <&3 & p=$!; echo $$ $p > "$0/pids"
+cat > /dev/null; kill $p; : > "$0/off""#;
+
+struct Helper(PathBuf);
+
+impl Helper {
+    fn new() -> (Fake, Player, Self) {
+        let mut f = Fake::configured(1, |app| app);
+        let port = f.listener.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("camera-{}-{port}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // The SDK's driver reaps every child of this process, so its exit
+        // status may be lost. Look for the result.
+        let _ = Command::new("mkfifo").arg(dir.join("say")).status();
+        assert!(dir.join("say").exists());
+        // The first app connects too. Take that before the second one does.
+        drop(f.accept());
+        let file = dir.join("settings.json");
+        fs::write(&file, json!({"host":"127.0.0.1","port":port}).to_string()).unwrap();
+        let argv = ["sh", "-c", HELPER, dir.to_str().unwrap()].map(str::to_owned);
+        f.ui = Driver::new(Remote::with_file(file).with_camera(argv.to_vec()));
+        let p = Player::new(f.connect());
+        (f, p, Self(dir))
+    }
+
+    fn wait(&self, name: &str) -> String {
+        let end = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(text) = fs::read_to_string(self.0.join(name)) {
+                return text;
+            }
+            assert!(Instant::now() < end, "no {name}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn start(&self, f: &mut Fake) -> Value {
+        f.ui.keys("shift+c");
+        assert!(f.ui.awake());
+        serde_json::from_str(&self.wait("setup")).unwrap()
+    }
+
+    fn say(&self, f: &mut Fake, line: &str) {
+        fs::write(self.0.join("say"), format!("{line}\n")).unwrap();
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(5));
+            f.ui.pump(10);
+        }
+    }
+
+    fn off(&self, f: &Fake) {
+        self.wait("off");
+        assert!(!f.ui.awake());
+        assert_ne!(f.ui.status().as_deref(), Some("On air"));
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn camera_opens_in_kodi_and_s_stops_both() {
+    let (mut f, mut p, h) = Helper::new();
+    let setup = h.start(&mut f);
+    assert_eq!(setup["listen"], "127.0.0.1");
+    assert_eq!(setup["kodi"], "127.0.0.1");
+    let secret = setup["path"].as_str().unwrap().to_owned();
+    assert_eq!(secret.len(), 32);
+    screen(&mut f.ui, "camera-starting");
+    assert_eq!(f.ui.title(), "Camera to TV");
+    p.idle(&mut f);
+    h.say(&mut f, "ready 4321");
+    let asked = p.answer(&mut f, OPEN, json!("OK"));
+    let url = format!("http://127.0.0.1:4321/{secret}/Zero%20camera.mkv");
+    assert_eq!(asked, json!({"item":{"file":url}}));
+    assert_eq!(f.ui.status().as_deref(), Some("Online"));
+    p.item = Some(json!({"label":"Zero camera.mkv","file":url,"mediapath":url}));
+    p.plays(&mut f, film(1, 1), "");
+    h.say(&mut f, "live");
+    assert_eq!(f.ui.status().as_deref(), Some("On air"));
+    screen(&mut f.ui, "camera-live");
+    // Other letters do nothing here.
+    f.ui.keys("h\nv\nr\nf\n8");
+    p.idle(&mut f);
+    f.ui.keys("s");
+    p.answer(&mut f, "Player.Stop", json!("OK"));
+    h.off(&f);
+    assert_eq!(f.ui.title(), "Kodi Zero");
+}
+
+#[test]
+fn camera_ends_with_the_app_the_viewer_or_a_refusal_and_leaves_other_videos_alone() {
+    for case in ["back", "away", "gone", "refused", "crash", "busy"] {
+        let (mut f, mut p, h) = Helper::new();
+        h.start(&mut f);
+        if case == "busy" {
+            h.say(&mut f, "error busy");
+            assert_eq!(f.ui.toast(), Some("Camera is in use. Close the Camera app"));
+            h.off(&f);
+            p.idle(&mut f);
+            continue;
+        }
+        h.say(&mut f, "ready 4321");
+        if case == "refused" {
+            let v = p.next();
+            assert_eq!(v["method"], OPEN);
+            p.p.write(
+                json!({"id":v["id"],"error":{"code":-32100,"message":"Failed"}})
+                    .to_string()
+                    .as_bytes(),
+            );
+            f.ui.pump(30);
+            assert_eq!(f.ui.toast(), Some("Kodi cannot open the camera"));
+            h.off(&f);
+            continue;
+        }
+        p.answer(&mut f, OPEN, json!("OK"));
+        // Somebody opened a film in Kodi meanwhile. It must go on.
+        p.plays(&mut f, film(60, 1), "Film");
+        match case {
+            "back" => {
+                f.ui.keys("esc");
+            }
+            "away" => {
+                f.ui.pause();
+            }
+            "gone" => h.say(&mut f, "gone"),
+            _ => {
+                let pids = h.wait("pids");
+                let _ = Command::new("kill")
+                    .arg("-9")
+                    .args(pids.split_whitespace())
+                    .status();
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(5));
+                    f.ui.pump(10);
+                }
+                assert!(!f.ui.awake());
+            }
+        }
+        if case != "crash" {
+            h.off(&f);
+        }
+        if case != "away" {
+            p.idle(&mut f);
+        }
+        match case {
+            "gone" => assert_eq!(f.ui.toast(), Some("Camera is off")),
+            "crash" => assert_eq!(f.ui.toast(), Some("The camera stopped unexpectedly")),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn leaving_the_app_stops_the_camera_in_kodi_too() {
+    let (mut f, mut p, h) = Helper::new();
+    h.start(&mut f);
+    h.say(&mut f, "ready 4321");
+    let asked = p.answer(&mut f, OPEN, json!("OK"));
+    let url = asked["item"]["file"].as_str().unwrap();
+    p.item = Some(json!({"label":"Zero camera.mkv","file":url,"mediapath":url}));
+    p.plays(&mut f, film(1, 1), "");
+    f.ui.pause();
+    h.off(&f);
+    // The connection closes behind the request.
+    assert_eq!(p.next()["method"], "Player.Stop");
+}
+
+#[test]
+fn camera_needs_kodi() {
+    let (mut f, p, h) = Helper::new();
+    drop(p);
+    f.ui.pump(30).keys("shift+c");
+    assert_eq!(f.ui.toast(), Some("Connect to Kodi first"));
+    assert!(!h.0.join("setup").exists() && !f.ui.awake());
+}
+
+/// Modules in place of picamera2. The encoder fills its pipe with "frames".
+const MODULES: &str = r#"
+import os, sys, threading, time, types
+class Device:
+    def __init__(self): self.on = False
+    @staticmethod
+    def global_camera_info(): return [{}]
+    def create_video_configuration(self, **kw): return kw
+    def configure(self, kw): assert kw["transform"] == {"hflip": 1, "vflip": 1}
+    def start(self): pass
+    def start_encoder(self, encoder, output):
+        assert not self.on
+        self.on = True
+        self.fd = int(output.partition(":")[2])
+        self.thread = threading.Thread(target=self.fill, daemon=True)
+        self.thread.start()
+    def fill(self):
+        while self.on:
+            os.write(self.fd, b"frames" * 200)
+            time.sleep(0.002)
+    def stop_encoder(self):
+        self.on = False
+        self.thread.join()
+def module(name, **kw):
+    sys.modules[name] = m = types.ModuleType(name)
+    m.__dict__.update(kw)
+module("libcamera", Transform=dict)
+module("picamera2", Picamera2=Device)
+module("picamera2.encoders", H264Encoder=lambda **kw: kw)
+module("picamera2.outputs", PyavOutput=lambda name, **kw: name)
+"#;
+
+fn serve(kodi: &str) -> (Child, BufReader<std::process::ChildStdout>, u16) {
+    let script = include_str!("../../src/camera.py");
+    assert!(script.contains("\nGRACE = 5.0\n"));
+    let script = script.replace("\nGRACE = 5.0\n", "\nGRACE = 0.7\n");
+    let mut child = Command::new("python3")
+        .args(["-I", "-c", &format!("{MODULES}\n{script}")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let setup = json!({"listen":"127.0.0.1","kodi":kodi,"path":"secret"});
+    writeln!(child.stdin.as_mut().unwrap(), "{setup}").unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let port = line.trim().strip_prefix("ready ").unwrap().parse().unwrap();
+    (child, out, port)
+}
+
+fn get(port: u16, method: &str, path: &str) -> (String, BufReader<TcpStream>) {
+    let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+    // A stranger is cut off, maybe before this gets through.
+    let _ = write!(s, "{method} {path} HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut s = BufReader::new(s);
+    let mut status = String::new();
+    let _ = s.read_line(&mut status);
+    (status, s)
+}
+
+#[test]
+fn helper_serves_the_stream_the_way_kodi_opens_it() {
+    const FILE: &str = "/secret/Zero%20camera.mkv";
+    let (_child, mut out, port) = serve("127.0.0.1");
+    assert!(get(port, "HEAD", FILE).0.contains(" 200 "));
+    // Kodi looks into the stream, drops it and opens it again at once.
+    let (status, probe) = get(port, "GET", FILE);
+    assert!(status.contains(" 200 "));
+    drop(probe);
+    let (status, mut stream) = get(port, "GET", FILE);
+    assert!(status.contains(" 200 "));
+    let mut data = vec![0; 20_000];
+    stream.read_exact(&mut data).unwrap();
+    assert!(data.windows(12).any(|w| w == b"framesframes"));
+    // Its questions about the folder and subtitles must not wait: whatever
+    // they take is added to the delay of the picture.
+    for path in ["/", "/secret/", "/secret/Zero%20camera.srt", "/other/x.mkv"] {
+        let start = Instant::now();
+        assert!(get(port, "GET", path).0.contains(" 404 "), "{path}");
+        assert!(start.elapsed() < Duration::from_millis(500), "{path}");
+    }
+    let mut line = String::new();
+    let feed = std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < end {
+            stream.read_exact(&mut [0; 1000]).unwrap();
+        }
+    });
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line, "live\n");
+    // The viewer left: the camera goes off by itself.
+    feed.join().unwrap();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    assert_eq!(line, "gone\n");
+    line.clear();
+    assert_eq!(out.read_line(&mut line).unwrap(), 0);
+}
+
+#[test]
+fn helper_answers_only_kodi_and_ends_with_the_app() {
+    let (mut child, mut out, port) = serve("127.0.0.2");
+    assert_eq!(get(port, "GET", "/secret/Zero%20camera.mkv").0, "");
+    drop(child.stdin.take());
+    // Its output closes when it ends.
+    let mut line = String::new();
+    assert_eq!(out.read_line(&mut line).unwrap(), 0);
+}

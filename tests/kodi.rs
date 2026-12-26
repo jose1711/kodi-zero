@@ -1292,6 +1292,9 @@ mod power;
 #[path = "kodi/extras.rs"]
 mod extras;
 
+#[path = "kodi/camera.rs"]
+mod camera;
+
 #[path = "kodi/ir.rs"]
 mod ir;
 
