@@ -80,4 +80,10 @@ patched files are updated. They run in a full checkout with these patches.
 app leaves the front, which also happens when the screen goes dark. The SDK
 closes it, so the key pressed after waking reached the page behind it. The
 menu reads the page's commands again on return. Help and pickers still close.
+
+## Printed arrows in the menu
+
+[menu-arrows.patch](menu-arrows.patch) gives the menu back the arrows printed
+on F/X/Z/C, without Fn. There F is up and Z is left, so only Enter picks and
+Esc closes. R, D and G still move. Other screens keep the letters above.
 Apply all patches in the order given here.

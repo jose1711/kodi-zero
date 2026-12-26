@@ -29,6 +29,13 @@ pub(crate) fn nav(k: &keys::Key, letters: bool) -> Option<keys::Nav> {
     }
 }
 
+/// Movement in the menu: the arrows printed on F, X, Z and C work without Fn.
+/// R, D and G move too, as everywhere else.
+pub(crate) fn menu_nav(k: &keys::Key) -> Option<keys::Nav> {
+    let printed = (!k.ctrl && !k.alt).then(|| k.nav(true)).flatten();
+    printed.or_else(|| nav(k, true))
+}
+
 /// Enter, or F in the middle of the letters that move.
 pub(crate) fn is_ok(k: &keys::Key) -> bool {
     k.code == code::ENTER || bare(k, code::F)

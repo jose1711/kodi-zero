@@ -161,7 +161,7 @@ fn subtitle_shortcuts_require_video_and_throttle_delay() {
         "subtitledelayminus"
     );
     p.quiet();
-    f.ui.keys("8").keys(&"down\n".repeat(7)).keys("f");
+    f.ui.keys("8").keys(&"down\n".repeat(7)).keys("enter");
     assert_eq!(
         p.recv("GUI.ActivateWindow")["params"],
         json!({"window":"subtitlesearch"})

@@ -541,7 +541,7 @@ fn menu_keeps_its_place_through_a_dark_screen() {
     let mut p = hosts.connect(&mut f, 0);
     assert!(f.ui.menu_open());
     screen(&mut f.ui, "menu-after-dark");
-    f.ui.keys("f");
+    f.ui.keys("enter");
     p.recv("Input.Home");
     assert!(!f.ui.menu_open());
 }

@@ -81,14 +81,20 @@ fn held_letters_never_act_in_the_mode_they_opened() {
 }
 
 #[test]
-fn menu_and_help_use_the_same_letters() {
+fn menu_uses_the_printed_arrows_and_help_the_letters() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("8\nx\nx\nr\nz");
+    let top = body(f.ui.keys("8"));
+    // F is up here, not OK, and Z and C are left and right.
+    assert!(body(f.ui.keys("x\nx\nf")) != top);
+    assert!(body(f.ui.keys("f")) == top);
+    assert!(body(f.ui.keys("c")) != top);
+    assert!(body(f.ui.keys("z")) == top);
+    assert!(f.ui.menu_open());
+    f.ui.keys("esc");
     assert!(!f.ui.menu_open());
     p.no_command();
-    // The text row opens a field. The F that picked it is not typed there.
-    f.ui.keys("8\nr\nr\nz\nt\nesc\nhelp\nx\ng\nz\nh");
+    f.ui.keys("8\nf\nf\n8\nt\nesc\nhelp\nx\ng\nz\nh");
     p.recv("Input.Home");
 }
 

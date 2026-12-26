@@ -5,7 +5,7 @@
 use crate::command::{Command, Commands, Hit, Kind, Step};
 use crate::hit::{HitMap, Target};
 use crate::key;
-use gh0st_core::keys::{Key as RawKey, Nav, State};
+use gh0st_core::keys::{Key as RawKey, Nav, State, code};
 use gh0st_ui::marquee::Marquee;
 use gh0st_ui::widgets::{self, Trailing};
 use gh0st_ui::{Canvas, Rect, Theme};
@@ -191,7 +191,8 @@ impl Menu {
         if k.state == State::Release {
             return Out::Nothing;
         }
-        let nav = key::nav(k, true);
+        // F and Z are arrows here, so only Enter picks and Esc closes.
+        let nav = key::menu_nav(k);
         if let Some(nav) = nav {
             let n = self.rows.len();
             match nav {
@@ -225,14 +226,14 @@ impl Menu {
         if k.state == State::Repeat {
             return Out::Nothing;
         }
-        if key::is_back(k) {
+        if k.code == code::ESC {
             if self.armed {
                 self.armed = false;
                 return Out::Nothing;
             }
             return Out::Close;
         }
-        if key::is_ok(k) {
+        if k.code == code::ENTER {
             return self.pick(Step::Run);
         }
         match self.cmds.accelerator(k) {
@@ -603,7 +604,6 @@ impl Sheet {
 mod tests {
     use super::*;
     use gh0st_core::keys::Keyboard;
-    use gh0st_core::keys::code;
 
     fn press(c: u16) -> RawKey {
         Keyboard::new(Vec::new()).event(c, 1, 0).unwrap()
@@ -660,15 +660,16 @@ mod tests {
     }
 
     #[test]
-    fn letters_around_f_move_and_f_picks() {
+    fn printed_arrows_move_and_enter_picks() {
         let mut m = menu();
-        for (c, id) in [('x', 2), ('r', 1)] {
+        for (c, id) in [('x', 2), ('f', 1), ('x', 2), ('r', 1)] {
             let code = gh0st_core::keys::code_for_char(c).unwrap();
             assert_eq!(m.key(&press(code)), Out::Nothing);
             assert_eq!(m.selected_id(), Some(id));
         }
-        assert!(matches!(m.key(&press(code::F)), Out::Run { id: 1, .. }));
-        assert_eq!(m.key(&press(code::Z)), Out::Close);
+        assert_eq!(m.key(&press(code::Z)), Out::Nothing);
+        assert!(matches!(m.key(&press(code::ENTER)), Out::Run { id: 1, .. }));
+        assert_eq!(m.key(&press(code::ESC)), Out::Close);
     }
 
     #[test]

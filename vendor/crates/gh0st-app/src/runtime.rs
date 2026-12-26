@@ -2132,7 +2132,7 @@ impl Runtime {
                     }
                     return;
                 }
-                let moved = raw.state != State::Release && key::nav(raw, true).is_some();
+                let moved = raw.state != State::Release && key::menu_nav(raw).is_some();
                 match m.key(raw) {
                     Out::Nothing if moved => self.sound(Sound::Move),
                     Out::Nothing => {}

@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.11.1_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.11.2_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -25,8 +25,8 @@ a TCP reply. HTTP requests have separate time limits.
 
 ## One set of keys
 
-The same letters work on the remote, in every list, in menu 8, in the Kodi
-log and in confirmations. Their places on the keyboard form a cross.
+The same letters work on the remote, in every list, in the Kodi log and in
+confirmations. Their places on the keyboard form a cross.
 
 | Left | Centre | Right |
 | --- | --- | --- |
@@ -45,6 +45,10 @@ line shows the current filter next to T.
 
 The arrows printed on the keys (Fn+F/X/Z/C) still work as arrows. Fn does
 not combine with the cross: Fn+D is the volume of the device itself.
+
+Menu 8 is the exception. The printed arrows work there without Fn: **F** ↑,
+**X** ↓, **Z** and **C** by a page. **Enter** picks a row, **Esc** or **8**
+closes the menu. R, D and G move there as well.
 
 ## Multiple Kodi instances
 
@@ -227,7 +231,7 @@ visit and stays in memory until you switch Kodi. Listing and tuning require
 Kodi HTTP control and a configured PVR client. Hidden channels are skipped.
 
 On full-screen PVR TV and in full-screen PVR radio visualization, **R/X**
-change stations once per press. They navigate in menus and overlays. Add-on streams keep their usual
+change stations once per press. They navigate in Kodi menus and overlays. Add-on streams keep their usual
 controls. The remote shows the current title below the station when space
 allows. Live radio shows the station without a clock or progress bar.
 Audio with no reported duration is treated as live.
@@ -379,5 +383,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.11.1_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.11.2_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.
