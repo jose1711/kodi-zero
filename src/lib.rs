@@ -7,6 +7,7 @@ mod favourites;
 pub use decode::decode_art;
 mod client;
 mod config;
+mod custom;
 mod http;
 mod ir;
 mod jump;
@@ -159,14 +160,21 @@ pub struct Remote {
     ir: ir::Ir,
     camera: camera::Camera,
     history: recent::History,
+    custom: custom::Custom,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
 }
 
 impl Remote {
     fn pinnable(&self, c: Command) -> Command {
-        let on = pin_name(c.id()).is_some_and(|name| self.config.pins.contains(&name));
+        let on = self
+            .pin_name(c.id())
+            .is_some_and(|name| self.config.pins.contains(&name));
         c.pin(on)
+    }
+
+    fn pin_name(&self, id: u32) -> Option<String> {
+        self.custom.pin_name(id).or_else(|| pin_name(id))
     }
 
     /// Override storage for the SDK simulator, whose data_dir uses the real HOME.
@@ -441,6 +449,7 @@ impl Page for Remote {
             .get_or_insert_with(|| cx.data_dir().join("settings.json"));
         self.config = Config::load(path).unwrap_or_default();
         self.history = recent::History::load(path);
+        self.load_custom(cx);
         if self.config.current().is_some() {
             self.connect(cx);
         } else {
@@ -464,6 +473,7 @@ impl Page for Remote {
             if self.typing_guard.is_some() {
                 self.guard(cx);
             }
+            self.load_custom(cx);
             self.connect(cx);
         } else {
             if let Some(t) = self.typing_guard {
@@ -720,10 +730,11 @@ impl Page for Remote {
             Command::action(VERSION, concat!("Kodi Zero ", env!("CARGO_PKG_VERSION")))
                 .enabled(false),
         );
+        self.custom_commands(c);
     }
 
     fn pin(&mut self, id: u32, on: bool, cx: &mut Cx) {
-        let Some(name) = pin_name(id) else {
+        let Some(name) = self.pin_name(id) else {
             return;
         };
         let mut next = self.config.clone();
@@ -755,6 +766,9 @@ impl Page for Remote {
             || self.typing_guard.is_some()
             || (self.editing() && id != Switch as u32)
         {
+            return;
+        }
+        if self.run_custom(id, cx) {
             return;
         }
         if id == LOG {

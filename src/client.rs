@@ -193,6 +193,10 @@ impl Session {
                             cx.redraw();
                         } else if call == Call::Queue {
                             crate::tracks::added(false, cx);
+                        } else if call == Call::Custom {
+                            let why = v["error"]["message"].as_str().unwrap_or("Command rejected");
+                            let why: String = why.chars().take(80).collect();
+                            cx.toast_tone(Tone::Warning, &format!("Kodi: {why}"));
                         } else if matches!(call, Call::Press(_) | Call::Text) {
                             cx.toast_tone(Tone::Warning, "Kodi rejected the command");
                             cx.redraw();
@@ -313,7 +317,13 @@ impl Session {
                         };
                         let mut addr = self.socket.peer_addr()?;
                         addr.set_port(port);
-                        if event.send(addr).is_ok() {
+                        let sent = match state.builtin.take() {
+                            Some(run) if event == Event::Builtin => {
+                                crate::power::send(&[run], addr)
+                            }
+                            _ => event.send(addr),
+                        };
+                        if sent.is_ok() {
                             if event.timer() {
                                 state.sleep =
                                     crate::power::Sleep::start(event, addr, state.player.as_ref());
@@ -347,6 +357,10 @@ impl Session {
                 cx.redraw();
             }
             Call::Queue => crate::tracks::added(true, cx),
+            Call::Custom => {
+                cx.toast("Kodi accepted the command");
+                schedule(refresh, cx);
+            }
             Call::Favourites => {
                 state.favourites.update(v);
                 cx.redraw();
@@ -519,12 +533,23 @@ impl Client {
         }
     }
 
-    pub fn event(&mut self, event: Event, cx: &mut Cx) {
-        if self
-            .session
+    fn checking(&self) -> bool {
+        self.session
             .as_ref()
             .is_some_and(|s| s.pending.iter().any(|p| matches!(p.call, Call::Check(..))))
-        {
+    }
+
+    /// Runs a built-in function of the user's own.
+    pub fn builtin(&mut self, run: String, cx: &mut Cx) {
+        // The one being checked keeps its place.
+        if !self.checking() {
+            self.state.builtin = Some(run);
+        }
+        self.event(Event::Builtin, cx);
+    }
+
+    pub fn event(&mut self, event: Event, cx: &mut Cx) {
+        if self.checking() {
             cx.toast("Checking EventServer");
             return;
         }
@@ -624,9 +649,12 @@ impl Client {
     fn failed(&mut self, cx: &mut Cx) {
         if self.session.as_ref().is_some_and(|s| {
             s.expected_disconnect == 0
-                && s.pending
-                    .iter()
-                    .any(|p| matches!(p.call, Call::Press(_) | Call::Text | Call::Check(..)))
+                && s.pending.iter().any(|p| {
+                    matches!(
+                        p.call,
+                        Call::Press(_) | Call::Text | Call::Custom | Call::Check(..)
+                    )
+                })
         }) {
             cx.toast_tone(Tone::Warning, "Disconnected. Command unconfirmed");
         }

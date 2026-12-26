@@ -155,6 +155,7 @@ pub enum Call {
     Text,
     Pick(crate::tracks::What),
     Queue,
+    Custom,
 }
 
 pub const VIDEO_WINDOW: i64 = 12005;
@@ -335,6 +336,7 @@ impl Call {
             | Self::Directory
             | Self::Pick(_)
             | Self::Queue
+            | Self::Custom
             | Self::Press(_)
             | Self::Text => Value::Null,
         }

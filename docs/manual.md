@@ -44,6 +44,39 @@ Press **6** on a row of the menu to pin it, and again to unpin it. Hold **8**
 for 0.7 seconds and only the pinned rows stay. A short press still opens the
 whole menu. These pins have nothing to do with Kodi's own favourites on **0**.
 
+## Custom commands
+
+Your own rows appear in menu 8 under **Custom**, just above the last section,
+**App**. **Up** from the first row goes round to the end. They can be pinned
+like any other row. Write them on the device into `~/.local/share/kodi-zero/settings.commands.json`:
+
+```json
+[
+  {"name": "Update library", "method": "VideoLibrary.Scan"},
+  {"name": "Run my script", "method": "Addons.ExecuteAddon",
+   "params": {"addonid": "script.example"}},
+  {"name": "Open weather", "builtin": "ActivateWindow(weather)"},
+  {"name": "Reload skin", "builtin": "ReloadSkin()", "confirm": true}
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Text of the row, up to 40 characters, each only once |
+| `method`, `params` | A method of the [Kodi JSON-RPC API](https://kodi.wiki/view/JSON-RPC_API) and its parameters, if any |
+| `builtin` | Instead of a method, a [built-in function](https://kodi.wiki/view/List_of_built-in_functions) |
+| `confirm` | `true` asks for a second Enter |
+
+The app reads the file when it starts and whenever it returns to the front,
+also after the screen was off. It never writes to it. A row with a mistake is
+left out and a message names the first one. The limit is 50 rows, the same
+for every Kodi.
+
+For a method the app shows whether Kodi accepted it. A built-in function goes
+through EventServer, which needs the same settings as [TV and
+power](#tv-power-and-sleep-timer) and sends no answer, so a misspelt function
+does nothing. `Player.Open` of an add-on address goes over HTTP.
+
 ## Multiple Kodi instances
 
 Press **P** to manage up to 12 connections. Use R/X to select

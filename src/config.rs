@@ -140,7 +140,7 @@ impl Config {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|p| p.as_str().filter(|p| p.len() <= 32))
+                .filter_map(|p| p.as_str().filter(|p| p.len() <= 200))
                 .take(64)
                 .map(Into::into)
                 .collect(),

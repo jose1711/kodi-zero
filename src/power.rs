@@ -48,6 +48,8 @@ pub enum Event {
     // Seconds until both alarms.
     Ending(u32),
     Cancel,
+    // The command itself waits in the state.
+    Builtin,
 }
 
 const TIMERS: [(Event, &str); 6] = [
@@ -60,7 +62,8 @@ const TIMERS: [(Event, &str); 6] = [
 ];
 
 // Kodi executes one builtin per alarm. Reusing the two names replaces
-// both halves of a previous timer. Only literals and numbers reach UDP.
+// both halves of a previous timer. Only literals, numbers and what the user
+// wrote into the file of custom commands reach UDP.
 impl Event {
     fn commands(self) -> Vec<String> {
         let alarms = |time: String| {
@@ -81,26 +84,31 @@ impl Event {
                 "CancelAlarm(kzstop,true)".into(),
                 "CancelAlarm(kztv,true)".into(),
             ],
+            Self::Builtin => vec![],
         }
     }
 
     /// Replaces or clears a running timer.
     pub fn timer(self) -> bool {
-        !matches!(self, Self::On | Self::Off | Self::Toggle)
+        !matches!(self, Self::On | Self::Off | Self::Toggle | Self::Builtin)
     }
 
     pub fn send(self, addr: SocketAddr) -> std::io::Result<()> {
-        let socket = UdpSocket::bind(if addr.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        })?;
-        socket.set_nonblocking(true)?;
-        for command in self.commands() {
-            socket.send_to(&packet(&command), addr)?;
-        }
-        Ok(())
+        send(&self.commands(), addr)
     }
+}
+
+pub fn send(commands: &[String], addr: SocketAddr) -> std::io::Result<()> {
+    let socket = UdpSocket::bind(if addr.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    })?;
+    socket.set_nonblocking(true)?;
+    for command in commands {
+        socket.send_to(&packet(command), addr)?;
+    }
+    Ok(())
 }
 
 // EventServer v2, one PT_ACTION fragment, UID zero as in kodi-send.

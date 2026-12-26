@@ -397,6 +397,8 @@ pub struct State {
     // Addresses and titles added to the play queue from here.
     pub queued: Vec<(String, String)>,
     pub sleep: Option<crate::power::Sleep>,
+    // The custom built-in to send once EventServer is checked.
+    pub builtin: Option<String>,
     // Kodi refused the last launch.
     pub refused: bool,
 }

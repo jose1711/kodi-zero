@@ -17,6 +17,7 @@ A keyboard remote for Kodi 21 on the M5Stack CardputerZero.
 - Wake on LAN, suspend, shutdown and reboot
 - Zero's own camera shown on the TV
 - Several Kodi instances and a viewer of the Kodi log
+- Your own commands in the menu, from a [JSON file](docs/manual.md#custom-commands)
 
 The **[manual](docs/manual.md)** describes all of it, including every key.
 
@@ -27,7 +28,7 @@ Download the package from
 device and run this in its directory:
 
 ```sh
-sudo apt install ./kodi-zero_0.16.1_arm64.deb
+sudo apt install ./kodi-zero_0.17.0_arm64.deb
 ```
 
 In Kodi, turn on these in **Settings → Services → Control**:
@@ -83,7 +84,7 @@ KODI_SHOTS=1 cargo test
 ```
 
 Only `cargo fetch` needs the network. The script cross-builds the static musl
-binary and writes `dist/kodi-zero_0.16.1_arm64.deb`. With `KODI_SHOTS` set,
+binary and writes `dist/kodi-zero_0.17.0_arm64.deb`. With `KODI_SHOTS` set,
 the tests save 2× pictures of the 320×170 screen to `dist/shots/`.
 
 Kodi Zero is built with [Gh0st SDK](https://github.com/therezor/CardPuterZeroOS)
