@@ -383,6 +383,11 @@ pub struct State {
     pub online: bool,
     pub volume: Option<u8>,
     pub muted: bool,
+    // Kodi passes volume on to the TV or a receiver over HDMI-CEC. Its own
+    // level then stays where it is.
+    pub cec_volume: bool,
+    // Kodi's level when the last volume press was sent.
+    pub level_sent: Option<u8>,
     pub gui: Gui,
     pub player: Option<Playback>,
     pub input: Option<Input>,

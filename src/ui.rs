@@ -700,7 +700,11 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             KeyHint::new("0", "fav"),
         ]);
     }
-    let volume = state.volume.map(|n| format!("volume {n}%"));
+    let volume = if state.cec_volume {
+        Some("TV volume".to_owned())
+    } else {
+        state.volume.map(|n| format!("volume {n}%"))
+    };
     ui.keys(&[
         KeyHint::new("v b", volume.as_deref().unwrap_or("volume")),
         KeyHint::new("m", if state.muted { "MUTED" } else { "mute" }),

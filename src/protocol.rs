@@ -165,6 +165,7 @@ pub fn route(
     player: Option<u8>,
     step: i32,
     full_channel: bool,
+    cec_volume: bool,
 ) -> Option<Value> {
     use KeyAction::*;
     let full = window == Some(VIDEO_WINDOW);
@@ -209,6 +210,16 @@ pub fn route(
         Osd => "Input.ShowOSD",
         Rewind => return seek(-step),
         Forward => return seek(step),
+        // SetVolume would draw Kodi's own level on the TV, which stands still
+        // while the TV or a receiver changes the volume.
+        Quieter | Louder | Mute if cec_volume => {
+            let action = match action {
+                Quieter => "volumedown",
+                Louder => "volumeup",
+                _ => "mute",
+            };
+            return Some(rpc("Input.ExecuteAction", json!({"action":action})));
+        }
         Quieter | Louder => {
             let v = if action == Louder {
                 "increment"
@@ -376,11 +387,11 @@ mod tests {
         ] {
             for id in [None, Some(12901), Some(10000)] {
                 assert_eq!(
-                    route(key, id, Some(1), 15, false).unwrap()["method"],
+                    route(key, id, Some(1), 15, false, false).unwrap()["method"],
                     method
                 );
             }
-            let v = route(key, Some(12005), Some(1), 15, false).unwrap();
+            let v = route(key, Some(12005), Some(1), 15, false, false).unwrap();
             assert_eq!(
                 v["method"],
                 if key == Select {
@@ -391,6 +402,6 @@ mod tests {
             );
             assert_eq!(v["params"]["value"], value);
         }
-        assert!(route(Forward, None, None, 10, false).is_none());
+        assert!(route(Forward, None, None, 10, false, false).is_none());
     }
 }

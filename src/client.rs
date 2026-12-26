@@ -206,6 +206,10 @@ impl Session {
                     match v["method"].as_str() {
                         Some("Application.OnVolumeChanged") => {
                             let data = &v["params"]["data"];
+                            state.level_sent = None;
+                            if data["volume"].as_u64() != state.volume.map(u64::from) {
+                                state.cec_volume = false;
+                            }
                             update_volume(state, &data["volume"], &data["muted"], cx);
                         }
                         Some("Input.OnInputRequested") => {
@@ -419,7 +423,14 @@ impl Session {
                 }
             }
             Call::Volume => update_volume(state, &v["volume"], &v["muted"], cx),
-            Call::Press(KeyAction::Louder | KeyAction::Quieter) => {
+            Call::Press(key @ (KeyAction::Louder | KeyAction::Quieter)) => {
+                // Away from the end of the scale Kodi's own level must move.
+                let end = if key == KeyAction::Louder { 100 } else { 0 };
+                let level = v.as_u64().filter(|n| *n != end);
+                if level.is_some() && level == state.level_sent.take().map(u64::from) {
+                    state.cec_volume = true;
+                    cx.redraw();
+                }
                 update_volume(state, v, &Value::Null, cx);
             }
             Call::Press(KeyAction::Mute) => update_volume(state, &Value::Null, v, cx),
@@ -577,6 +588,7 @@ impl Client {
             queued: std::mem::take(&mut self.state.queued),
             recent: std::mem::take(&mut self.state.recent),
             sleep: self.state.sleep.take(),
+            cec_volume: self.state.cec_volume,
             ..State::default()
         };
     }
@@ -589,6 +601,7 @@ impl Client {
         self.state.channels.clear();
         self.state.browser = Default::default();
         self.state.queued.clear();
+        self.state.cec_volume = false;
         // Nothing would move the alarm of a Kodi that is out of sight.
         if let Some(sleep) = self.state.sleep.take() {
             sleep.changed(false, cx);
@@ -753,7 +766,9 @@ impl Client {
             self.state.player_id(),
             step,
             self.state.full_channel(),
+            self.state.cec_volume,
         ) {
+            self.state.level_sent = self.state.volume;
             self.command(Call::Press(key), request, cx);
         } else {
             cx.toast("Nothing playing");

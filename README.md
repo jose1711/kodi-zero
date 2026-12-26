@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.11.2_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.11.3_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -68,7 +68,8 @@ keeps the draft.
 
 ## TV buttons over infrared
 
-Kodi can only change its own volume. For the TV itself, Zero learns five
+Without an HDMI-CEC audio device Kodi can only change its own volume. For
+the TV itself, Zero learns five
 buttons of the TV remote and sends them over infrared.
 
 | Button | Learn | Send |
@@ -351,6 +352,13 @@ volume. **MUTED** means sound is off even if the level is above zero.
 The app reads the level and mute state once per connection, then follows
 Kodi notifications, including changes from other remotes.
 
+When a TV or receiver takes the volume over HDMI-CEC, Kodi passes V, B and M
+on to it and its own level stands still. Kodi Zero notices that after a press
+that should have moved the level and shows **TV volume** without a number,
+since Kodi does not report the real one. From then on it also uses a command
+that does not draw Kodi's unmoving volume ring on the TV. With Kodi at 100%
+the first **V** tells, **B** cannot.
+
 In full-screen video, D/G seek by the configured step. R/X change channels
 on TV or jump by Kodi's big step in other videos. F opens the controls.
 The letters navigate again in dialogs and overlays. Hold a direction, J/L, V/B or
@@ -383,5 +391,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.11.2_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.11.3_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

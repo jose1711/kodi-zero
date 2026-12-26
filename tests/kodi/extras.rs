@@ -545,3 +545,62 @@ fn menu_keeps_its_place_through_a_dark_screen() {
     p.recv("Input.Home");
     assert!(!f.ui.menu_open());
 }
+
+#[test]
+fn volume_over_cec_shows_no_level_and_draws_no_ring() {
+    let (mut f, hosts, mut p, _web) = Web::new();
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":100,"muted":false}),
+    );
+    f.ui.pump(20);
+    let kodi = sound_row(&mut f.ui);
+    // At the top Kodi's level cannot rise anyway.
+    f.ui.keys("b");
+    p.answer("Application.SetVolume", json!(100));
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) == kodi);
+    f.ui.keys("v");
+    p.answer("Application.SetVolume", json!(100));
+    f.ui.pump(20);
+    let tv = sound_row(&mut f.ui);
+    assert!(tv != kodi);
+    screen(&mut f.ui, "volume-cec");
+    let press = |f: &mut Fake, p: &mut Peer, key: &str, action: &str| {
+        f.ui.keys(key);
+        let asked = p.answer("Input.ExecuteAction", json!("OK"));
+        assert_eq!(asked, json!({"action":action}));
+        f.ui.pump(20);
+    };
+    press(&mut f, &mut p, "v", "volumedown");
+    press(&mut f, &mut p, "b", "volumeup");
+    press(&mut f, &mut p, "m", "mute");
+    assert!(sound_row(&mut f.ui) == tv);
+    // It survives a dark screen.
+    f.ui.pause().wait(1000).resume();
+    let mut p = hosts.connect(&mut f, 0);
+    f.ui.pump(20);
+    press(&mut f, &mut p, "v", "volumedown");
+    // The receiver is gone: Kodi's own level moves again.
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":95,"muted":false}),
+    );
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) != tv);
+    f.ui.keys("v");
+    // The news may come after the reply or before it.
+    p.answer("Application.SetVolume", json!(90));
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":90,"muted":false}),
+    );
+    f.ui.pump(20).keys("v");
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":85,"muted":false}),
+    );
+    p.answer("Application.SetVolume", json!(85));
+    f.ui.pump(20).keys("v");
+    p.answer("Application.SetVolume", json!(80));
+}
