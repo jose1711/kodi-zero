@@ -22,9 +22,9 @@ fn list_letters_move_and_only_t_starts_the_filter() {
     page(f.ui.keys("g"), n + 1);
     page(f.ui.keys("d"), 1);
     screen(&mut f.ui, "list-keys");
-    // No other letter does anything, not even one that is busy on the remote.
+    // Apart from Q no other letter does anything, not even one that is busy on the remote.
     let before = body(&mut f.ui);
-    f.ui.keys("a\nb\nc\ne\nq\ns\nw\np\nspace");
+    f.ui.keys("a\nb\nc\ne\ns\nw\np\nspace");
     assert!(body(&mut f.ui) == before);
     p.no_command();
     f.ui.keys("t\ntype film 1");

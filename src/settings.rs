@@ -13,9 +13,12 @@ pub enum Panel {
     #[default]
     Remote,
     Favourites,
+    Recent,
     Channels,
+    Pick,
     Log,
     Learn,
+    Buttons(List),
     Addons,
     Power(List),
     Timer(List),
@@ -139,6 +142,7 @@ impl Remote {
             }
         }
         self.config = next;
+        self.history.keep(&self.config.instances);
         cx.reset_interaction();
         if reconnect {
             self.client.change_target(&self.config, cx);
@@ -282,6 +286,9 @@ impl Remote {
             | Panel::Remote
             | Panel::Log
             | Panel::Learn
+            | Panel::Buttons(_)
+            | Panel::Recent
+            | Panel::Pick
             | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
@@ -309,6 +316,15 @@ impl Remote {
             }
             Panel::Learn => {
                 self.ir.stop(cx);
+                self.ir.listed.take().map_or(Panel::Remote, |row| {
+                    let mut list = List::new();
+                    list.set_len(row + 1);
+                    list.select(row);
+                    Panel::Buttons(list)
+                })
+            }
+            Panel::Pick => {
+                self.client.state.picker = None;
                 Panel::Remote
             }
             Panel::Channels => {

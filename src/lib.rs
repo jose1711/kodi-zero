@@ -8,15 +8,18 @@ mod client;
 mod config;
 mod http;
 mod ir;
+mod jump;
 mod log;
 mod logo;
 mod palette;
 mod power;
 mod programme;
 mod protocol;
+mod recent;
 mod redact;
 mod settings;
 mod state;
+mod tracks;
 mod ui;
 mod wake;
 
@@ -32,6 +35,7 @@ const LOG: u32 = 1001;
 const FILTER_LOG: u32 = 1002;
 const REFRESH_LOG: u32 = 1003;
 const VERSION: u32 = 1004;
+const LEARN_LIST: u32 = 1005;
 
 // One definition for the keyboard, SDK Help and menu.
 const KEYS: &[(KeyAction, &str, &str)] = &[
@@ -51,7 +55,7 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Download, "", "Find subtitles"),
     (Channels, "9", "Channels"),
     (Home, "h", "Home"),
-    (Context, "c k", "Context menu"),
+    (Context, "c", "Context menu"),
     (Info, "i", "Info"),
     (Osd, "o", "Video controls"),
     (Play, "Space", "Play or pause"),
@@ -69,11 +73,41 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Settings, "p", "Manage Kodi / seek step"),
     (TvOn, "2", "TV on and switch to Kodi"),
     (Wake, "3", "Wake Kodi over LAN"),
+    (Recent, "Shift+h", "Recently opened"),
+    (Previous, "k", "Previous channel or item"),
+    (Queue, "Shift+q", "Play queue"),
+    (Subtitles, "Shift+n", "Choose subtitles"),
+    (Tracks, "Shift+a", "Choose audio track"),
+    (Jump, "Shift+j", "Go to time"),
     (TvLouder, "Shift+b", "TV volume up (IR)"),
     (TvQuieter, "Shift+v", "TV volume down (IR)"),
+    (TvMute, "Shift+m", "TV mute (IR)"),
+    (TvPower, "Shift+p", "TV on or off (IR)"),
+    (TvInput, "Shift+i", "TV input (IR)"),
     (LearnLouder, "Ctrl+b", "Learn TV volume up"),
     (LearnQuieter, "Ctrl+v", "Learn TV volume down"),
+    (LearnMute, "Ctrl+m", "Learn TV mute"),
+    (LearnPower, "Ctrl+p", "Learn TV power"),
+    (LearnInput, "Ctrl+i", "Learn TV input"),
 ];
+
+/// The TV button of a key, and whether the key learns or sends it.
+fn tv(key: KeyAction) -> Option<(ir::Button, bool)> {
+    use ir::Button as B;
+    Some(match key {
+        TvLouder => (B::Up, false),
+        TvQuieter => (B::Down, false),
+        TvMute => (B::Mute, false),
+        TvPower => (B::Power, false),
+        TvInput => (B::Input, false),
+        LearnLouder => (B::Up, true),
+        LearnQuieter => (B::Down, true),
+        LearnMute => (B::Mute, true),
+        LearnPower => (B::Power, true),
+        LearnInput => (B::Input, true),
+        _ => return None,
+    })
+}
 
 fn edit(field: &mut TextField, key: Key) -> bool {
     if matches!(key, Key::Char(_)) && field.text().len() >= 16384 {
@@ -108,6 +142,7 @@ pub struct Remote {
     logo: art::Art<logo::Logo>,
     poster: art::Art<logo::Mini>,
     ir: ir::Ir,
+    history: recent::History,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
 }
@@ -168,6 +203,10 @@ impl Remote {
                 .selected()
                 .and_then(|item| item.picture(self.client.now()))
                 .map_or(&[], std::slice::from_ref),
+            Panel::Recent if state.online => state
+                .recent
+                .selected()
+                .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
             Panel::Favourites => state
                 .favourites
                 .selected()
@@ -222,7 +261,7 @@ impl Remote {
     fn editing(&self) -> bool {
         matches!(
             self.panel,
-            Panel::Addons | Panel::Edit(_) | Panel::Favourites | Panel::Channels
+            Panel::Addons | Panel::Edit(_) | Panel::Favourites | Panel::Recent | Panel::Channels
         ) || (matches!(self.panel, Panel::Remote) && self.client.state.input.is_some())
     }
 
@@ -230,7 +269,7 @@ impl Remote {
     fn listing(&self) -> bool {
         match self.panel {
             Panel::Addons => self.client.state.input.is_none(),
-            Panel::Favourites | Panel::Channels => true,
+            Panel::Favourites | Panel::Recent | Panel::Channels => true,
             _ => false,
         }
     }
@@ -242,6 +281,7 @@ impl Remote {
             Panel::Addons => state.browser.visible().map(|list| &list.search),
             Panel::Channels => Some(&state.channels.list.search),
             Panel::Favourites => Some(&state.favourites.search),
+            Panel::Recent => Some(&state.recent.search),
             _ => None,
         }
     }
@@ -256,6 +296,7 @@ impl Remote {
             Panel::Addons => state.browser.clear_filter(),
             Panel::Channels => state.channels.list.clear_filter(),
             Panel::Favourites => state.favourites.clear_filter(),
+            Panel::Recent => state.recent.clear_filter(),
             _ => {}
         }
     }
@@ -268,6 +309,11 @@ impl Remote {
         let on = self.filtering();
         match key {
             Key::Char('t' | 'T') if !on => self.filter = self.search().is_some(),
+            Key::Char('q' | 'Q') if !on => {
+                cx.reset_interaction();
+                self.enqueue(cx);
+                return true;
+            }
             Key::Enter if on => self.filter = false,
             Key::Char(c) => return !on && !c.is_ascii_digit(),
             _ => return false,
@@ -321,8 +367,12 @@ impl Page for Remote {
             "Sleep timer"
         } else if matches!(self.panel, Panel::Log) {
             "Kodi log"
-        } else if matches!(self.panel, Panel::Learn) {
+        } else if matches!(self.panel, Panel::Learn | Panel::Buttons(_)) {
             "TV remote"
+        } else if matches!(self.panel, Panel::Recent) {
+            "Recently opened"
+        } else if let (Panel::Pick, Some(picker)) = (&self.panel, &self.client.state.picker) {
+            picker.what.title()
         } else if matches!(self.panel, Panel::Channels) {
             self.client.state.channels.title()
         } else if matches!(self.panel, Panel::Favourites) {
@@ -341,7 +391,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists, in menu 8 and in the log. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the volume of the TV press Ctrl+B or Ctrl+V and then the button on the TV remote. Shift+B and Shift+V send what was learned over infrared. 7 plays or pauses, hold it to stop. 0 opens favourites. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists, in menu 8 and in the log. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -359,6 +409,7 @@ impl Page for Remote {
             .file
             .get_or_insert_with(|| cx.data_dir().join("settings.json"));
         self.config = Config::load(path).unwrap_or_default();
+        self.history = recent::History::load(path);
         if self.config.current().is_some() {
             self.connect(cx);
         } else {
@@ -510,7 +561,10 @@ impl Page for Remote {
         if matches!(self.panel, Panel::Learn) {
             return Bars::top().no_menu().hints([("Z", "cancel")]);
         }
-        if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
+        if matches!(
+            self.panel,
+            Panel::Power(_) | Panel::Timer(_) | Panel::Buttons(_) | Panel::Pick
+        ) {
             return Bars::top()
                 .no_menu()
                 .hints([("Z", "back"), ("R X", "move"), ("F", "select")]);
@@ -520,7 +574,7 @@ impl Page for Remote {
         }
         if matches!(self.panel, Panel::Channels) {
             self.list_bars("play")
-        } else if matches!(self.panel, Panel::Favourites) {
+        } else if matches!(self.panel, Panel::Favourites | Panel::Recent) {
             self.list_bars("open")
         } else if matches!(self.panel, Panel::Switch(_)) {
             Bars::top()
@@ -582,6 +636,9 @@ impl Page for Remote {
             if key == Home {
                 c.add(Command::action(LOG, "Kodi log").opens());
             }
+            if key == TvLouder {
+                c.add(Command::action(LEARN_LIST, "Learn TV buttons").opens());
+            }
             let channel_key = self.client.state.full_channel() && matches!(key, Up | Down);
             let label = if channel_key {
                 if key == Up {
@@ -598,9 +655,9 @@ impl Page for Remote {
             }
             c.add(match key {
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube
-                | Channels | LearnLouder | LearnQuieter => cmd.opens(),
+                | Channels | Recent | Queue | Subtitles | Tracks | Jump => cmd.opens(),
                 Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later
-                | TvLouder | TvQuieter => cmd,
+                | TvLouder | TvQuieter | TvMute | TvPower | TvInput | Previous => cmd,
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
                 _ => cmd.keys_only(),
             });
@@ -636,6 +693,11 @@ impl Page for Remote {
             self.update_art(cx);
             return;
         }
+        if id == LEARN_LIST {
+            cx.reset_interaction();
+            self.panel = Panel::Buttons(List::new());
+            return;
+        }
         if id == FANART {
             let mut next = self.config.clone();
             next.fanart = !next.fanart;
@@ -647,7 +709,20 @@ impl Page for Remote {
             return;
         };
         self.filter = false;
+        if let Some((button, learn)) = tv(key) {
+            return if learn {
+                self.learn(button, cx)
+            } else {
+                self.send_button(button, cx)
+            };
+        }
         match key {
+            Recent => self.recent(cx),
+            Previous => self.previous(cx),
+            Queue => self.pick(tracks::What::Queue, cx),
+            Subtitles => self.pick(tracks::What::Subtitles, cx),
+            Tracks => self.pick(tracks::What::Audio, cx),
+            Jump => self.jump(cx),
             Layout => {
                 let mut next = self.config.clone();
                 next.classic = !next.classic;
@@ -656,10 +731,6 @@ impl Page for Remote {
             Power => self.power_panel(cx),
             TvOn => self.client.event(power::Event::On, cx),
             Wake => self.wake(cx),
-            TvLouder => self.tv_volume(ir::Volume::Up, cx),
-            TvQuieter => self.tv_volume(ir::Volume::Down, cx),
-            LearnLouder => self.learn(ir::Volume::Up, cx),
-            LearnQuieter => self.learn(ir::Volume::Down, cx),
             Addons => self.addons(None, cx),
             Youtube => self.youtube(cx),
             Channels => {
@@ -691,6 +762,8 @@ impl Page for Remote {
             self.settings_answer(id, answer, cx);
         } else if matches!(self.panel, Panel::Power(_)) {
             self.power_answer(id, answer, cx);
+        } else if id == jump::JUMP {
+            self.jump_answer(answer, cx);
         } else {
             self.browser_answer(id, answer, cx);
         }
@@ -704,6 +777,17 @@ impl Page for Remote {
             self.client.log.scroll(key, cx.theme());
         } else if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
             self.power_key(key, cx);
+        } else if matches!(self.panel, Panel::Buttons(_)) {
+            self.buttons_key(key, cx);
+        } else if matches!(self.panel, Panel::Pick) {
+            self.pick_key(key, cx);
+        } else if matches!(self.panel, Panel::Recent) {
+            let list = &mut self.client.state.recent;
+            if list.key(key) {
+                if let Some(entry) = list.selected().cloned() {
+                    self.reopen(&entry, cx);
+                }
+            }
         } else if matches!(self.panel, Panel::Addons) {
             self.browser_key(key, cx);
         } else if matches!(self.panel, Panel::Channels) {
@@ -721,18 +805,24 @@ impl Page for Remote {
             }
             let list = &mut self.client.state.channels.list;
             if list.channel_key(key) && self.client.state.online && !list.failed {
-                let Some(entry) = list.selected() else { return };
+                let Some(entry) = list.selected().cloned() else {
+                    return;
+                };
                 let request = entry.request();
                 if self.client.launch(protocol::Call::Tune, request, cx) {
+                    self.remember(&entry);
                     self.client.state.tune = state::Tune::Opening;
                 }
             }
         } else if matches!(self.panel, Panel::Favourites) {
             let fav = &mut self.client.state.favourites;
             if fav.key(key) {
-                let Some(entry) = fav.selected() else { return };
+                let Some(entry) = fav.selected().cloned() else {
+                    return;
+                };
                 let request = entry.request();
                 if self.client.launch(protocol::Call::Launch, request, cx) {
+                    self.remember(&entry);
                     self.close_panel(cx);
                     cx.toast("Opening favourite…");
                 }
@@ -789,7 +879,7 @@ mod tests {
             assert!(d.menu_open());
             let mut expected = vec![Up, Down, Left, Right, Select, Back, Context];
             expected.extend([Up, Down, Left, Right].repeat(2));
-            expected.extend([Select, Back, Context, Layout, Browse, Channels]);
+            expected.extend([Select, Back, Previous, Layout, Browse, Channels]);
             expected.extend([Back, Addons, Home, Play]);
             assert_eq!(
                 *log.borrow(),

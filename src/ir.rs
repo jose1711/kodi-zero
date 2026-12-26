@@ -1,7 +1,7 @@
-//! TV volume over infrared. Kodi changes only its own volume, so the app
-//! learns two buttons of the TV remote and repeats their raw timings.
+//! TV buttons over infrared. Kodi changes only its own volume, so the app
+//! learns buttons of the TV remote and repeats their raw timings.
 use crate::{settings::Panel, Remote};
-use gh0st_app::{Cx, Tone, Ui, Watch};
+use gh0st_app::prelude::*;
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
@@ -32,16 +32,31 @@ const SEND_GAP: Duration = Duration::from_millis(40);
 const MAX_LEN: usize = 151;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Volume {
+pub enum Button {
     Up,
     Down,
+    Mute,
+    Power,
+    Input,
 }
 
-impl Volume {
-    fn word(self) -> &'static str {
+const BUTTONS: [Button; 5] = [
+    Button::Up,
+    Button::Down,
+    Button::Mute,
+    Button::Power,
+    Button::Input,
+];
+
+impl Button {
+    /// Name, letter for Ctrl and Shift, key in the settings file.
+    fn detail(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Up => "up",
-            Self::Down => "down",
+            Self::Up => ("volume up", "B", "up"),
+            Self::Down => ("volume down", "V", "down"),
+            Self::Mute => ("mute", "M", "mute"),
+            Self::Power => ("power", "P", "power"),
+            Self::Input => ("input", "I", "input"),
         }
     }
 }
@@ -49,24 +64,25 @@ impl Volume {
 /// What one button sends. Remotes with a toggle bit (RC5, RC6) alternate
 /// two frames, so that the TV can tell a new press from a held button.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Codes([Vec<Frame>; 2]);
+pub struct Codes([Vec<Frame>; 5]);
 
 impl Codes {
-    pub fn get(&self, v: Volume) -> &[Frame] {
-        &self.0[v as usize]
+    pub fn get(&self, b: Button) -> &[Frame] {
+        &self.0[b as usize]
     }
 
-    pub fn set(&mut self, v: Volume, frames: Vec<Frame>) {
-        self.0[v as usize] = frames;
+    pub fn set(&mut self, b: Button, frames: Vec<Frame>) {
+        self.0[b as usize] = frames;
     }
 
     pub fn json(&self) -> Value {
-        json!({"up": self.0[0], "down": self.0[1]})
+        let all = BUTTONS.map(|b| (b.detail().2.to_owned(), json!(self.get(b))));
+        Value::Object(all.into_iter().collect())
     }
 
     pub fn from_json(v: &Value) -> Self {
-        Self(["up", "down"].map(|key| {
-            let frames: Vec<Frame> = v[key].as_array().map_or_else(Vec::new, |all| {
+        Self(BUTTONS.map(|b| {
+            let frames: Vec<Frame> = v[b.detail().2].as_array().map_or_else(Vec::new, |all| {
                 all.iter()
                     .map(|f| {
                         let f = f.as_array().map_or(&[][..], |f| f);
@@ -210,7 +226,7 @@ impl Learner {
 }
 
 struct Session {
-    volume: Volume,
+    button: Button,
     file: File,
     watch: Watch,
     learner: Learner,
@@ -222,6 +238,8 @@ pub struct Ir {
     /// Receiver and transmitter for tests in place of the real devices.
     files: Option<(PathBuf, PathBuf)>,
     session: Option<Session>,
+    // Row of the button list that learning goes back to.
+    pub listed: Option<usize>,
     sent: Option<Instant>,
     second: bool,
 }
@@ -293,11 +311,11 @@ impl Ir {
 }
 
 impl Remote {
-    pub(crate) fn tv_volume(&mut self, v: Volume, cx: &mut Cx) {
-        let frames = self.config.current().map_or(&[][..], |k| k.ir.get(v));
+    pub(crate) fn send_button(&mut self, button: Button, cx: &mut Cx) {
+        let (word, key, _) = button.detail();
+        let frames = self.config.current().map_or(&[][..], |k| k.ir.get(button));
         if frames.is_empty() {
-            let key = if v == Volume::Up { "B" } else { "V" };
-            cx.toast(&format!("Press Ctrl+{key} to learn TV volume {}", v.word()));
+            cx.toast(&format!("Press Ctrl+{key} to learn TV {word}"));
             return;
         }
         // A held key repeats faster than the TV can follow.
@@ -307,13 +325,13 @@ impl Remote {
         self.ir.second = !self.ir.second;
         let frame = frames[usize::from(self.ir.second) % frames.len()].clone();
         match self.ir.send(&frame) {
-            Ok(()) => cx.toast(&format!("TV volume {}", v.word())),
+            Ok(()) => cx.toast(&format!("TV {word}")),
             Err(_) => cx.toast_tone(Tone::Warning, "Cannot use the IR transmitter"),
         }
         self.ir.sent = Some(Instant::now());
     }
 
-    pub(crate) fn learn(&mut self, volume: Volume, cx: &mut Cx) {
+    pub(crate) fn learn(&mut self, button: Button, cx: &mut Cx) {
         if self.config.current().is_none() {
             return;
         }
@@ -325,13 +343,41 @@ impl Remote {
         // Drops the toast that may have led here.
         cx.reset_interaction();
         self.ir.session = Some(Session {
-            volume,
+            button,
             watch: cx.watch(file.as_raw_fd()),
             file,
             learner: Learner::new(),
             note: "Point it at Zero. Use short presses",
         });
         self.panel = Panel::Learn;
+    }
+
+    pub(crate) fn buttons_key(&mut self, key: Key, cx: &mut Cx) {
+        if let Panel::Buttons(list) = &mut self.panel {
+            list.set_len(BUTTONS.len());
+            if let Some(i) = crate::list_key(list, key) {
+                self.learn(BUTTONS[i], cx);
+                self.ir.listed = matches!(self.panel, Panel::Learn).then_some(i);
+            }
+        }
+    }
+
+    pub(crate) fn draw_buttons(&self, list: &List, ui: &mut Ui) {
+        let labels = BUTTONS.map(|b| {
+            let (word, key, _) = b.detail();
+            format!("Shift+{key}  TV {word}")
+        });
+        let known = |b| {
+            self.config
+                .current()
+                .is_some_and(|k| !k.ir.get(b).is_empty())
+        };
+        let rows: Vec<_> = labels
+            .iter()
+            .zip(BUTTONS)
+            .map(|(label, b)| Row::info(label, if known(b) { "learned" } else { "not yet" }))
+            .collect();
+        ui.list(list, &rows);
     }
 
     pub(crate) fn ir_ready(&mut self, w: Watch, cx: &mut Cx) -> bool {
@@ -358,8 +404,8 @@ impl Remote {
                 Some(Step::More) => session.note = "Got it. Use short presses",
                 Some(Step::Different) => session.note = "The codes differ. Trying again",
                 Some(Step::Done(frames)) => {
-                    let volume = session.volume;
-                    self.learned(volume, frames, cx);
+                    let button = session.button;
+                    self.learned(button, frames, cx);
                     break;
                 }
             }
@@ -367,30 +413,31 @@ impl Remote {
         true
     }
 
-    fn learned(&mut self, v: Volume, frames: Vec<Frame>, cx: &mut Cx) {
+    fn learned(&mut self, button: Button, frames: Vec<Frame>, cx: &mut Cx) {
         let mut next = self.config.clone();
         let Some(kodi) = next.instances.get_mut(next.active) else {
             return;
         };
-        let other = if v == Volume::Up {
-            Volume::Down
-        } else {
-            Volume::Up
-        };
-        if kodi.ir.get(other).iter().any(|f| same(f, &frames[0])) {
+        let taken = BUTTONS
+            .into_iter()
+            .filter(|&b| b != button)
+            .any(|b| kodi.ir.get(b).iter().any(|f| same(f, &frames[0])));
+        if taken {
             if let Some(session) = &mut self.ir.session {
                 session.learner = Learner::new();
-                session.note = "That is the other volume button";
+                session.note = "Another button already sends this";
             }
             return;
         }
-        kodi.ir.set(v, frames);
+        kodi.ir.set(button, frames);
         let saved = self.save(next, false, cx);
         self.close_panel(cx);
         if saved {
-            let key = if v == Volume::Up { "B" } else { "V" };
-            let text = format!("TV volume {} learned. Shift+{key} sends it", v.word());
-            cx.toast_tone(Tone::Ok, &text);
+            let (word, key, _) = button.detail();
+            cx.toast_tone(
+                Tone::Ok,
+                &format!("TV {word} learned. Shift+{key} sends it"),
+            );
         }
     }
 
@@ -398,10 +445,11 @@ impl Remote {
         let Some(session) = &self.ir.session else {
             return;
         };
-        ui.heading(&format!("TV volume {}", session.volume.word()));
+        let word = session.button.detail().0;
+        ui.heading(&format!("TV {word}"));
         ui.text_max(
             &match session.learner.takes.len() {
-                0 => format!("Press volume {} on the TV remote", session.volume.word()),
+                0 => format!("Press {word} on the TV remote"),
                 1 => "Press the same button again".into(),
                 _ => "Press it once more".into(),
             },
@@ -525,8 +573,8 @@ mod tests {
     #[test]
     fn stored_codes_round_trip_and_damage_is_dropped() {
         let mut codes = Codes::default();
-        codes.set(Volume::Up, vec![rc5(false), rc5(true)]);
-        codes.set(Volume::Down, vec![nec(7)]);
+        codes.set(Button::Up, vec![rc5(false), rc5(true)]);
+        codes.set(Button::Down, vec![nec(7)]);
         assert_eq!(Codes::from_json(&codes.json()), codes);
         let mut bad = codes.json();
         bad["up"][1][3] = json!(-5);

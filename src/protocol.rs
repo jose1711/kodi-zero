@@ -89,8 +89,20 @@ pub enum KeyAction {
     Layout,
     TvLouder,
     TvQuieter,
+    TvMute,
+    TvPower,
+    TvInput,
     LearnLouder,
     LearnQuieter,
+    LearnMute,
+    LearnPower,
+    LearnInput,
+    Recent,
+    Previous,
+    Jump,
+    Subtitles,
+    Tracks,
+    Queue,
 }
 
 impl KeyAction {
@@ -140,6 +152,8 @@ pub enum Call {
     Time(u8),
     Press(KeyAction),
     Text,
+    Pick(crate::tracks::What),
+    Queue,
 }
 
 pub const VIDEO_WINDOW: i64 = 12005;
@@ -242,7 +256,9 @@ pub fn route(
             ))
         }
         Layout | Power | TvOn | Wake | Text | Settings | Switch | Browse | Channels | Addons
-        | Youtube | TvLouder | TvQuieter | LearnLouder | LearnQuieter => return None,
+        | Youtube | TvLouder | TvQuieter | LearnLouder | LearnQuieter | TvMute | TvPower
+        | TvInput | LearnMute | LearnPower | LearnInput | Recent | Previous | Jump | Subtitles
+        | Tracks | Queue => return None,
     };
     Some(rpc(input, json!({})))
 }
@@ -286,7 +302,7 @@ impl Call {
             Self::Players => rpc("Player.GetActivePlayers", json!({})),
             Self::Time(id) => rpc(
                 "Player.GetProperties",
-                json!({"playerid":id,"properties":["speed","time","totaltime","live","percentage"]}),
+                json!({"playerid":id,"properties":["speed","time","totaltime","live","percentage","position"]}),
             ),
             Self::Item(id) => rpc(
                 "Player.GetItem",
@@ -309,6 +325,8 @@ impl Call {
             | Self::Launch
             | Self::OpenFile
             | Self::Directory
+            | Self::Pick(_)
+            | Self::Queue
             | Self::Press(_)
             | Self::Text => Value::Null,
         }

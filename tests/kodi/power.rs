@@ -4,7 +4,7 @@ use std::net::UdpSocket;
 const CAPS: &str = "System.GetProperties";
 const SETTING: &str = "Settings.GetSettingValue";
 
-fn udp() -> UdpSocket {
+pub(super) fn udp() -> UdpSocket {
     let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     s.set_read_timeout(Some(Duration::from_millis(300)))
         .unwrap();
@@ -15,7 +15,7 @@ fn receive(s: &UdpSocket) -> Vec<u8> {
     let len = s.recv(&mut packet).unwrap();
     packet[..len].to_vec()
 }
-fn quiet(s: &UdpSocket) {
+pub(super) fn quiet(s: &UdpSocket) {
     s.set_nonblocking(true).unwrap();
     assert_eq!(
         s.recv(&mut [0; 512]).unwrap_err().kind(),
@@ -23,7 +23,7 @@ fn quiet(s: &UdpSocket) {
     );
     s.set_nonblocking(false).unwrap();
 }
-fn action(s: &UdpSocket) -> String {
+pub(super) fn action(s: &UdpSocket) -> String {
     let bytes = receive(s);
     assert_eq!(bytes[32], 1);
     assert_eq!(bytes.last(), Some(&0));
@@ -108,7 +108,7 @@ fn two_named_alarms_are_replaced_and_cancelled_together() {
     let mut f = Fake::new();
     let mut p = f.connect();
     let s = udp();
-    for (index, minutes) in [15, 30, 60, 90, 0].into_iter().enumerate() {
+    for (index, minutes) in [(0, 15), (1, 30), (2, 60), (3, 90), (5, 0)] {
         panel(&mut f, &mut p);
         f.ui.keys("x\nx\nx\nenter");
         if index == 0 {

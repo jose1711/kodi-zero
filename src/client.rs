@@ -185,6 +185,12 @@ impl Session {
                             state.favourites.update(&Value::Null);
                             cx.toast_tone(Tone::Warning, "Cannot load favourites");
                             cx.redraw();
+                        } else if matches!(call, Call::Pick(_)) {
+                            state.picked(call, &Value::Null);
+                            cx.toast_tone(Tone::Warning, "Kodi cannot list this now");
+                            cx.redraw();
+                        } else if call == Call::Queue {
+                            crate::tracks::added(false, cx);
                         } else if matches!(call, Call::Press(_) | Call::Text) {
                             cx.toast_tone(Tone::Warning, "Kodi rejected the command");
                             cx.redraw();
@@ -239,6 +245,10 @@ impl Session {
                                     p.fanart.clear();
                                     p.restart();
                                     cx.redraw();
+                                    let ended = v["params"]["data"]["end"] == true;
+                                    if let Some(sleep) = state.sleep.take() {
+                                        sleep.changed(ended, cx);
+                                    }
                                 }
                             }
                             schedule(refresh, cx);
@@ -292,7 +302,15 @@ impl Session {
                         let mut addr = self.socket.peer_addr()?;
                         addr.set_port(port);
                         if event.send(addr).is_ok() {
-                            cx.toast("Command sent to Kodi");
+                            if event.timer() {
+                                state.sleep =
+                                    crate::power::Sleep::start(event, addr, state.player.as_ref());
+                            }
+                            cx.toast(if state.sleep.is_some() && event.timer() {
+                                "TV turns off when this ends"
+                            } else {
+                                "Command sent to Kodi"
+                            });
                         } else {
                             cx.toast_tone(Tone::Warning, "Could not send to EventServer");
                         }
@@ -312,6 +330,11 @@ impl Session {
             | Call::Addons(_)
             | Call::Channels(_)
             | Call::Tune => {}
+            Call::Pick(_) => {
+                state.picked(call, v);
+                cx.redraw();
+            }
+            Call::Queue => crate::tracks::added(true, cx),
             Call::Favourites => {
                 state.favourites.update(v);
                 cx.redraw();
@@ -334,6 +357,10 @@ impl Session {
             }
             Call::Players => {
                 let player = active(v);
+                if player.is_none() {
+                    // It ended while the app was away.
+                    state.sleep = None;
+                }
                 if state.player.as_ref().map(|p| (p.id, p.kind)) != player {
                     state.player = player.map(|(id, kind)| Playback::new(id, kind));
                     cx.redraw();
@@ -346,6 +373,9 @@ impl Session {
             Call::Time(id) => {
                 if let Some(p) = state.player.as_mut().filter(|p| p.id == id) {
                     p.sync(v);
+                    if state.sleep.as_mut().is_some_and(|s| !s.follow(p, cx)) {
+                        state.sleep = None;
+                    }
                     cx.redraw();
                 }
             }
@@ -530,6 +560,9 @@ impl Client {
             favourites,
             channels,
             input,
+            queued: std::mem::take(&mut self.state.queued),
+            recent: std::mem::take(&mut self.state.recent),
+            sleep: self.state.sleep.take(),
             ..State::default()
         };
     }
@@ -541,6 +574,8 @@ impl Client {
         self.state.favourites = Default::default();
         self.state.channels.clear();
         self.state.browser = Default::default();
+        self.state.queued.clear();
+        self.state.sleep = None;
         self.failures = 0;
         self.start(cfg, cx);
     }
@@ -913,10 +948,12 @@ impl Client {
             });
             return false;
         }
-        if call == Call::Tune
-            || request["params"]["item"]["file"]
-                .as_str()
-                .is_some_and(|path| path.starts_with("plugin://"))
+        // Whatever Kodi has to look up first would block the TCP channel.
+        let item = &request["params"]["item"];
+        if item["file"]
+            .as_str()
+            .is_none_or(|path| path.starts_with("plugin://"))
+            && request["method"] == "Player.Open"
         {
             self.post(call, request, cx)
         } else {
@@ -937,7 +974,7 @@ impl Client {
         }
     }
 
-    fn command(&mut self, call: Call, v: Value, cx: &mut Cx) -> bool {
+    pub fn command(&mut self, call: Call, v: Value, cx: &mut Cx) -> bool {
         let Some(s) = self.session.as_mut().filter(|_| self.state.online) else {
             offline(cx);
             return false;

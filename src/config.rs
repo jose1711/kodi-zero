@@ -19,7 +19,7 @@ pub struct Instance {
     pub mac: Option<Mac>,
     // Runtime-only Kodi VFS root, deliberately omitted from settings.json.
     pub log_root: Option<&'static str>,
-    // Volume buttons of the TV this Kodi is connected to.
+    // Buttons of the TV this Kodi is connected to.
     pub ir: Codes,
 }
 

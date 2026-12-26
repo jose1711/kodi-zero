@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.10.1_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.11.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -62,22 +62,62 @@ Switching discards the old draft, pending requests and held keys. While
 editing a remote text draft, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
 keeps the draft.
 
-## TV volume over infrared
+## TV buttons over infrared
 
-Kodi can only change its own volume. For the volume of the TV itself, Zero
-learns two buttons of the TV remote and sends them over infrared.
+Kodi can only change its own volume. For the TV itself, Zero learns five
+buttons of the TV remote and sends them over infrared.
 
-1. Press **Ctrl+B** for volume up or **Ctrl+V** for volume down.
-2. Point the TV remote at Zero and press the button briefly, twice. Some
-   remotes (Philips and others with RC5 or RC6) need a third press.
-3. **Shift+B** and **Shift+V** send the learned buttons. Hold to repeat.
+| Button | Learn | Send |
+| --- | --- | --- |
+| Volume up / down | Ctrl+B / Ctrl+V | Shift+B / Shift+V, hold to repeat |
+| Mute | Ctrl+M | Shift+M |
+| Power | Ctrl+P | Shift+P |
+| Input | Ctrl+I | Shift+I |
+
+Press the learning keys, point the TV remote at Zero and press the button
+briefly, twice. Some remotes (Philips and others with RC5 or RC6) need
+a third press. **8 → Learn TV buttons** lists all five and shows which are
+already learned.
 
 The codes belong to the current Kodi, so another room can have another TV.
 They are saved in the settings file and work while Kodi is offline.
-Learning again replaces a code. All four commands are also in menu 8.
+Learning again replaces a code.
 
 The receiver does not report the carrier frequency. Zero uses 40 kHz for
 Sony, 36 kHz for RC5 and RC6 and 38 kHz for all others.
+
+## Recently opened and the previous channel
+
+**Shift+H** lists the last 20 videos, songs, channels and stations opened
+from this app, newest first. F opens one again and T filters.
+
+**K** works like the last-channel button of a TV remote. It opens the item
+before the current one, and pressed again it comes back. With nothing
+playing it opens the latest item. What you start with another remote or
+change with R/X in full-screen TV is not in the list.
+
+The list is kept per Kodi in `settings.recent.json` beside the settings.
+Add-on addresses can contain access tokens, so only your user can read the
+file. Folders and YouTube actions that ask first are never stored. Deleting
+a Kodi or changing its address deletes its list.
+
+## Subtitles, audio and time
+
+**Shift+N** lists the subtitles and **Shift+A** the audio tracks of what is
+playing. The check marks the current one. N and A alone still step to the
+next one.
+
+**Shift+J** goes to a typed time. In a video of an hour or more `1:23` means
+hours and minutes, in a shorter one minutes and seconds. `1:23:45` and a
+plain number of minutes work in both. A space or a dot can replace the colon.
+
+## Play queue
+
+Press **Q** on a video or song in an add-on, in favourites or in the recent
+list to play it after everything already queued. **Shift+Q** shows the queue
+and F plays the chosen item at once. Kodi goes on by itself when an item
+ends. A live stream does not end, so pick the next item from the queue.
+Opening anything the usual way clears the queue in Kodi.
 
 ## TV, power and sleep timer
 
@@ -90,7 +130,11 @@ Zero checks EventServer, remote access and the configured UDP port
 Choose **Sleep timer** for 15, 30, 60 or 90 minutes. Kodi runs two named
 alarms, one to stop playback and one to put the TV on standby. They keep
 running when Kodi Zero closes. Setting a new timer replaces both alarms.
-Cancel timer clears both. Each action uses two separate UDP packets, so
+Cancel timer clears both.
+**When this ends** sets the alarms to 20 seconds after the end of the current
+video. While the app is in front it moves them after a pause or a seek and
+cancels them when you stop the video or open another. In the background it
+cannot, so a pause made with another remote then cuts the end off. Each action uses two separate UDP packets, so
 delivery of both cannot be guaranteed.
 
 Suspend, shutdown and reboot require confirmation. Only actions supported
@@ -257,15 +301,20 @@ same in both views.
 | --- | --- |
 | R X D G | Up, down, left, right |
 | F or Enter / Z or Backspace | Select / back |
-| C or K | Context menu |
+| C | Context menu |
+| K | Previous channel or item |
 | Tab | Show the cover or the key pad |
 | 1 / 2 / 3 | TV and power / TV on and select Kodi / wake offline Kodi |
 | H / I / O | Home / info / on-screen controls |
 | Space / S | Play or pause / stop |
 | J / L | Seek back / forward |
 | V / B / M | Kodi volume down / up / mute |
-| Shift+V / Shift+B | TV volume down / up over infrared |
-| Ctrl+V / Ctrl+B | Learn TV volume down / up from its remote |
+| Shift+V / B / M / P / I | TV volume down / up / mute / power / input over infrared |
+| Ctrl+V / B / M / P / I | Learn that button from the TV remote |
+| Shift+H | Recently opened |
+| Shift+N / Shift+A | Choose subtitles / audio track |
+| Shift+J | Go to time |
+| Q in a list / Shift+Q | Add to the play queue / show it |
 | N / A | Next subtitle / next audio track |
 | Y / U | Decrease / increase subtitle delay during video |
 | E / Q | Browse add-ons / search YouTube |
@@ -322,5 +371,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.10.1_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.11.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

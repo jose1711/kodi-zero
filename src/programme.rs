@@ -4,6 +4,7 @@ use crate::state::label;
 use gh0st_app::rt::local_at;
 use serde_json::Value;
 
+#[derive(Clone)]
 pub struct Programme {
     pub title: String,
     start: i64,

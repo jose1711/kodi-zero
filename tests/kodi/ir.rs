@@ -109,6 +109,23 @@ fn learn_both_buttons_then_shift_sends_them_and_plain_letters_stay_with_kodi() {
     p.recv("Application.SetVolume");
     assert!(tv.sent().is_empty());
 
+    // The other buttons, learned from the list in menu 8.
+    f.ui.keys("8\nup\nup\nup\nup\nup\nup\nup\nup\nup");
+    screen(&mut f.ui, "menu-tv");
+    f.ui.keys("esc");
+    for (key, n, name) in [("m", 33, "mute"), ("p", 77, "power"), ("i", 101, "input")] {
+        f.ui.keys(&format!("shift+{key}"));
+        let want = format!("Press Ctrl+{} to learn TV {name}", key.to_uppercase());
+        assert_eq!(f.ui.toast(), Some(want.as_str()));
+        f.ui.keys(&format!("ctrl+{key}"));
+        tv.press(&mut f.ui, &code(n));
+        tv.press(&mut f.ui, &code(n));
+        assert_eq!(f.ui.title(), LIVING);
+        f.ui.keys(&format!("shift+{key}"));
+        assert_eq!(tv.sent(), code(n));
+    }
+    p.no_command();
+
     // The codes belong to this Kodi and survive an edit and a restart.
     f.ui.keys("p\nenter\ntab\ntab\ntype X\nenter\nesc");
     assert_eq!(hosts.saved()["instances"][0]["ir"]["up"], json!([code(5)]));
@@ -164,4 +181,31 @@ fn cancel_same_button_and_missing_devices_change_nothing() {
     f.ui.keys("ctrl+b");
     assert_eq!(f.ui.toast(), Some("Cannot use the IR receiver"));
     assert_eq!(f.ui.title(), "Kodi Zero");
+}
+
+#[test]
+fn button_list_shows_what_is_learned_and_learning_returns_to_it() {
+    let (mut f, hosts, mut tv) = Tv::new(&[""]);
+    let _p = f.connect();
+    f.ui.keys("ctrl+b");
+    tv.press(&mut f.ui, &code(5));
+    tv.press(&mut f.ui, &code(5));
+    // Version, Close app and Help follow the five buttons.
+    f.ui.keys("8\nup\nup\nup\nup\nup\nup\nup\nup\nup\nenter");
+    assert_eq!(f.ui.title(), "TV remote");
+    screen(&mut f.ui, "ir-buttons");
+    paging::page(&mut f.ui, 0);
+    f.ui.keys("x\nx\nf");
+    tv.press(&mut f.ui, &code(9));
+    tv.press(&mut f.ui, &code(9));
+    assert_eq!(f.ui.toast(), Some("TV mute learned. Shift+M sends it"));
+    paging::page(&mut f.ui, 2);
+    f.ui.keys("f\nz");
+    paging::page(&mut f.ui, 2);
+    f.ui.keys("z\nctrl+p\nz");
+    assert_eq!(f.ui.title(), "Kodi Zero");
+    assert_eq!(
+        hosts.saved()["instances"][0]["ir"]["mute"],
+        json!([code(9)])
+    );
 }

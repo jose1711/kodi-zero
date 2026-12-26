@@ -309,8 +309,13 @@ impl Remote {
             });
             self.client.load_folder(request, cx);
         } else {
+            // Never offer again what had to be confirmed.
+            let keep = (!entry.confirm(level.youtube)).then(|| entry.clone());
             let request = entry.request();
             if self.client.launch(Call::OpenFile, request, cx) {
+                if let Some(entry) = keep {
+                    self.remember(&entry);
+                }
                 self.close_panel(cx);
                 cx.toast("Opening in Kodi…");
             }

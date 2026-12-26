@@ -32,7 +32,7 @@ fn fold(text: &str) -> String {
 }
 
 // Never format a target for display, even on an RPC error.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Target {
     Channel { number: u32, sub: u32, id: u32 },
     Directory(String, Kind),
@@ -40,6 +40,7 @@ enum Target {
     Window(String, String),
 }
 
+#[derive(Clone)]
 pub struct Entry {
     pub title: String,
     pub thumbnail: String,
@@ -175,6 +176,46 @@ impl Entry {
             label(&v["label"])
         };
         Some(Self::new(title, v, target))
+    }
+
+    /// A single playable item, as the history file keeps it.
+    pub fn store(&self) -> Option<Value> {
+        let mut v = match &self.target {
+            // The picture belongs to a programme, not to the station.
+            Target::Channel { number, sub, id } => {
+                return Some(json!({"title":self.title,"channel":id,"number":number,"sub":sub}))
+            }
+            Target::File(path) if path.len() <= 4096 => json!({"title":self.title,"file":path}),
+            _ => return None,
+        };
+        if self.thumbnail.len() <= 2048 {
+            v["thumbnail"] = self.thumbnail.as_str().into();
+        }
+        Some(v)
+    }
+
+    pub fn restore(v: &Value) -> Option<Self> {
+        let n = |key: &str| u32::try_from(v[key].as_u64()?).ok();
+        let target = match v["file"].as_str() {
+            Some(path) if !path.is_empty() => Target::File(path.into()),
+            _ => Target::Channel {
+                number: n("number")?,
+                sub: n("sub")?,
+                id: n("channel").filter(|id| *id > 0)?,
+            },
+        };
+        Some(Self::new(label(&v["title"]), v, target))
+    }
+
+    pub fn same(&self, other: &Self) -> bool {
+        self.target == other.target
+    }
+
+    pub fn path(&self) -> Option<&str> {
+        match &self.target {
+            Target::File(path) => Some(path),
+            _ => None,
+        }
     }
 
     pub fn youtube(&self) -> bool {

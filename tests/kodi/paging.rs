@@ -96,7 +96,7 @@ fn power_and_timer_page_without_running_actions() {
     f.ui.keys("x\nx\nx\nf");
     assert_eq!(f.ui.title(), "Sleep timer");
     page(&mut f.ui, 0);
-    page(f.ui.keys("right\ng"), 4);
+    page(f.ui.keys("right\ng"), 5);
     page(f.ui.keys("fn+z"), 0);
     p.quiet();
 }

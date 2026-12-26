@@ -396,6 +396,18 @@ fn favourites(app: &Remote, ui: &mut Ui) {
     catalogue(app, ui, fav, None);
 }
 
+fn recent(app: &Remote, ui: &mut Ui) {
+    let list = &app.client.state.recent;
+    if list.selected().is_some() {
+        catalogue(app, ui, list, None);
+    } else if list.empty() {
+        ui.heading("Nothing here yet");
+        ui.note("Shows what you open from this app");
+    } else {
+        ui.heading("No matches");
+    }
+}
+
 fn catalogue(app: &Remote, ui: &mut Ui, fav: &crate::favourites::Catalogue, youtube: Option<bool>) {
     let rows: Vec<_> = fav
         .rows()
@@ -530,6 +542,9 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         Panel::Favourites => return favourites(app, ui),
         Panel::Channels => return channels(app, ui),
         Panel::Learn => return app.draw_learn(ui),
+        Panel::Buttons(list) => return app.draw_buttons(list, ui),
+        Panel::Pick => return app.draw_pick(ui),
+        Panel::Recent => return recent(app, ui),
         Panel::Log => return app.client.log.draw(state.online, ui),
         Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
         Panel::Switch(list) => {

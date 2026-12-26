@@ -152,6 +152,8 @@ pub struct Playback {
     pub percent: f64,
     start: Instant,
     offset: f64,
+    // Place in the play queue, if Kodi follows one.
+    pub position: Option<usize>,
     watched: Instant,
     grown: u8,
 }
@@ -186,6 +188,7 @@ impl Playback {
             percent: 0.,
             start: Instant::now(),
             offset: 0.,
+            position: None,
             watched: Instant::now(),
             grown: 0,
         }
@@ -211,6 +214,7 @@ impl Playback {
         self.start = Instant::now();
         self.offset = offset;
         self.total = total;
+        self.position = props["position"].as_u64().map(|n| n as usize);
         self.percent = props["percentage"].as_f64().unwrap_or(0.).clamp(0., 100.);
         self.speed = props["speed"].as_i64().unwrap_or(0).clamp(-64, 64) as i32;
         self.live = props["live"].as_bool().unwrap_or(false) || self.grown >= 3;
@@ -363,6 +367,11 @@ pub struct State {
     pub input: Option<Input>,
     // The open Kodi input was already offered. Esc must not bring it back.
     pub offered: bool,
+    pub recent: Catalogue,
+    pub picker: Option<crate::tracks::Picker>,
+    // Addresses and titles added to the play queue from here.
+    pub queued: Vec<(String, String)>,
+    pub sleep: Option<crate::power::Sleep>,
 }
 
 impl State {
@@ -379,6 +388,15 @@ impl State {
                         | (Some(Kind::Audio), Some(VISUALISATION))
                 )
         })
+    }
+
+    pub fn picked(&mut self, call: crate::protocol::Call, v: &Value) {
+        if let Some(picker) = &mut self.picker {
+            // A late reply must not fill a list opened after it.
+            if call == crate::protocol::Call::Pick(picker.what) {
+                picker.fill(v, self.player.as_ref(), &self.queued);
+            }
+        }
     }
 
     pub fn player_id(&self) -> Option<u8> {

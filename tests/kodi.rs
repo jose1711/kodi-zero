@@ -1003,6 +1003,7 @@ impl Hosts {
 impl Drop for Hosts {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_file(self.file.with_extension("recent.json"));
     }
 }
 
@@ -1296,6 +1297,9 @@ mod kinds;
 
 #[path = "kodi/power.rs"]
 mod power;
+
+#[path = "kodi/extras.rs"]
+mod extras;
 
 #[path = "kodi/ir.rs"]
 mod ir;
