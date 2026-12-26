@@ -85,3 +85,35 @@ fn pictures_and_the_log_carry_the_login() {
     f.ui.pump(30);
     screen(&mut f.ui, "log-login");
 }
+
+#[test]
+fn another_host_does_not_get_the_login() {
+    let (mut f, hosts, _p, _web) = Web::new();
+    let login = |hosts: &Hosts| {
+        let k = hosts.saved()["instances"][1].clone();
+        (
+            k["host"].clone(),
+            k["http_user"].clone(),
+            k["http_password"].clone(),
+        )
+    };
+    // The second Kodi, so that nothing reconnects meanwhile.
+    f.ui.keys("p\nx\nenter")
+        .keys(TABS)
+        .keys("type jo\ntab\ntype x\nenter");
+    assert_eq!(login(&hosts).2, "x");
+    f.ui.keys("enter\ntype 0\nenter");
+    assert_eq!(login(&hosts), (json!("127.0.0.10"), json!(""), json!("")));
+    assert_eq!(f.ui.toast(), Some("New host. Enter its HTTP login again"));
+    // A login typed together with the host is meant for it.
+    f.ui.keys("enter\ntype 0")
+        .keys(TABS)
+        .keys("type jo\ntab\ntype y\nenter");
+    assert_eq!(
+        login(&hosts),
+        (json!("127.0.0.100"), json!("jo"), json!("y"))
+    );
+    // Any other change keeps it.
+    f.ui.keys("enter\ntab\ntab\ntype B\nenter");
+    assert_eq!(login(&hosts).2, "y");
+}

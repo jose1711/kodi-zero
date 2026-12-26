@@ -103,7 +103,8 @@ the right login add-ons, channels, pictures and the Kodi log do not load and
 the app says that Kodi wants a login. The other keys work anyway, because
 Kodi has no password for its TCP port.
 
-Each Kodi has its own login, and it goes only to that Kodi. It travels without
+Each Kodi has its own login, and it goes only to that Kodi. Changing the host
+clears the login unless you type a new one in the same edit. It travels without
 encryption, so it keeps out other users of the network but not someone who
 listens on it. The settings file holds it as plain text and only your user can
 read the file.

@@ -11,6 +11,7 @@ use std::path::Path;
 
 const LIMIT: usize = 50;
 const FIRST: u32 = 2000;
+const BUILTIN: usize = 990;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Run {
@@ -54,10 +55,10 @@ impl Row {
                 }
                 Run::Rpc(method.into(), params)
             }
-            // One EventServer packet carries at most 1024 bytes.
+            // An EventServer packet has 1024 bytes, 34 of them around the text.
             (None, Some(_)) if !map.contains_key("params") => Run::Builtin(
-                text("builtin", 1000)
-                    .filter(|s| s.len() <= 1000)
+                text("builtin", BUILTIN)
+                    .filter(|s| s.len() <= BUILTIN)
                     .ok_or("has a wrong builtin")?
                     .into(),
             ),
@@ -223,11 +224,13 @@ mod tests {
             json!({"name":"A","method":"A.B","params":"x"}),
             json!({"name":"A","builtin":"C","params":{}}),
             json!({"name":"A","builtin":"C\0D"}),
-            json!({"name":"A","builtin":"ľ".repeat(600)}),
+            json!({"name":"A","builtin":"ľ".repeat(496)}),
+            json!({"name":"A","builtin":"x".repeat(991)}),
             json!({"name":"A","builtin":"C","confirm":"yes"}),
         ] {
             assert!(Row::parse(&bad).is_err(), "{bad}");
         }
+        assert!(Row::parse(&json!({"name":"A","builtin":"x".repeat(990)})).is_ok());
         assert_eq!(parse("[\n{,").1.as_deref(), Some("error on line 2"));
         assert!(parse("{}").1.unwrap().contains("list"));
         let many: Vec<_> = (0..60)

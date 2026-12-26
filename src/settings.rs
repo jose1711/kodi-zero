@@ -106,6 +106,11 @@ impl Editor {
             if old.host != item.host && old.mac == item.mac {
                 item.mac = None;
             }
+            // Another host must not get a login that was typed for this one.
+            if old.host != item.host && (&old.user, &old.password) == (&item.user, &item.password) {
+                item.user.clear();
+                item.password.clear();
+            }
             if old.host == item.host && old.http_port == item.http_port && old.port == item.port {
                 item.log_root = old.log_root;
             }
@@ -282,7 +287,16 @@ impl Remote {
                     let first = self.config.instances.is_empty();
                     match form.candidate(&self.config) {
                         Ok(next) => {
+                            let login = |cfg: &Config| {
+                                cfg.instances.get(index).is_some_and(|k| k.auth().is_some())
+                            };
+                            let dropped = !login(&next)
+                                && login(&self.config)
+                                && next.instances[index].host != self.config.instances[index].host;
                             if self.save(next, false, cx) {
+                                if dropped {
+                                    cx.toast("New host. Enter its HTTP login again");
+                                }
                                 self.panel = if first {
                                     Panel::Remote
                                 } else {
