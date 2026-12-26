@@ -1,0 +1,401 @@
+# Kodi Zero manual
+
+The short version is in the [README](../README.md). Fn+H shows the keys on the
+device.
+
+## Connect
+
+Open Kodi Zero, type the Kodi host name or IP address and press Enter.
+Tab cycles through host, TCP port (9090) and seek step (10 seconds, range
+1–600). Settings live in `~/.local/share/kodi-zero/settings.json`.
+Later launches connect directly to the last selected Kodi. Older settings load
+automatically. While offline, only Wake on LAN sends a command.
+The remote reconnects after about 10 seconds of silence while waiting for
+a TCP reply. HTTP requests have separate time limits.
+
+## One set of keys
+
+The same letters work on the remote, in every list, in the Kodi log and in
+confirmations. Their places on the keyboard form a cross.
+
+| Left | Centre | Right |
+| --- | --- | --- |
+| | **R** ↑ | |
+| **D** ← | **F** OK | **G** → |
+| **Z** Back | **X** ↓ | **C** Context menu |
+
+Hold a direction to repeat. In lists D and G move by a page. Enter and
+Backspace also work on the remote, Enter and Esc in lists.
+
+Letters type only in text fields and in a list's filter. In add-ons,
+folders, favourites and channels press **T** to start the filter. **Enter**
+ends typing and keeps the filter, so the letters move again. **Esc** while
+typing clears it. Digits go to the filter at once, without T. The bottom
+line shows the current filter next to T.
+
+The arrows printed on the keys (Fn+F/X/Z/C) still work as arrows. Fn does
+not combine with the cross: Fn+D is the volume of the device itself.
+
+Menu 8 is the exception. The printed arrows work there without Fn: **F** ↑,
+**X** ↓, **Z** and **C** by a page. **Enter** picks a row, **Esc** or **8**
+closes the menu. R, D and G move there as well.
+
+Press **6** on a row of the menu to pin it, and again to unpin it. Hold **8**
+for 0.7 seconds and only the pinned rows stay. A short press still opens the
+whole menu. These pins have nothing to do with Kodi's own favourites on **0**.
+
+## Multiple Kodi instances
+
+Press **P** to manage up to 12 connections. Use R/X to select
+one. F edits it, A or 5 adds one, S or 6 changes the shared seek step,
+and 7 asks before deleting. Tab moves between host, TCP port,
+optional name, HTTP port and optional wake MAC. Enter saves and Esc goes
+back. Names can include spaces and accents
+(up to 64 characters). A blank name shows the host.
+
+Press **W** to switch, even offline. With two connections it toggles them.
+With three or more, choose with R/X and F. The check marks the current
+Kodi. Its name appears in the top bar when several connections are saved.
+Switching discards the old draft, pending requests and held keys. While
+editing a remote text draft, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
+keeps the draft.
+
+## TV buttons over infrared
+
+**V** and **B** change Kodi's own volume. For the TV itself, Zero learns five
+buttons of the TV remote and sends them over infrared.
+
+Until volume is learned, **Shift+V** and **Shift+B** ask Kodi to pass it on
+over HDMI-CEC. That needs a TV or receiver that accepts it. Kodi does not
+report the level of the TV, so neither screen can show it. Without such a
+device Kodi changes its own level instead. Kodi Zero then says so and does
+not try again until the next connection.
+
+| Button | Learn | Send |
+| --- | --- | --- |
+| Volume up / down | Ctrl+B / Ctrl+V | Shift+B / Shift+V, hold to repeat |
+| Mute | Ctrl+M | Shift+M |
+| Power | Ctrl+P | Shift+P |
+| Input | Ctrl+I | Shift+I |
+
+Press the learning keys, point the TV remote at Zero and press the button
+briefly, twice. Some remotes (Philips and others with RC5 or RC6) need
+a third press. **8 → Learn TV buttons** lists all five and shows which are
+already learned.
+
+The codes belong to the current Kodi, so another room can have another TV.
+They are saved in the settings file and work while Kodi is offline.
+Learning again replaces a code.
+
+The receiver does not report the carrier frequency. Zero uses 40 kHz for
+Sony, 36 kHz for RC5 and RC6 and 38 kHz for all others.
+
+## Recently opened and the previous channel
+
+**Shift+H** lists the last 20 videos, songs, channels and stations opened
+from this app, newest first. F opens one again and T filters.
+
+**K** works like the last-channel button of a TV remote. It opens the item
+before the current one, and pressed again it comes back. When nothing or
+something started elsewhere is playing, it opens the latest item. A launch
+that Kodi refuses does not change the order. What you start with another remote or
+change with R/X in full-screen TV is not in the list.
+
+The list is kept per Kodi in `settings.recent.json` beside the settings.
+Add-on addresses can contain access tokens, so only your user can read the
+file. Folders and YouTube actions that ask first are never stored. Deleting
+a Kodi or changing its address deletes its list.
+
+## Subtitles, audio and time
+
+**Shift+N** lists the subtitles and **Shift+A** the audio tracks of what is
+playing. The check marks the current one. N and A alone still step to the
+next one.
+
+**Shift+J** goes to a typed time. In a video of an hour or more `1:23` means
+hours and minutes, in a shorter one minutes and seconds. `1:23:45` and a
+plain number of minutes work in both. A space or a dot can replace the colon.
+
+## Play queue
+
+Press **Q** on a video or song in an add-on, in favourites or in the recent
+list to play it after everything already queued. **Shift+Q** shows the queue
+and F plays the chosen item at once. Kodi goes on by itself when an item
+ends. The list shows up to 100 items, starting 20 before the current one.
+A live stream does not end, so pick the next item from the queue.
+Opening anything the usual way clears the queue in Kodi.
+
+## Camera to TV
+
+**Shift+C** or **8 → Camera to TV** offers to show Zero's own camera in Kodi.
+**Start** takes the place of what is playing. **Sound from the microphone** is
+off every time and has to be switched on before the start. Here **F** and **X**
+move as in menu 8, **Enter** picks and **Z** goes back. With Zero and the
+TV in one room the sound comes back as an echo. **S** turns it all off. So does leaving the app,
+stopping it with another remote or opening something else in Kodi. The screen
+stays on meanwhile and the bar says **On air**.
+
+The picture is 1280x720 at 25 frames per second, about 1.5 seconds behind.
+**Shorter delay (experimental)** cuts that to well under a second: the first
+moments carry squeezed time stamps, so Kodi plays them faster and catches up.
+It leaves Kodi little in reserve, so a weak Wi-Fi may stop the picture. If
+that happens within a minute, the app goes back to the normal delay. The
+choice lasts until the app closes.
+
+The camera needs the package `python3-picamera2`, which the
+CardputerZero image has, and an IPv4 connection to Kodi. A helper process
+serves the stream only while it is shown, only to the address of that Kodi
+and under a random path. It is not encrypted and nothing is saved. Two
+programs cannot use the camera at once, so close the Camera app first.
+
+After a gap in the network Kodi would show an ever older picture. The app
+watches for that and opens the stream again when it is over 4 seconds behind.
+
+## TV, power and sleep timer
+
+Press **1** for TV and power or **2** to wake the TV and select Kodi's
+HDMI input. The panel also offers TV standby and toggle. Enable HDMI-CEC
+and allow remote control from other systems in Kodi. Before sending, Kodi
+Zero checks EventServer, remote access and the configured UDP port
+(normally 9777). A sent message confirms only local UDP transmission.
+
+Choose **Sleep timer** for 15, 30, 60 or 90 minutes. Kodi runs two named
+alarms, one to stop playback and one to put the TV on standby. They keep
+running when Kodi Zero closes. Setting a new timer replaces both alarms.
+Cancel timer clears both.
+**When this ends** sets the alarms to 20 seconds after the end of the current
+video. While the app is in front it moves them after a pause or a seek and
+cancels them when you stop the video, open another or switch Kodi. In the
+background it cannot, so a pause made with another remote then cuts the end
+off. The timer is refused while the app cannot yet tell a live stream from
+a video near its end. Each action uses two separate UDP packets, so
+delivery of both cannot be guaranteed.
+
+Suspend, shutdown and reboot require confirmation. Only actions supported
+by the current Kodi appear. Prefer suspend if you plan to wake Kodi later.
+
+When Kodi is offline press **3** to wake it. The remote saves the MAC
+from the local IPv4 ARP table on the first successful connection if
+available. To set it manually, press P, select the host, press Enter and
+Tab past HTTP. Enter 12 hex digits with optional colons or hyphens.
+Changing the host clears the previous MAC unless you supply a new one.
+
+Wake sends a magic packet to the LAN and limited broadcast addresses on
+UDP port 9. Kodi Zero tries to reconnect more frequently for 90 seconds.
+Wake on LAN requires support in the host, firmware and network adapter.
+It may work from suspend only.
+
+## Paging through lists
+
+Press **D** to move up one page and **G** to move down. Hold to repeat.
+Each step moves by the number of visible rows and stops at the first or
+last item. This works in add-ons, folders, YouTube results, favourites,
+channels, Kodi management and switching, the TV panel, the sleep timer and
+menu 8. Typing and Backspace edit the end of the filter.
+
+## Add-ons and YouTube
+
+For add-on logos, folders and YouTube search, enable remote control via HTTP in Kodi.
+Check the HTTP port under **P → Enter → HTTP** (default 8080). The app
+requires access without HTTP authentication. Use this only on a trusted
+network. Basic remote controls work without the web server.
+
+Press **E** or **5** to browse enabled video and music plug-ins in one
+alphabetical list. A musical note marks music plug-ins. **Tab** narrows the
+root to Music, then Video, then back to All, together with the typed text.
+The line below the list shows the current kind. The app remembers it until
+you quit or switch Kodi. Tab does nothing inside a folder. Press T to filter
+the current list, R/X to move and F to open a folder or start playback.
+Z restores the parent
+list with its filter and selection. At the root, Z returns to the remote.
+After playback starts, E resumes where you left off. Switching Kodi clears
+the history. It holds up to 12 levels and about 4 MiB of list data.
+Long selected titles wrap beside the list, below the preview when present.
+
+Press **Q** on the remote to search YouTube. Enter submits the query to
+Kodi's YouTube add-on. Esc discards it. In the results, T filters the
+current list locally. A warning triangle marks YouTube actions such as
+signing out. These ask for confirmation. A search that would
+exceed 12 levels starts a new history from the add-on list.
+
+Press T while a folder loads to filter the incoming list. Letters
+and spaces stay local. Z cancels loading and Ctrl+W switches Kodi during loading.
+
+Folders and `plugin://` launches use HTTP so the TCP channel stays free
+for status, text and notifications. Replies need a Content-Length header
+and may take up to 90 seconds. Z stops waiting for a folder. Kodi may
+still finish the request, but the remote ignores its reply. Up to four HTTP
+RPCs can run at once, including cancelled requests still finishing.
+
+If the add-on opens a keyboard on the TV, type on the remote and press
+Enter to continue the same request. Esc also closes that keyboard. Kodi
+does not identify the source of a keyboard notification. After Esc the
+remote dismisses one late prompt only while that folder is still pending
+and no other command has intervened.
+
+## TV and radio
+
+Press **9** or choose **8 → Channels** in either remote layout. **Tab**
+switches between TV and Radio and clears the filter. Each list has its own
+numbering. The app starts on TV and remembers your choice until you quit.
+
+Each row shows the current programme when available. The strip below the
+four rows shows the selected programme's title, local start and end times,
+progress and a small picture. Search matches station names only. When the
+selected programme ends, the open panel refreshes once, at most once per
+minute. It keeps your filter and selection.
+
+Type a number and press **F**. For example, **9 → 2 → 4 → F**
+tunes channel 24 in the current list. Exact matches come first, followed by numbers starting
+with those digits. If the exact number is missing, use R/X to pick
+a suggestion. Press **T** and type a name to filter without accents or case
+(`ct24` finds `ČT24`).
+
+You can type while the list loads. Press F when the channel is visible.
+An early F without a selection is ignored. The list refreshes on each
+visit and stays in memory until you switch Kodi. Listing and tuning require
+Kodi HTTP control and a configured PVR client. Hidden channels are skipped.
+
+On full-screen PVR TV and in full-screen PVR radio visualization, **R/X**
+change stations once per press. They navigate in Kodi menus and overlays. Add-on streams keep their usual
+controls. The remote shows the current title below the station when space
+allows. Live radio shows the station without a clock or progress bar.
+Audio with no reported duration is treated as live.
+A channel started from an add-on looks like a plain video to Kodi. Its
+length is only the buffer of the stream and keeps growing. The remote
+recognises that from the second growth, usually within 25 seconds, and shows
+**Live TV** without a clock or progress bar. Until then the clock stays
+hidden near the end of the buffer.
+
+## Kodi log
+
+Open **8 → Kodi log** for the last 128 KiB of the current Kodi log.
+The newest entry is at the bottom. **R/X** scroll one line.
+**D/G** move one page. Hold to repeat. **E** switches between
+all entries and warnings (**W**) plus errors (**E**), including their
+tracebacks. **F** refreshes and jumps to the end. **Z** closes the panel.
+
+Kodi HTTP control must allow range requests to the log through VFS.
+The viewer checks the standard CoreELEC/LibreELEC, OSMC and Linux Kodi
+paths. It remembers the working path per connection in memory. It stops
+if the server ignores the range and never polls for updates.
+
+The worker masks URL credentials, query values, stream headers, IPTV
+credentials and sensitive fields before display. It may hide the rest
+of a line to avoid exposing a value. Treat unfamiliar log formats as
+potentially sensitive. The app drops the log on close and never saves
+or forwards it.
+
+## Favourites and artwork
+
+Press **0** or choose **8 → Favourites**. After **T**, type words
+from a title in any order. Case and Slovak accents are ignored.
+F plays a file or opens a folder and Z returns.
+The list refreshes on each visit and stays in memory until you switch Kodi.
+The maximum JSON reply is 1 MiB. A plug-in item can still launch via
+TCP if the HTTP connection could not be established. Once connected, even
+a missing reply or an HTTP error never triggers a second launch.
+
+Previews, video covers and fanart use Kodi's optional HTTP server. Set its port
+under P → Enter → HTTP (default 8080). If the server requires a password
+or an image fails, the remote works without artwork. Only the connected
+Kodi is contacted. JPEG and PNG images are limited to 1 MiB, 4096 pixels
+per side and 4 megapixels. If an original is too large or cannot be decoded,
+the remote asks Kodi once for a copy that fits within 168 × 168 pixels.
+All attempts for a preview share a four-second deadline.
+The app decodes images in an isolated copy of
+its own executable and holds at most eight small previews in RAM.
+
+Both views show dimmed artwork during playback and pause.
+Use **8 → Fanart background** to turn it off or back on for all connections.
+It defaults to on. The remote asks Kodi for a 320-pixel-wide image, trying
+fanart first, then a thumbnail and finally a poster. It crops to fill the
+screen and darkens the picture once in the decoder. Only the current
+background stays in RAM (108,800 bytes). The small cover loads separately.
+
+For PVR TV and radio, the station logo and programme picture load
+independently. The background prefers fanart, then the current programme
+thumbnail. The station logo is excluded even when Kodi repeats it in
+another field. With only a logo, the background stays dark.
+
+The cover view shows the logo on the right, with the thumbnail as
+a fallback. The key pad view places a small logo beside the station
+name when it fits. Long names keep the full text width. Dark logos get
+a light backing. Programme changes use the existing playback refresh.
+
+## Cover or key pad
+
+Press **Tab** on the remote or select the first item in **menu 8** to swap
+the picture on the right between the cover and a drawing of the keys. It
+also works offline and is saved for all Kodi connections. The keys are the
+same in both views.
+
+## Remote keys
+
+| Key | Action |
+| --- | --- |
+| R X D G | Up, down, left, right |
+| F or Enter / Z or Backspace | Select / back |
+| C | Context menu |
+| K | Previous channel or item |
+| Tab | Show the cover or the key pad |
+| 1 / 2 / 3 | TV and power / TV on and select Kodi / wake offline Kodi |
+| H / I / O | Home / info / on-screen controls |
+| Space / S | Play or pause / stop |
+| J / L | Seek back / forward |
+| V / B / M | Kodi volume down / up / mute |
+| Shift+V / B / M / P / I | TV volume down / up / mute / power / input over infrared, volume also over HDMI-CEC |
+| Ctrl+V / B / M / P / I | Learn that button from the TV remote |
+| Shift+H | Recently opened |
+| Shift+N / Shift+A | Choose subtitles / audio track |
+| Shift+J | Go to time |
+| Q in a list / Shift+Q | Add to the play queue / show it |
+| N / A | Next subtitle / next audio track |
+| Y / U | Decrease / increase subtitle delay during video |
+| E / Q | Browse add-ons / search YouTube |
+| 0 | Favourites |
+| T | Type text |
+| W / P | Switch Kodi / manage connections and seek step |
+| 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
+| 7 held for 0.7 s | Stop |
+| 8 held for 0.7 s | Only the pinned menu rows (**6** in the menu pins one) |
+| 8 | App menu (**Kodi home** is on the TV, **Home** near the end leaves to the device), including subtitle search, subtitles off, Kodi log, volume, mute, TV controls and the app version |
+| 9 | TV or radio by number or name, Tab switches lists |
+| Fn+H / hold Esc for 3 seconds | Help / close |
+
+After 35 seconds without a key the device turns its screen off and pauses the
+app. The first key only wakes it. An open menu then still shows the same row.
+
+The four remote shortcuts appear when Kodi is online. **4** sends the
+same Back command as Backspace. Esc still handles local navigation.
+Digits type normally in text and search fields.
+A short press of **7** plays or pauses when you let go. Hold it until the
+red bar fills to stop instead. Space still reacts at once.
+
+The remote shows **V** (quieter), **B** (louder), **M** (mute or unmute)
+and **1** (TV and power) whenever Kodi is online. The percentage is Kodi's
+volume. **MUTED** means sound is off even if the level is above zero.
+The app reads the level and mute state once per connection, then follows
+Kodi notifications, including changes from other remotes.
+
+V and B move Kodi's level by 5% and Kodi shows the same level on the TV. They
+never touch the volume of the TV, so 100% is as loud as the TV is set. For
+more use **Shift+B**. M mutes the TV if Kodi controls it over HDMI-CEC,
+otherwise Kodi. V and B also end a mute.
+
+In full-screen video, D/G seek by the configured step. R/X change channels
+on TV or jump by Kodi's big step in other videos. F opens the controls.
+The letters navigate again in dialogs and overlays. Hold a direction, J/L, V/B or
+Y/U to repeat. Channel changes never repeat.
+Choose a download in Kodi’s subtitle search using the same keys.
+A Kodi subtitle service add-on must be configured for downloads.
+
+Kodi input requests open the editor automatically, also when Kodi's
+keyboard or number pad was open before the app connected or came back to
+the front. After Esc press T to open it again. Enter sends the line and Esc cancels
+locally. A draft survives a disconnect, a failed write or a switch to another
+app. Press Enter to retry once Kodi is ready. Drafts never send automatically.
+
+When Kodi closes the field, the remote ignores typing until the keyboard
+has been quiet for 650 ms. This keeps the last letters from triggering
+remote commands.

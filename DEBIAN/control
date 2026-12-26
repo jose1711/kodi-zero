@@ -1,9 +1,10 @@
 Package: kodi-zero
-Version: 0.16.0
+Version: 0.16.1
 Architecture: arm64
-Maintainer: Kodi Zero contributors <kodi-zero@example.invalid>
+Maintainer: Jose Riha <jose1711@gmail.com>
 Section: APPLaunch
 Priority: optional
+Homepage: https://github.com/jose1711/kodi-zero
 Recommends: python3-picamera2, python3-av
 Description: Keyboard remote for Kodi on CardputerZero
  Control Kodi over TCP, browse the current selection, enter text

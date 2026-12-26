@@ -1,9 +1,10 @@
 [package]
 name = "kodi-zero"
-version = "0.16.0"
+version = "0.16.1"
 edition = "2021"
 description = "Kodi remote for the CardputerZero"
 license = "MIT"
+repository = "https://github.com/jose1711/kodi-zero"
 
 [dependencies]
 gh0st-app = { path = "vendor/crates/gh0st-app" }
