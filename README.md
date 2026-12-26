@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.11.3_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.12.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -68,9 +68,14 @@ keeps the draft.
 
 ## TV buttons over infrared
 
-Without an HDMI-CEC audio device Kodi can only change its own volume. For
-the TV itself, Zero learns five
+**V** and **B** change Kodi's own volume. For the TV itself, Zero learns five
 buttons of the TV remote and sends them over infrared.
+
+Until volume is learned, **Shift+V** and **Shift+B** ask Kodi to pass it on
+over HDMI-CEC. That needs a TV or receiver that accepts it. Kodi does not
+report the level of the TV, so neither screen can show it. Without such a
+device Kodi changes its own level instead. Kodi Zero then says so and does
+not try again until the next connection.
 
 | Button | Learn | Send |
 | --- | --- | --- |
@@ -319,7 +324,7 @@ same in both views.
 | Space / S | Play or pause / stop |
 | J / L | Seek back / forward |
 | V / B / M | Kodi volume down / up / mute |
-| Shift+V / B / M / P / I | TV volume down / up / mute / power / input over infrared |
+| Shift+V / B / M / P / I | TV volume down / up / mute / power / input over infrared, volume also over HDMI-CEC |
 | Ctrl+V / B / M / P / I | Learn that button from the TV remote |
 | Shift+H | Recently opened |
 | Shift+N / Shift+A | Choose subtitles / audio track |
@@ -352,12 +357,10 @@ volume. **MUTED** means sound is off even if the level is above zero.
 The app reads the level and mute state once per connection, then follows
 Kodi notifications, including changes from other remotes.
 
-When a TV or receiver takes the volume over HDMI-CEC, Kodi passes V, B and M
-on to it and its own level stands still. Kodi Zero notices that after a press
-that should have moved the level and shows **TV volume** without a number,
-since Kodi does not report the real one. From then on it also uses a command
-that does not draw Kodi's unmoving volume ring on the TV. With Kodi at 100%
-the first **V** tells, **B** cannot.
+V and B move Kodi's level by 5% and Kodi shows the same level on the TV. They
+never touch the volume of the TV, so 100% is as loud as the TV is set. For
+more use **Shift+B**. M mutes the TV if Kodi controls it over HDMI-CEC,
+otherwise Kodi. V and B also end a mute.
 
 In full-screen video, D/G seek by the configured step. R/X change channels
 on TV or jump by Kodi's big step in other videos. F opens the controls.
@@ -391,5 +394,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.11.3_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.12.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

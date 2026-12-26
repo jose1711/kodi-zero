@@ -159,13 +159,15 @@ pub enum Call {
 pub const VIDEO_WINDOW: i64 = 12005;
 pub const VISUALISATION: i64 = 12006;
 
+const VOLUME_STEP: u8 = 5;
+
 pub fn route(
     action: KeyAction,
     window: Option<i64>,
     player: Option<u8>,
     step: i32,
     full_channel: bool,
-    cec_volume: bool,
+    volume: Option<u8>,
 ) -> Option<Value> {
     use KeyAction::*;
     let full = window == Some(VIDEO_WINDOW);
@@ -210,23 +212,17 @@ pub fn route(
         Osd => "Input.ShowOSD",
         Rewind => return seek(-step),
         Forward => return seek(step),
-        // SetVolume would draw Kodi's own level on the TV, which stands still
-        // while the TV or a receiver changes the volume.
-        Quieter | Louder | Mute if cec_volume => {
-            let action = match action {
-                Quieter => "volumedown",
-                Louder => "volumeup",
-                _ => "mute",
-            };
-            return Some(rpc("Input.ExecuteAction", json!({"action":action})));
-        }
+        // A level and not "increment": Kodi would pass that on to the TV over
+        // HDMI-CEC and draw its own level, which then stands still.
         Quieter | Louder => {
-            let v = if action == Louder {
-                "increment"
+            let steps = (volume? + VOLUME_STEP / 2) / VOLUME_STEP;
+            let steps = if action == Louder {
+                steps + 1
             } else {
-                "decrement"
+                steps.saturating_sub(1)
             };
-            return Some(rpc("Application.SetVolume", json!({"volume":v})));
+            let level = (steps * VOLUME_STEP).min(100);
+            return Some(rpc("Application.SetVolume", json!({"volume":level})));
         }
         Mute => return Some(rpc("Application.SetMute", json!({"mute":"toggle"}))),
         Play if player.is_none() => {
@@ -387,11 +383,11 @@ mod tests {
         ] {
             for id in [None, Some(12901), Some(10000)] {
                 assert_eq!(
-                    route(key, id, Some(1), 15, false, false).unwrap()["method"],
+                    route(key, id, Some(1), 15, false, Some(50)).unwrap()["method"],
                     method
                 );
             }
-            let v = route(key, Some(12005), Some(1), 15, false, false).unwrap();
+            let v = route(key, Some(12005), Some(1), 15, false, Some(50)).unwrap();
             assert_eq!(
                 v["method"],
                 if key == Select {
@@ -402,6 +398,6 @@ mod tests {
             );
             assert_eq!(v["params"]["value"], value);
         }
-        assert!(route(Forward, None, None, 10, false, false).is_none());
+        assert!(route(Forward, None, None, 10, false, Some(50)).is_none());
     }
 }

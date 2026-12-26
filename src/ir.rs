@@ -349,6 +349,12 @@ impl Remote {
         let (word, key, _) = button.detail();
         let frames = self.config.current().map_or(&[][..], |k| k.ir.get(button));
         if frames.is_empty() {
+            // Nothing learned: Kodi may reach the TV over HDMI-CEC.
+            if matches!(button, Button::Up | Button::Down)
+                && self.client.tv_volume(button == Button::Up, cx)
+            {
+                return;
+            }
             cx.toast(&format!("Press Ctrl+{key} to learn TV {word}"));
             return;
         }

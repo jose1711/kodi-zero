@@ -595,18 +595,8 @@ fn volume_snapshot_notifications_and_reconnect_without_polling() {
 #[test]
 fn menu_volume_actions_send_one_command_each() {
     for (steps, method, params, result) in [
-        (
-            1,
-            "Application.SetVolume",
-            json!({"volume":"decrement"}),
-            json!(74),
-        ),
-        (
-            2,
-            "Application.SetVolume",
-            json!({"volume":"increment"}),
-            json!(76),
-        ),
+        (1, "Application.SetVolume", json!({"volume":95}), json!(74)),
+        (2, "Application.SetVolume", json!({"volume":100}), json!(76)),
         (
             3,
             "Application.SetMute",
@@ -628,7 +618,7 @@ fn menu_volume_actions_send_one_command_each() {
 fn volume_and_rpc_errors_are_visible() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    for (key, value, level) in [("v", "decrement", 0), ("b", "increment", 100)] {
+    for (key, value, level) in [("v", 95, 0), ("b", 5, 100)] {
         let before = sound_row(&mut f.ui);
         f.ui.keys(key);
         assert_eq!(
@@ -1241,6 +1231,7 @@ fn switch_clears_fullscreen_window_player_and_volume_feedback() {
     old.answer("Player.GetProperties", json!({"speed":1}));
     old.answer("Player.GetItem", json!({"item":{"title":"First video"}}));
     f.ui.pump(20).keys("b");
+    old.answer("Application.SetMute", json!(false));
     old.answer("Application.SetVolume", json!(23));
     f.ui.pump(20);
     assert_eq!(f.ui.toast(), None);

@@ -80,8 +80,10 @@ fn code(n: u32) -> Vec<u32> {
 fn learn_both_buttons_then_shift_sends_them_and_plain_letters_stay_with_kodi() {
     let (mut f, hosts, mut tv) = Tv::new(&[LIVING, STUDY]);
     let mut p = f.connect();
+    // Not learned yet: Kodi may reach the TV.
     f.ui.keys("shift+b");
-    assert_eq!(f.ui.toast(), Some("Press Ctrl+B to learn TV volume up"));
+    p.answer("Input.ExecuteAction", json!("OK"));
+    f.ui.pump(20);
     assert!(tv.sent().is_empty());
     for (key, n, toast) in [
         ("b", 5, "TV volume up learned. Shift+B sends it"),

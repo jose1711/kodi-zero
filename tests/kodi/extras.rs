@@ -547,60 +547,67 @@ fn menu_keeps_its_place_through_a_dark_screen() {
 }
 
 #[test]
-fn volume_over_cec_shows_no_level_and_draws_no_ring() {
-    let (mut f, hosts, mut p, _web) = Web::new();
-    p.notify(
-        "Application.OnVolumeChanged",
-        json!({"volume":100,"muted":false}),
-    );
+fn volume_keys_set_a_level_so_that_kodi_shows_it() {
+    let mut f = Fake::new();
+    let mut p = f.before_volume();
+    // Not known yet: nothing to count from.
+    f.ui.pump(20).keys("v");
+    assert_eq!(f.ui.toast(), Some("Reading the volume. Try again"));
+    p.volume(100, false);
+    p.volume(100, false);
     f.ui.pump(20);
-    let kodi = sound_row(&mut f.ui);
-    // At the top Kodi's level cannot rise anyway.
-    f.ui.keys("b");
-    p.answer("Application.SetVolume", json!(100));
+    for (from, key, to) in [
+        (100, "b", 100),
+        (100, "v", 95),
+        (95, "v", 90),
+        (63, "v", 60),
+        (63, "b", 70),
+        (2, "v", 0),
+        (0, "v", 0),
+        (0, "b", 5),
+        (98, "b", 100),
+    ] {
+        let event = json!({"volume":from,"muted":false});
+        p.notify("Application.OnVolumeChanged", event);
+        f.ui.pump(20).keys(key);
+        let asked = p.answer("Application.SetVolume", json!(to));
+        assert_eq!(asked, json!({"volume":to}), "{key} at {from}");
+        f.ui.pump(20);
+    }
+    // A key also ends a mute, whoever keeps it.
+    f.ui.keys("m");
+    p.answer("Application.SetMute", json!(true));
+    f.ui.pump(20).keys("v");
+    let unmute = p.answer("Application.SetMute", json!(false));
+    assert_eq!(unmute, json!({"mute":false}));
+    let asked = p.answer("Application.SetVolume", json!(95));
+    assert_eq!(asked, json!({"volume":95}));
     f.ui.pump(20);
-    assert!(sound_row(&mut f.ui) == kodi);
-    f.ui.keys("v");
-    p.answer("Application.SetVolume", json!(100));
-    f.ui.pump(20);
-    let tv = sound_row(&mut f.ui);
-    assert!(tv != kodi);
-    screen(&mut f.ui, "volume-cec");
-    let press = |f: &mut Fake, p: &mut Peer, key: &str, action: &str| {
+    p.quiet();
+}
+
+#[test]
+fn tv_volume_goes_over_cec_until_learned_and_stops_without_cec() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    for (key, action, toast) in [
+        ("shift+v", "volumedown", "TV volume down"),
+        ("shift+b", "volumeup", "TV volume up"),
+    ] {
         f.ui.keys(key);
         let asked = p.answer("Input.ExecuteAction", json!("OK"));
         assert_eq!(asked, json!({"action":action}));
+        assert_eq!(f.ui.toast(), Some(toast));
         f.ui.pump(20);
-    };
-    press(&mut f, &mut p, "v", "volumedown");
-    press(&mut f, &mut p, "b", "volumeup");
-    press(&mut f, &mut p, "m", "mute");
-    assert!(sound_row(&mut f.ui) == tv);
-    // It survives a dark screen.
-    f.ui.pause().wait(1000).resume();
-    let mut p = hosts.connect(&mut f, 0);
+    }
+    // Kodi had nobody to pass it on to.
+    let event = json!({"volume":60,"muted":false});
+    p.notify("Application.OnVolumeChanged", event);
     f.ui.pump(20);
-    press(&mut f, &mut p, "v", "volumedown");
-    // The receiver is gone: Kodi's own level moves again.
-    p.notify(
-        "Application.OnVolumeChanged",
-        json!({"volume":95,"muted":false}),
-    );
-    f.ui.pump(20);
-    assert!(sound_row(&mut f.ui) != tv);
-    f.ui.keys("v");
-    // The news may come after the reply or before it.
-    p.answer("Application.SetVolume", json!(90));
-    p.notify(
-        "Application.OnVolumeChanged",
-        json!({"volume":90,"muted":false}),
-    );
-    f.ui.pump(20).keys("v");
-    p.notify(
-        "Application.OnVolumeChanged",
-        json!({"volume":85,"muted":false}),
-    );
-    p.answer("Application.SetVolume", json!(85));
-    f.ui.pump(20).keys("v");
-    p.answer("Application.SetVolume", json!(80));
+    let hint = Some("No HDMI-CEC. Ctrl+B/V learns the TV");
+    assert_eq!(f.ui.toast(), hint);
+    screen(&mut f.ui, "no-cec");
+    f.ui.keys("shift+b").pump(20);
+    assert_eq!(f.ui.toast(), Some("Press Ctrl+B to learn TV volume up"));
+    p.no_command();
 }

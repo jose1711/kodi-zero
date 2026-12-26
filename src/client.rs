@@ -4,14 +4,14 @@ use crate::power::{Check, Event, System};
 use crate::protocol::{route, rpc, send_text, Call, Frames, KeyAction, Kind};
 use crate::state::{active, Gui, Input, Media, Playback, State, Tune};
 use gh0st_app::{Cx, Timer, Tone, Watch};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // Only resolution and connect can block. Dropping the worker's pipe wakes
 // the SDK, even on failure. A cancelled attempt owns no future session.
@@ -206,9 +206,12 @@ impl Session {
                     match v["method"].as_str() {
                         Some("Application.OnVolumeChanged") => {
                             let data = &v["params"]["data"];
-                            state.level_sent = None;
-                            if data["volume"].as_u64() != state.volume.map(u64::from) {
-                                state.cec_volume = false;
+                            let sent = state.tv_sent.take();
+                            if sent.is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+                                && data["volume"].as_u64() != state.volume.map(u64::from)
+                            {
+                                state.no_cec = true;
+                                cx.toast("No HDMI-CEC. Ctrl+B/V learns the TV");
                             }
                             update_volume(state, &data["volume"], &data["muted"], cx);
                         }
@@ -423,14 +426,7 @@ impl Session {
                 }
             }
             Call::Volume => update_volume(state, &v["volume"], &v["muted"], cx),
-            Call::Press(key @ (KeyAction::Louder | KeyAction::Quieter)) => {
-                // Away from the end of the scale Kodi's own level must move.
-                let end = if key == KeyAction::Louder { 100 } else { 0 };
-                let level = v.as_u64().filter(|n| *n != end);
-                if level.is_some() && level == state.level_sent.take().map(u64::from) {
-                    state.cec_volume = true;
-                    cx.redraw();
-                }
+            Call::Press(KeyAction::Louder | KeyAction::Quieter) => {
                 update_volume(state, v, &Value::Null, cx);
             }
             Call::Press(KeyAction::Mute) => update_volume(state, &Value::Null, v, cx),
@@ -588,7 +584,6 @@ impl Client {
             queued: std::mem::take(&mut self.state.queued),
             recent: std::mem::take(&mut self.state.recent),
             sleep: self.state.sleep.take(),
-            cec_volume: self.state.cec_volume,
             ..State::default()
         };
     }
@@ -601,7 +596,6 @@ impl Client {
         self.state.channels.clear();
         self.state.browser = Default::default();
         self.state.queued.clear();
-        self.state.cec_volume = false;
         // Nothing would move the alarm of a Kodi that is out of sight.
         if let Some(sleep) = self.state.sleep.take() {
             sleep.changed(false, cx);
@@ -760,19 +754,48 @@ impl Client {
             cx.toast("Play a video first");
             return;
         }
+        if matches!(key, KeyAction::Louder | KeyAction::Quieter) {
+            if self.state.volume.is_none() {
+                cx.toast("Reading the volume. Try again");
+                self.command(Call::Volume, Call::Volume.query(), cx);
+                return;
+            }
+            // A new level alone would stay silent.
+            if self.state.muted {
+                let unmute = rpc("Application.SetMute", json!({"mute":false}));
+                self.command(Call::Press(KeyAction::Mute), unmute, cx);
+            }
+        }
         if let Some(request) = route(
             key,
             self.state.gui.id,
             self.state.player_id(),
             step,
             self.state.full_channel(),
-            self.state.cec_volume,
+            self.state.volume,
         ) {
-            self.state.level_sent = self.state.volume;
             self.command(Call::Press(key), request, cx);
         } else {
             cx.toast("Nothing playing");
         }
+    }
+
+    /// The TV's volume over HDMI-CEC. False if Kodi cannot pass it on.
+    pub fn tv_volume(&mut self, up: bool, cx: &mut Cx) -> bool {
+        if !self.state.online || self.state.no_cec {
+            return false;
+        }
+        let (key, action, word) = if up {
+            (KeyAction::TvLouder, "volumeup", "TV volume up")
+        } else {
+            (KeyAction::TvQuieter, "volumedown", "TV volume down")
+        };
+        let request = rpc("Input.ExecuteAction", json!({"action":action}));
+        if self.command(Call::Press(key), request, cx) {
+            self.state.tv_sent = Some(Instant::now());
+            cx.toast(word);
+        }
+        true
     }
 
     pub fn http_peer(&self) -> Option<std::net::SocketAddr> {
