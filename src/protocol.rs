@@ -87,6 +87,10 @@ pub enum KeyAction {
     TvOn,
     Wake,
     Layout,
+    TvLouder,
+    TvQuieter,
+    LearnLouder,
+    LearnQuieter,
 }
 
 impl KeyAction {
@@ -94,7 +98,17 @@ impl KeyAction {
         use KeyAction::*;
         matches!(
             self,
-            Up | Down | Left | Right | Rewind | Forward | Quieter | Louder | Earlier | Later
+            Up | Down
+                | Left
+                | Right
+                | Rewind
+                | Forward
+                | Quieter
+                | Louder
+                | Earlier
+                | Later
+                | TvLouder
+                | TvQuieter
         )
     }
 }
@@ -228,7 +242,7 @@ pub fn route(
             ))
         }
         Layout | Power | TvOn | Wake | Text | Settings | Switch | Browse | Channels | Addons
-        | Youtube => return None,
+        | Youtube | TvLouder | TvQuieter | LearnLouder | LearnQuieter => return None,
     };
     Some(rpc(input, json!({})))
 }

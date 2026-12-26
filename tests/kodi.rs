@@ -1297,6 +1297,9 @@ mod kinds;
 #[path = "kodi/power.rs"]
 mod power;
 
+#[path = "kodi/ir.rs"]
+mod ir;
+
 #[path = "kodi/keys.rs"]
 mod keys;
 

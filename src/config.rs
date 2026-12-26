@@ -1,3 +1,4 @@
+use crate::ir::Codes;
 use crate::wake::Mac;
 use serde_json::{json, Value};
 use std::fs::{self, File};
@@ -18,6 +19,8 @@ pub struct Instance {
     pub mac: Option<Mac>,
     // Runtime-only Kodi VFS root, deliberately omitted from settings.json.
     pub log_root: Option<&'static str>,
+    // Volume buttons of the TV this Kodi is connected to.
+    pub ir: Codes,
 }
 
 impl Instance {
@@ -56,6 +59,7 @@ impl Instance {
             http_port: HTTP_PORT,
             mac: None,
             log_root: None,
+            ir: Codes::default(),
         })
     }
 
@@ -69,6 +73,7 @@ impl Instance {
             item.http_port = port as u16;
         }
         item.mac = v["mac"].as_str().and_then(Mac::parse);
+        item.ir = Codes::from_json(&v["ir"]);
         Some(item)
     }
 }
@@ -124,7 +129,7 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> Option<Self> {
-        let v: Value = serde_json::from_reader(File::open(path).ok()?.take(65536)).ok()?;
+        let v: Value = serde_json::from_reader(File::open(path).ok()?.take(1 << 18)).ok()?;
         let mut cfg = Self {
             classic: v["classic"] == true,
             fanart: v["fanart"].as_bool().unwrap_or(true),
@@ -158,7 +163,7 @@ impl Config {
         let items: Vec<_> = self
             .instances
             .iter()
-            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port,"mac":k.mac.map(Mac::text)}))
+            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port,"mac":k.mac.map(Mac::text),"ir":k.ir.json()}))
             .collect();
         let data = json!({
             "instances": items,

@@ -15,6 +15,7 @@ pub enum Panel {
     Favourites,
     Channels,
     Log,
+    Learn,
     Addons,
     Power(List),
     Timer(List),
@@ -90,6 +91,7 @@ impl Editor {
             if old.host == item.host && old.http_port == item.http_port && old.port == item.port {
                 item.log_root = old.log_root;
             }
+            item.ir = std::mem::take(&mut old.ir);
             *old = item;
         } else {
             next.instances.push(item);
@@ -279,6 +281,7 @@ impl Remote {
             | Panel::Timer(_)
             | Panel::Remote
             | Panel::Log
+            | Panel::Learn
             | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
@@ -302,6 +305,10 @@ impl Remote {
             )),
             Panel::Log => {
                 self.client.log.close(cx);
+                Panel::Remote
+            }
+            Panel::Learn => {
+                self.ir.stop(cx);
                 Panel::Remote
             }
             Panel::Channels => {

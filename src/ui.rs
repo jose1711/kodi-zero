@@ -524,6 +524,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         Panel::Addons if state.input.is_none() => return addons(app, ui),
         Panel::Favourites => return favourites(app, ui),
         Panel::Channels => return channels(app, ui),
+        Panel::Learn => return app.draw_learn(ui),
         Panel::Log => return app.client.log.draw(state.online, ui),
         Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
         Panel::Switch(list) => {

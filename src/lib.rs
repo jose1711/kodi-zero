@@ -7,6 +7,7 @@ pub use decode::decode_art;
 mod client;
 mod config;
 mod http;
+mod ir;
 mod log;
 mod logo;
 mod palette;
@@ -68,6 +69,10 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Settings, "p", "Manage Kodi / seek step"),
     (TvOn, "2", "TV on and switch to Kodi"),
     (Wake, "3", "Wake Kodi over LAN"),
+    (TvLouder, "Shift+b", "TV volume up (IR)"),
+    (TvQuieter, "Shift+v", "TV volume down (IR)"),
+    (LearnLouder, "Ctrl+b", "Learn TV volume up"),
+    (LearnQuieter, "Ctrl+v", "Learn TV volume down"),
 ];
 
 fn edit(field: &mut TextField, key: Key) -> bool {
@@ -102,6 +107,7 @@ pub struct Remote {
     background: art::Art<fanart::Background>,
     logo: art::Art<logo::Logo>,
     poster: art::Art<logo::Mini>,
+    ir: ir::Ir,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
 }
@@ -112,6 +118,8 @@ impl Remote {
         Self {
             file: Some(file),
             local_test: Some(Default::default()),
+            // Never the real devices of the machine that runs the tests.
+            ir: ir::Ir::with(Default::default(), Default::default()),
             ..Self::default()
         }
     }
@@ -122,6 +130,12 @@ impl Remote {
         self.logo.helper = Some(binary.clone());
         self.poster.helper = Some(binary.clone());
         self.art.helper = Some(binary);
+        self
+    }
+
+    /// Stand in for the receiver and the transmitter in a simulator run.
+    pub fn with_ir(mut self, receiver: PathBuf, transmitter: PathBuf) -> Self {
+        self.ir = ir::Ir::with(receiver, transmitter);
         self
     }
 
@@ -307,6 +321,8 @@ impl Page for Remote {
             "Sleep timer"
         } else if matches!(self.panel, Panel::Log) {
             "Kodi log"
+        } else if matches!(self.panel, Panel::Learn) {
+            "TV remote"
         } else if matches!(self.panel, Panel::Channels) {
             self.client.state.channels.title()
         } else if matches!(self.panel, Panel::Favourites) {
@@ -325,7 +341,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists, in menu 8 and in the log. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. 7 plays or pauses, hold it to stop. 0 opens favourites. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists, in menu 8 and in the log. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the volume of the TV press Ctrl+B or Ctrl+V and then the button on the TV remote. Shift+B and Shift+V send what was learned over infrared. 7 plays or pauses, hold it to stop. 0 opens favourites. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -357,6 +373,7 @@ impl Page for Remote {
         self.background.clear(cx);
         self.client.end_wake(cx);
         self.client.stop(cx);
+        self.ir.stop(cx);
     }
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
@@ -369,6 +386,9 @@ impl Page for Remote {
             if let Some(t) = self.typing_guard {
                 cx.cancel(t);
             }
+            if matches!(self.panel, Panel::Learn) {
+                self.close_panel(cx);
+            }
             self.art.clear(cx);
             self.logo.clear(cx);
             self.poster.clear(cx);
@@ -379,6 +399,9 @@ impl Page for Remote {
     }
 
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
+        if self.ir_ready(w, cx) {
+            return;
+        }
         if self.logo.ready(w, cx) {
             // A missing or corrupt icon unlocks the programme thumbnail.
             self.update_art(cx);
@@ -484,6 +507,9 @@ impl Page for Remote {
         if matches!(self.panel, Panel::Log) {
             return log::bars();
         }
+        if matches!(self.panel, Panel::Learn) {
+            return Bars::top().no_menu().hints([("Z", "cancel")]);
+        }
         if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
             return Bars::top()
                 .no_menu()
@@ -572,10 +598,9 @@ impl Page for Remote {
             }
             c.add(match key {
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube
-                | Channels => cmd.opens(),
-                Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later => {
-                    cmd
-                }
+                | Channels | LearnLouder | LearnQuieter => cmd.opens(),
+                Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later
+                | TvLouder | TvQuieter => cmd,
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
                 _ => cmd.keys_only(),
             });
@@ -631,6 +656,10 @@ impl Page for Remote {
             Power => self.power_panel(cx),
             TvOn => self.client.event(power::Event::On, cx),
             Wake => self.wake(cx),
+            TvLouder => self.tv_volume(ir::Volume::Up, cx),
+            TvQuieter => self.tv_volume(ir::Volume::Down, cx),
+            LearnLouder => self.learn(ir::Volume::Up, cx),
+            LearnQuieter => self.learn(ir::Volume::Down, cx),
             Addons => self.addons(None, cx),
             Youtube => self.youtube(cx),
             Channels => {
@@ -782,7 +811,10 @@ mod tests {
     #[test]
     fn sdk_only_repeats_movement_volume_and_seek() {
         for &(key, spec, _) in KEYS {
-            for name in spec.split(' ').filter(|s| !s.is_empty()) {
+            for name in spec
+                .split(' ')
+                .filter(|s| !s.is_empty() && !s.contains('+'))
+            {
                 let name = match name {
                     "Bksp" => "backspace".into(),
                     _ => name.to_ascii_lowercase(),

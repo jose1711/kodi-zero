@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.9.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.10.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -61,6 +61,23 @@ Kodi. Its name appears in the top bar when several connections are saved.
 Switching discards the old draft, pending requests and held keys. While
 editing a remote text draft, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
 keeps the draft.
+
+## TV volume over infrared
+
+Kodi can only change its own volume. For the volume of the TV itself, Zero
+learns two buttons of the TV remote and sends them over infrared.
+
+1. Press **Ctrl+B** for volume up or **Ctrl+V** for volume down.
+2. Point the TV remote at Zero and press the button briefly, twice. Some
+   remotes (Philips and others with RC5 or RC6) need a third press.
+3. **Shift+B** and **Shift+V** send the learned buttons. Hold to repeat.
+
+The codes belong to the current Kodi, so another room can have another TV.
+They are saved in the settings file and work while Kodi is offline.
+Learning again replaces a code. All four commands are also in menu 8.
+
+The receiver does not report the carrier frequency. Zero uses 40 kHz for
+Sony, 36 kHz for RC5 and RC6 and 38 kHz for all others.
 
 ## TV, power and sleep timer
 
@@ -242,7 +259,9 @@ same in both views.
 | H / I / O | Home / info / on-screen controls |
 | Space / S | Play or pause / stop |
 | J / L | Seek back / forward |
-| V / B / M | Volume down / up / mute |
+| V / B / M | Kodi volume down / up / mute |
+| Shift+V / Shift+B | TV volume down / up over infrared |
+| Ctrl+V / Ctrl+B | Learn TV volume down / up from its remote |
 | N / A | Next subtitle / next audio track |
 | Y / U | Decrease / increase subtitle delay during video |
 | E / Q | Browse add-ons / search YouTube |
@@ -299,5 +318,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.9.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.10.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.
