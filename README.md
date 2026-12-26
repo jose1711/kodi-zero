@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.14.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.14.1_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -135,7 +135,8 @@ Opening anything the usual way clears the queue in Kodi.
 
 **Shift+C** or **8 → Camera to TV** offers to show Zero's own camera in Kodi.
 **Start** takes the place of what is playing. **Sound from the microphone** is
-off every time and has to be switched on before the start. With Zero and the
+off every time and has to be switched on before the start. Here **F** and **X**
+move as in menu 8, **Enter** picks and **Z** goes back. With Zero and the
 TV in one room the sound comes back as an echo. **S** turns it all off. So does leaving the app,
 stopping it with another remote or opening something else in Kodi. The screen
 stays on meanwhile and the bar says **On air**.
@@ -409,5 +410,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.14.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.14.1_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

@@ -119,6 +119,8 @@ impl Remote {
         match self.camera.start(zero, kodi, cx) {
             Ok(run) => {
                 self.camera.run = Some(run);
+                // Letters are keys again. The held one must not go on.
+                cx.reset_interaction();
                 cx.keep_awake(true);
             }
             Err(_) => cx.toast_tone(Tone::Warning, "Cannot start the camera helper"),
@@ -226,6 +228,13 @@ impl Remote {
             }
             return;
         }
+        // It looks and moves like the menu it opens from.
+        let key = match key {
+            Key::Char('f' | 'r') => Key::Up,
+            Key::Char('x') => Key::Down,
+            Key::Char('z') | Key::Backspace => return self.close_panel(cx),
+            other => other,
+        };
         let list = &mut self.camera.list;
         let step = matches!(key, Key::Left | Key::Right);
         match (list.selected(), step) {
@@ -243,8 +252,8 @@ impl Remote {
         self.camera.run.as_ref().map(|r| r.phase == Phase::Live)
     }
 
-    pub(crate) fn camera_runs(&self) -> bool {
-        self.camera.run.is_some()
+    pub(crate) fn camera_asks(&self) -> bool {
+        matches!(self.panel, Panel::Camera) && self.camera.run.is_none()
     }
 
     pub(crate) fn draw_camera(&self, ui: &mut Ui) {

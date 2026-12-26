@@ -194,6 +194,28 @@ fn sound_is_chosen_before_the_start_and_off_every_time() {
 }
 
 #[test]
+fn camera_screen_moves_with_the_printed_arrows_like_the_menu() {
+    let (mut f, mut p, h) = Helper::new();
+    // Sound on, up with the arrow on F, start.
+    f.ui.keys("shift+c\nx\nenter\nf");
+    screen(&mut f.ui, "camera-arrows");
+    assert!(!f.ui.awake() && !h.0.join("setup").exists());
+    f.ui.keys("enter");
+    let setup: Value = serde_json::from_str(&h.wait("setup")).unwrap();
+    assert_eq!(setup["sound"], true);
+    f.ui.keys("s");
+    h.off(&f);
+    // Ways back. Other letters and digits do nothing.
+    for back in ["z", "backspace", "esc"] {
+        f.ui.keys("shift+c\n8\nv\nh\ns\nr\nx");
+        assert_eq!(f.ui.title(), "Camera to TV");
+        f.ui.keys(back);
+        assert_eq!(f.ui.title(), "Kodi Zero", "{back}");
+    }
+    p.idle(&mut f);
+}
+
+#[test]
 fn camera_goes_on_without_a_microphone() {
     let (mut f, mut p, h) = Helper::new();
     f.ui.keys("shift+c\ndown\nenter\nup\nenter");
