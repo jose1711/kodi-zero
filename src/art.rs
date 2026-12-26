@@ -19,8 +19,50 @@ pub use crate::http::MAX_BYTES;
 pub const SIZE: usize = 84;
 const ART_TIMEOUT: Duration = Duration::from_secs(4);
 
-pub fn covers(item: &Value) -> Vec<String> {
+// A PVR icon identifies the station, while thumbnail normally identifies
+// the current programme. Keep the two requests independent across updates.
+pub fn logos(item: &Value) -> Vec<String> {
+    if item["type"] != "channel" {
+        return Vec::new();
+    }
+    sources(&[&item["art"]["icon"], &item["icon"]])
+}
+
+// Compare the inner URL, decoding only Kodi's image wrapper. Escapes in
+// the underlying path or query must remain intact and case-sensitive.
+fn source_bytes(url: &str) -> impl Iterator<Item = u8> + '_ {
+    let inner = url
+        .strip_prefix("image://")
+        .and_then(|s| s.strip_suffix('/'));
+    let mut bytes = inner.unwrap_or(url).as_bytes();
+    std::iter::from_fn(move || {
+        if let (Some(_), [b'%', a, b, rest @ ..]) = (inner, bytes) {
+            if let (Some(hi), Some(lo)) = ((*a as char).to_digit(16), (*b as char).to_digit(16)) {
+                bytes = rest;
+                return Some((hi * 16 + lo) as u8);
+            }
+        }
+        let (&first, rest) = bytes.split_first()?;
+        bytes = rest;
+        Some(first)
+    })
+}
+
+fn without_logos(fields: &[&Value], logos: &[String]) -> Vec<String> {
+    let mut urls = sources(fields);
+    urls.retain(|url| {
+        !logos
+            .iter()
+            .any(|icon| icon == url || source_bytes(icon).eq(source_bytes(url)))
+    });
+    urls
+}
+
+pub fn covers(item: &Value, logos: &[String]) -> Vec<String> {
     let art = &item["art"];
+    if item["type"] == "channel" {
+        return without_logos(&[&item["thumbnail"], &art["thumb"]], logos);
+    }
     sources(&[
         &art["poster"],
         &art["thumb"],
@@ -30,8 +72,22 @@ pub fn covers(item: &Value) -> Vec<String> {
     ])
 }
 
-pub fn backgrounds(item: &Value) -> Vec<String> {
+pub fn backgrounds(item: &Value, logos: &[String]) -> Vec<String> {
     let art = &item["art"];
+    if item["type"] == "channel" {
+        return without_logos(
+            &[
+                &art["fanart"],
+                &item["fanart"],
+                &item["thumbnail"],
+                &art["thumb"],
+                &item["thumb"],
+                &art["poster"],
+                &item["poster"],
+            ],
+            logos,
+        );
+    }
     sources(&[
         &art["fanart"],
         &item["fanart"],
@@ -271,6 +327,14 @@ impl<T: Artwork> Art<T> {
         self.want(None, &[], cx);
     }
 
+    pub fn failed(&self) -> bool {
+        self.wanted.as_ref().is_some_and(|target| {
+            self.cache
+                .iter()
+                .any(|(key, value)| key == target && value.is_none())
+        })
+    }
+
     pub fn image(&self) -> Option<&T> {
         let target = self.wanted.as_ref()?;
         self.cache.iter().find(|(k, _)| k == target)?.1.as_ref()
@@ -384,11 +448,12 @@ mod tests {
         );
         assert_eq!(
             covers(
-                &json!({"art":{"poster":"p","thumb":"t","fanart":"f","icon":"image://DefaultVideo.png/"},"thumbnail":"t"})
+                &json!({"art":{"poster":"p","thumb":"t","fanart":"f","icon":"image://DefaultVideo.png/"},"thumbnail":"t"}),
+                &[]
             ),
             ["p", "t", "f"]
         );
-        assert!(covers(&json!({"thumbnail":"image://DefaultVideo.png/"})).is_empty());
+        assert!(covers(&json!({"thumbnail":"image://DefaultVideo.png/"}), &[]).is_empty());
     }
 
     #[test]
@@ -398,16 +463,79 @@ mod tests {
             "fanart":"second","thumbnail":"fourth"
         });
         assert_eq!(
-            backgrounds(&item),
+            backgrounds(&item, &[]),
             ["first", "second", "third", "fourth", "last"]
         );
         assert_eq!(
             backgrounds(
-                &json!({"art":{"fanart":"image://DefaultVideo.png/", "thumb":"a","poster":"a"}, "thumbnail":"a"})
+                &json!({"art":{"fanart":"image://DefaultVideo.png/", "thumb":"a","poster":"a"}, "thumbnail":"a"}),
+                &[]
             ),
             ["a"]
         );
-        assert!(backgrounds(&Value::Null).is_empty());
+        assert!(backgrounds(&Value::Null, &[]).is_empty());
+    }
+
+    #[test]
+    fn station_and_movie_have_different_picture_priorities() {
+        let mut item = json!({"type":"channel",
+            "art":{"icon":"mark","thumb":"alternate","fanart":"first","poster":"poster"},
+            "icon":"other-mark","fanart":"second","thumbnail":"http://demo.invalid/show.jpg"
+        });
+        let icons = logos(&item);
+        assert_eq!(icons, ["mark", "other-mark"]);
+        assert_eq!(
+            covers(&item, &icons),
+            ["http://demo.invalid/show.jpg", "alternate"]
+        );
+        assert_eq!(
+            backgrounds(&item, &icons),
+            [
+                "first",
+                "second",
+                "http://demo.invalid/show.jpg",
+                "alternate",
+                "poster"
+            ]
+        );
+        item["type"] = json!("movie");
+        assert!(logos(&item).is_empty());
+        assert_eq!(
+            covers(&item, &[]),
+            [
+                "poster",
+                "alternate",
+                "http://demo.invalid/show.jpg",
+                "first",
+                "second"
+            ]
+        );
+        assert_eq!(
+            backgrounds(&item, &[]),
+            [
+                "first",
+                "second",
+                "alternate",
+                "http://demo.invalid/show.jpg",
+                "poster"
+            ]
+        );
+    }
+
+    #[test]
+    fn station_icon_is_never_used_as_background_even_when_wrapped() {
+        for item in [
+            json!({"type":"channel","art":{"icon":"mark","thumb":"mark"}}),
+            json!({"type":"channel","art":{"icon":"mark","thumb":"mark"},"thumbnail":"mark"}),
+            json!({"type":"channel","icon":"station","fanart":"station","art":{"poster":"station"}}),
+            json!({"type":"channel","icon":"http://demo.invalid/logo","thumbnail":"image://http%3A%2F%2Fdemo.invalid%2Flogo/"}),
+            json!({"type":"channel","art":{"icon":"image://http%3a%2f%2fdemo.invalid%2flogo/"},"thumbnail":"http://demo.invalid/logo"}),
+        ] {
+            let icons = logos(&item);
+            assert_eq!(icons.len(), 1);
+            assert!(covers(&item, &icons).is_empty());
+            assert!(backgrounds(&item, &icons).is_empty());
+        }
     }
 
     fn server(data: &'static [u8], trickle: bool) -> Option<Vec<u8>> {

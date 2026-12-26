@@ -8,6 +8,7 @@ mod client;
 mod config;
 mod http;
 mod log;
+mod logo;
 mod palette;
 mod power;
 mod protocol;
@@ -95,6 +96,7 @@ pub struct Remote {
     client: Client,
     art: art::Art<gh0st_app::gfx::Image>,
     background: art::Art<fanart::Background>,
+    logo: art::Art<logo::Logo>,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
 }
@@ -112,6 +114,7 @@ impl Remote {
     /// The simulator runs inside a test harness rather than the app executable.
     pub fn with_image_helper(mut self, binary: PathBuf) -> Self {
         self.background.helper = Some(binary.clone());
+        self.logo.helper = Some(binary.clone());
         self.art.helper = Some(binary);
         self
     }
@@ -123,6 +126,10 @@ impl Remote {
             }
         }
         let state = &self.client.state;
+        let logos = state
+            .player
+            .as_ref()
+            .map_or(&[][..], |p| p.logos.as_slice());
         let urls: &[String] = match self.panel {
             Panel::Addons if state.input.is_none() => state
                 .browser
@@ -151,12 +158,18 @@ impl Remote {
             .as_ref()
             .filter(|_| self.config.fanart)
             .map_or(&[], |p| &p.fanart);
-        let addr = if state.online && (!urls.is_empty() || !backgrounds.is_empty()) {
-            self.client.http_peer()
+        let addr =
+            if state.online && (!urls.is_empty() || !backgrounds.is_empty() || !logos.is_empty()) {
+                self.client.http_peer()
+            } else {
+                None
+            };
+        self.logo.want(addr, logos, cx);
+        if matches!(self.panel, Panel::Remote) && !logos.is_empty() && !self.logo.failed() {
+            self.art.want(None, &[], cx);
         } else {
-            None
-        };
-        self.art.want(addr, urls, cx);
+            self.art.want(addr, urls, cx);
+        }
         self.background.want(addr, backgrounds, cx);
     }
 
@@ -255,6 +268,7 @@ impl Page for Remote {
 
     fn stop(&mut self, cx: &mut Cx) {
         self.art.clear(cx);
+        self.logo.clear(cx);
         self.background.clear(cx);
         self.client.end_wake(cx);
         self.client.stop(cx);
@@ -271,6 +285,7 @@ impl Page for Remote {
                 cx.cancel(t);
             }
             self.art.clear(cx);
+            self.logo.clear(cx);
             self.background.clear(cx);
             self.client.end_wake(cx);
             self.client.stop(cx);
@@ -278,6 +293,11 @@ impl Page for Remote {
     }
 
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
+        if self.logo.ready(w, cx) {
+            // A missing or corrupt icon unlocks the programme thumbnail.
+            self.update_art(cx);
+            return;
+        }
         if self.art.ready(w, cx) || self.background.ready(w, cx) {
             return;
         }
@@ -324,6 +344,7 @@ impl Page for Remote {
             self.client.timer(t, &self.config, cx);
             self.update_art(cx);
             self.art.timer(t, cx);
+            self.logo.timer(t, cx);
             self.background.timer(t, cx);
         }
     }

@@ -6,7 +6,7 @@ use crate::{
 };
 use gh0st_app::gfx::{
     icon::{self, IconSize},
-    Color, Font, Rect,
+    Color, Font, Image, Rect,
 };
 use gh0st_app::prelude::*;
 
@@ -69,7 +69,7 @@ fn clock(seconds: f64) -> String {
     }
 }
 
-fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
+fn playing(p: &Playback, ui: &mut Ui, compact: bool, logo: Option<&Image>) {
     let t = *ui.theme();
     let (x, w) = ui.column();
     if p.channel || p.radio() {
@@ -80,12 +80,30 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
         } else {
             "Live TV"
         };
+        let top = ui.rest().y;
         line(ui, t.f.small_bold, t.m.note_h, t.c.accent, status);
-        if compact {
-            line(ui, t.f.body, t.m.text_h, t.c.muted, &p.media.title);
+        let (font, height, ink) = if compact {
+            (t.f.body, t.m.text_h, t.c.muted)
         } else {
             ui.space(t.m.gap);
-            line(ui, t.f.title, t.m.head_h, t.c.fg, &p.media.title);
+            (t.f.title, t.m.head_h, t.c.fg)
+        };
+        let row = ui.take(height);
+        let mut inset = 0;
+        if let Some(img) = logo {
+            // Never shorten the station name for the logo. In full screen
+            // there is also room beside the status, above the title.
+            if img.w + t.m.gap + font.measure(&p.media.title) <= w {
+                let offset = (height - img.h) / 2 + if compact { t.m.gap / 2 } else { 0 };
+                ui.canvas().image(x, row.y + offset, img);
+                inset = img.w + t.m.gap;
+            } else if !compact && t.f.small_bold.measure(status) + t.m.gap + img.w <= w {
+                ui.canvas().image(x + w - img.w, top - t.m.gap, img);
+            }
+        }
+        let y = row.y + (height + font.cap()) / 2;
+        font.draw_elided(ui.canvas(), x + inset, y, &p.media.title, w - inset, ink);
+        if !compact {
             ui.space(t.m.gap);
         }
         return;
@@ -206,9 +224,11 @@ fn beside_preview(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut
     let r = ui.area();
     let h = r.h - bottom;
     let right = r.right() - ui.theme().m.margin;
-    let width = if app.config.classic && matches!(app.panel, Panel::Remote) {
+    let remote = matches!(app.panel, Panel::Remote);
+    let logo = app.logo.image().filter(|_| remote);
+    let width = if app.config.classic && remote {
         classic_pad(ui, right, r.y + h / 2)
-    } else if let Some(img) = app.art.image() {
+    } else if let Some(img) = logo.map(|l| &l.full).or_else(|| app.art.image()) {
         ui.canvas().image(right - img.w, r.y + (h - img.h) / 2, img);
         img.w
     } else {
@@ -480,9 +500,10 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         background.draw(ui.canvas());
     }
     let hints_h = 2 * (t.m.pill_h + t.m.margin_v);
+    let logo = app.logo.image().filter(|_| cfg.classic).map(|l| &l.small);
     beside_preview(app, ui, hints_h, |ui| {
         if let Some(player) = media {
-            playing(player, ui, false);
+            playing(player, ui, false, logo);
             if state.full_channel() {
                 ui.keys(&[KeyHint::new(
                     if cfg.classic { "r x" } else { "f x" },
@@ -508,7 +529,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             if let Some(player) = &state.player {
                 line(ui, t.f.small_bold, t.m.note_h, t.c.accent, window);
                 line(ui, t.f.title, t.m.text_h, t.c.fg, control);
-                playing(player, ui, true);
+                playing(player, ui, true, logo);
             } else {
                 ui.space(t.m.margin_v);
                 line(ui, t.f.body_bold, t.m.head_h, t.c.accent, window);

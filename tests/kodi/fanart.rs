@@ -278,3 +278,199 @@ fn radio_uses_cover_and_fanart_in_parallel() {
     wait_change(&mut f.ui, &cover);
     screen(&mut f.ui, "radio-art");
 }
+
+const DARK_MARK: &[u8] = include_bytes!("../data/logo-dark.png");
+const LIGHT_MARK: &[u8] = include_bytes!("../data/logo-light.png");
+
+fn station(name: &str, icon: &str, photo: &str) -> Value {
+    json!({"item":{"type":"channel","channel":name,"art":{"icon":icon,"thumb":icon},"thumbnail":photo}})
+}
+
+fn station_sync(f: &mut Fake, p: &mut Peer, radio: bool, item: Value) {
+    let (kind, id) = if radio { ("audio", 0) } else { ("video", 1) };
+    p.answer(
+        "Player.GetActivePlayers",
+        json!([{"type":kind,"playerid":id}]),
+    );
+    f.ui.pump(15);
+    p.answer("Player.GetProperties", json!({"speed":1,"live":true}));
+    assert_eq!(p.answer("Player.GetItem", item)["playerid"], id);
+    f.ui.pump(20);
+}
+
+fn start_station(f: &mut Fake, p: &mut Peer, radio: bool, item: Value) {
+    p.notify("Player.OnPlay", json!({}));
+    f.ui.pump(20).wait(150);
+    p.gui(if radio { 12006 } else { 12005 });
+    station_sync(f, p, radio, item);
+}
+
+#[test]
+fn station_logos_contrast_and_leave_name_and_keys_readable() {
+    for (case, radio, title, mark) in [
+        ("tv", false, "Jednotka", DARK_MARK),
+        ("radio", true, "Rádio Hory", LIGHT_MARK),
+        (
+            "long",
+            false,
+            "Dokumentárny kanál – Príbehy z ďalekých krajín",
+            DARK_MARK,
+        ),
+    ] {
+        let (mut f, _hosts, mut p, web) = Web::new();
+        start_station(
+            &mut f,
+            &mut p,
+            radio,
+            station(title, "image://mark/", "http://demo.invalid/show.jpg"),
+        );
+        let plain = body(&mut f.ui);
+        f.ui.wait(170);
+        respond(web.request("mark%2F HTTP"), mark);
+        wait_change(&mut f.ui, &plain);
+        let covered = body(&mut f.ui);
+        f.ui.wait(250);
+        respond(
+            web.request("http%253A%252F%252Fdemo.invalid%252Fshow.jpg%2F?width=320 HTTP"),
+            POSTER,
+        );
+        wait_change(&mut f.ui, &covered);
+        let standard = body(&mut f.ui);
+        let base = if radio {
+            hex("#13212b")
+        } else {
+            hex("#eef6fa")
+        };
+        assert_eq!(standard[46 * 320 + 234], base);
+        screen(&mut f.ui, &format!("station-{case}"));
+        f.ui.keys("tab");
+        let classic = body(&mut f.ui);
+        assert!(classic != standard);
+        assert!(sound_row(&mut f.ui) == standard[112 * 320..]);
+        assert!(classic
+            .chunks(320)
+            .take(54)
+            .any(|line| line[..190].windows(12).any(|w| w == [base; 12])));
+        screen(&mut f.ui, &format!("station-{case}-classic"));
+        f.ui.keys("tab");
+        assert!(body(&mut f.ui) == standard);
+        assert!(web.0.accept().is_err());
+    }
+}
+
+#[test]
+fn classic_only_logo_leaves_plain_background_and_avoids_thumbnail_request() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("tab");
+    start_station(&mut f, &mut p, false, station("Kanál 2", "icon", "icon"));
+    let plain = body(&mut f.ui);
+    f.ui.wait(170);
+    respond(web.request("icon%2F HTTP"), DARK_MARK);
+    wait_change(&mut f.ui, &plain);
+    f.ui.wait(300);
+    let after = body(&mut f.ui);
+    assert_eq!(after[0], hex("#0a1218"));
+    assert!(after[56 * 320..] == plain[56 * 320..]);
+    assert!(web.0.accept().is_err());
+    screen(&mut f.ui, "station-logo-only");
+}
+
+#[test]
+fn scheduled_item_refresh_replaces_programme_but_keeps_station_logo() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    start_station(&mut f, &mut p, false, station("Hory", "mark", "first"));
+    let plain = body(&mut f.ui);
+    f.ui.wait(170);
+    respond(web.request("mark%2F HTTP"), DARK_MARK);
+    wait_change(&mut f.ui, &plain);
+    let logo = body(&mut f.ui);
+    f.ui.wait(250);
+    respond(web.request("first%2F?width=320 HTTP"), POSTER);
+    wait_change(&mut f.ui, &logo);
+    let first = body(&mut f.ui);
+    for _ in 0..4 {
+        f.ui.wait(1000);
+        p.gui(12005);
+        f.ui.pump(10);
+    }
+    station_sync(&mut f, &mut p, false, station("Hory", "mark", "second"));
+    assert!(body(&mut f.ui) == logo);
+    p.quiet();
+    f.ui.wait(420);
+    respond(web.request("second%2F?width=320 HTTP"), LIGHT);
+    wait_change(&mut f.ui, &logo);
+    assert!(body(&mut f.ui) != first);
+    p.gui(12005); // The next one-second GUI poll.
+    p.quiet();
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn switching_station_rejects_late_logo_and_programme() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    start_station(&mut f, &mut p, false, station("One", "old", "scene"));
+    f.ui.wait(170);
+    let old = web.request("old%2F HTTP");
+    f.ui.wait(250);
+    let scene = web.request("scene%2F?width=320 HTTP");
+    start_station(&mut f, &mut p, false, station("Two", "new", ""));
+    let before = body(&mut f.ui);
+    respond(old, DARK_MARK);
+    respond(scene, POSTER);
+    f.ui.pump(80).wait(180);
+    assert!(body(&mut f.ui) == before);
+    respond(web.request("new%2F HTTP"), LIGHT_MARK);
+    wait_change(&mut f.ui, &before);
+    assert_eq!(body(&mut f.ui)[0], hex("#0a1218"));
+    p.notify("Player.OnPlay", json!({}));
+    f.ui.pump(25);
+    assert!(body(&mut f.ui) == before);
+}
+
+#[test]
+fn broken_station_icon_falls_back_to_thumbnail_in_standard_layout() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    toggle(&mut f.ui);
+    start_station(&mut f, &mut p, false, station("One", "missing", "show"));
+    let plain = body(&mut f.ui);
+    f.ui.wait(170);
+    web.request("missing%2F HTTP")
+        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    f.ui.pump(30).wait(175);
+    respond(web.request("show%2F HTTP"), POSTER);
+    wait_change(&mut f.ui, &plain);
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn compact_classic_logo_yields_to_long_station_name_and_menu() {
+    for (name, long) in [
+        ("Jednotka", false),
+        ("Dokumentárny kanál – Príbehy z ďalekých krajín", true),
+    ] {
+        let (mut f, _hosts, mut p, web) = Web::new();
+        f.ui.keys("tab");
+        p.notify("Player.OnPlay", json!({}));
+        f.ui.pump(20).wait(150);
+        p.gui(10000);
+        station_sync(&mut f, &mut p, false, station(name, "mark", ""));
+        let plain = body(&mut f.ui);
+        f.ui.wait(170);
+        respond(web.request("mark%2F HTTP"), DARK_MARK);
+        if long {
+            f.ui.pump(80);
+            assert!(plain == body(&mut f.ui));
+            screen(&mut f.ui, "station-compact-long");
+        } else {
+            wait_change(&mut f.ui, &plain);
+            let after = body(&mut f.ui);
+            assert!(after[..44 * 320] == plain[..44 * 320]);
+            assert!(after[90 * 320..] == plain[90 * 320..]);
+            screen(&mut f.ui, "station-compact");
+        }
+        // Switching to standard proves the short and long cases both loaded.
+        f.ui.keys("tab");
+        assert_eq!(body(&mut f.ui)[46 * 320 + 234], hex("#eef6fa"));
+    }
+}

@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.8.2_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.8.3_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -187,6 +187,16 @@ fanart first, then a thumbnail and finally a poster. It crops to fill the
 screen and darkens the picture once in the decoder. Only the current
 background stays in RAM (108,800 bytes). The small cover loads separately.
 
+For PVR TV and radio, the station logo and programme picture load
+independently. The background prefers fanart, then the current programme
+thumbnail. The station logo is excluded even when Kodi repeats it in
+another field. With only a logo, the background stays dark.
+
+The standard layout shows the logo on the right, with the thumbnail as
+a fallback. The classic layout places a small logo beside the station
+name when it fits. Long names keep the full text width. Dark logos get
+a light backing. Programme changes use the existing playback refresh.
+
 ## Remote layouts
 
 Press **Tab** on the remote or select the first item in **menu 8** to switch
@@ -273,5 +283,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.8.2_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.8.3_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

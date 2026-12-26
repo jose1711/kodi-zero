@@ -224,6 +224,7 @@ impl Session {
                                         .is_none_or(|id| id == u64::from(p.id))
                                 }) {
                                     self.pending.retain(|q| q.call != Call::Item(p.id));
+                                    p.logos.clear();
                                     p.art.clear();
                                     p.fanart.clear();
                                     p.new_item = true;
@@ -337,16 +338,19 @@ impl Session {
             Call::Item(id) => {
                 if let Some(p) = state.player.as_mut().filter(|p| p.id == id) {
                     let media = Media::from(&v["item"]);
-                    let art = crate::art::covers(&v["item"]);
-                    let fanart = crate::art::backgrounds(&v["item"]);
+                    let logos = crate::art::logos(&v["item"]);
+                    let art = crate::art::covers(&v["item"], &logos);
+                    let fanart = crate::art::backgrounds(&v["item"], &logos);
                     let channel = v["item"]["type"] == "channel";
                     if media != p.media
+                        || logos != p.logos
                         || art != p.art
                         || fanart != p.fanart
                         || p.channel != channel
                     {
                         p.channel = channel;
                         p.new_item |= media != p.media;
+                        p.logos = logos;
                         p.fanart = fanart;
                         p.art = art;
                         p.media = media;
