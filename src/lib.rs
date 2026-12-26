@@ -111,6 +111,19 @@ fn tv(key: KeyAction) -> Option<(ir::Button, bool)> {
     })
 }
 
+/// A menu row in the settings file. Ids may move with the next version.
+fn pin_name(id: u32) -> Option<String> {
+    Some(match id {
+        FANART => "Fanart".into(),
+        LOG => "Log".into(),
+        LEARN_LIST => "LearnList".into(),
+        _ => {
+            let &(key, _, _) = KEYS.iter().find(|(key, _, _)| *key as u32 == id)?;
+            format!("{key:?}")
+        }
+    })
+}
+
 fn edit(field: &mut TextField, key: Key) -> bool {
     if matches!(key, Key::Char(_)) && field.text().len() >= 16384 {
         return false;
@@ -151,6 +164,11 @@ pub struct Remote {
 }
 
 impl Remote {
+    fn pinnable(&self, c: Command) -> Command {
+        let on = pin_name(c.id()).is_some_and(|name| self.config.pins.contains(&name));
+        c.pin(on)
+    }
+
     /// Override storage for the SDK simulator, whose data_dir uses the real HOME.
     pub fn with_file(file: PathBuf) -> Self {
         Self {
@@ -402,7 +420,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -663,13 +681,15 @@ impl Page for Remote {
                 label
             };
             if key == Channels {
-                c.add(Command::toggle(FANART, "Fanart background", self.config.fanart).closes());
+                c.add(self.pinnable(
+                    Command::toggle(FANART, "Fanart background", self.config.fanart).closes(),
+                ));
             }
             if key == Home {
-                c.add(Command::action(LOG, "Kodi log").opens());
+                c.add(self.pinnable(Command::action(LOG, "Kodi log").opens()));
             }
             if key == TvLouder {
-                c.add(Command::action(LEARN_LIST, "Learn TV buttons").opens());
+                c.add(self.pinnable(Command::action(LEARN_LIST, "Learn TV buttons").opens()));
             }
             let channel_key = self.client.state.full_channel() && matches!(key, Up | Down);
             let label = if channel_key {
@@ -685,6 +705,7 @@ impl Page for Remote {
             if key.repeats() && !channel_key {
                 cmd = cmd.repeats();
             }
+            let cmd = self.pinnable(cmd);
             c.add(match key {
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube
                 | Channels | Recent | Queue | Subtitles | Tracks | Jump | Camera => cmd.opens(),
@@ -699,6 +720,23 @@ impl Page for Remote {
             Command::action(VERSION, concat!("Kodi Zero ", env!("CARGO_PKG_VERSION")))
                 .enabled(false),
         );
+    }
+
+    fn pin(&mut self, id: u32, on: bool, cx: &mut Cx) {
+        let Some(name) = pin_name(id) else {
+            return;
+        };
+        let mut next = self.config.clone();
+        next.pins.retain(|p| *p != name);
+        if on {
+            next.pins.push(name);
+        }
+        // Nothing else changes, so the menu stays as it is.
+        if self.file.as_ref().is_some_and(|p| next.save(p).is_ok()) {
+            self.config = next;
+        } else {
+            cx.toast_tone(Tone::Critical, "Could not save settings");
+        }
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {

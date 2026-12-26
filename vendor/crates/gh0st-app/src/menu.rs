@@ -6,6 +6,7 @@ use crate::command::{Command, Commands, Hit, Kind, Step};
 use crate::hit::{HitMap, Target};
 use crate::key;
 use gh0st_core::keys::{Key as RawKey, Nav, State, code};
+use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::marquee::Marquee;
 use gh0st_ui::widgets::{self, Trailing};
 use gh0st_ui::{Canvas, Rect, Theme};
@@ -33,6 +34,11 @@ pub(crate) enum Out {
         step: Step,
         close: bool,
     },
+    /// Pin a row or let it go. The menu stays.
+    Pin {
+        id: u32,
+        on: bool,
+    },
     Help,
     /// Enter on a choice with options: its full list.
     Choose(u32),
@@ -54,6 +60,8 @@ pub(crate) struct Menu {
     /// Home is offered: the shell takes it.
     home: bool,
     cmds: Commands,
+    /// Only the rows that were pinned when it opened.
+    only: Option<Vec<u32>>,
     /// The menu's rows in display order, as indices into `cmds`.
     rows: Vec<usize>,
     lines: Vec<Line>,
@@ -81,6 +89,7 @@ impl Menu {
             closable,
             home,
             cmds: Commands::new(),
+            only: None,
             rows: Vec::new(),
             lines: Vec::new(),
             sel: 0,
@@ -97,6 +106,27 @@ impl Menu {
         m
     }
 
+    /// Leaves only the pinned rows. False when there are none.
+    pub fn pinned_only(&mut self) -> bool {
+        let pinned = self.cmds.iter().filter(|c| c.in_menu() && c.pinned == Some(true));
+        let ids: Vec<u32> = pinned.map(|c| c.id).collect();
+        if ids.is_empty() {
+            return false;
+        }
+        self.only = Some(ids);
+        self.sel = 0;
+        self.first.set(0);
+        self.rest();
+        let cmds = std::mem::replace(&mut self.cmds, Commands::new());
+        self.show(cmds);
+        true
+    }
+
+    /// The selected row's pin, if it may have one.
+    pub fn pin(&self) -> Option<bool> {
+        self.selected().and_then(|c| c.pinned)
+    }
+
     /// New commands from the page, after a change: the selection stays on
     /// the same command.
     pub fn refresh(&mut self, mut cmds: Commands) {
@@ -109,6 +139,21 @@ impl Menu {
         }
         if self.closable {
             cmds.add(Command::action(CLOSE_APP, "Close app").confirm());
+        }
+        self.show(cmds);
+        if let Some(id) = keep {
+            self.select_id(id);
+        }
+    }
+
+    fn show(&mut self, mut cmds: Commands) {
+        if let Some(ids) = &self.only {
+            // The page may offer none of them by now. Then show all it has.
+            if cmds.iter().any(|c| ids.contains(&c.id)) {
+                cmds.list.retain(|c| ids.contains(&c.id));
+            } else {
+                self.only = None;
+            }
         }
         self.cmds = cmds;
         self.rows.clear();
@@ -131,9 +176,6 @@ impl Menu {
             }
         }
         self.sel = self.sel.min(self.rows.len() - 1);
-        if let Some(id) = keep {
-            self.select_id(id);
-        }
     }
 
     /// The app leaves the front: a row that asked for a second press asks
@@ -235,6 +277,11 @@ impl Menu {
         }
         if k.code == code::ENTER {
             return self.pick(Step::Run);
+        }
+        if k.ch == Some('6') && !k.ctrl && !k.alt && !k.fn_ {
+            if let Some((c, on)) = self.selected().and_then(|c| Some((c, c.pinned?))) {
+                return Out::Pin { id: c.id, on: !on };
+            }
         }
         match self.cmds.accelerator(k) {
             Some(hit) => self.accelerate(hit),
@@ -357,6 +404,9 @@ impl Menu {
             .max()
             .unwrap_or(0)
             .min(t.m.keys_col_max);
+        // A column for the pins, once there is one.
+        let pin = |i: usize| self.cmds.list[i].pinned == Some(true);
+        let pin_w = if self.rows.iter().any(|&i| pin(i)) { 14 } else { 0 };
         c.set_clip(panel);
         c.fill(panel, t.c.bg);
         let x = panel.x + t.m.margin;
@@ -380,7 +430,13 @@ impl Menu {
                     let selected = n == self.sel;
                     let row = self.row(t, cmd, selected);
                     let dim = !cmd.is_on();
-                    widgets::menu_row(c, t, r, &row, &keys[n], keys_w, selected, dim, slide);
+                    let side = keys_w + pin_w;
+                    widgets::menu_row(c, t, r, &row, &keys[n], side, selected, dim, slide);
+                    if pin(self.rows[n]) {
+                        let s = IconSize::Tiny as i32;
+                        let left = r.right() - 8 - keys_w - pin_w;
+                        icon::draw(c, "pin", IconSize::Tiny, left, r.y + (r.h - s) / 2, t.c.accent);
+                    }
                     let target = Target::Row {
                         list: MENU_LIST,
                         i: n,

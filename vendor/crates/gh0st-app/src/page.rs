@@ -271,6 +271,12 @@ pub trait Page {
         let _ = (id, step, cx);
     }
 
+    /// The menu row of `id` is to be pinned or let go: keep it, so that
+    /// [`Command::pin`](crate::Command::pin) says so from now on.
+    fn pin(&mut self, id: u32, on: bool, cx: &mut Cx) {
+        let _ = (id, on, cx);
+    }
+
     /// Help, the menu, a dialog or the busy card has come over the page.
     /// Keys go there until it closes, releases too, so a page that passes
     /// held keys on (a terminal, a remote keyboard) lets go of them here.

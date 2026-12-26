@@ -76,6 +76,8 @@ pub struct Command {
     pub(crate) chip: Option<(u8, &'static str, &'static str)>,
     /// Every value of a choice, for its full list.
     pub(crate) options: Vec<Cow<'static, str>>,
+    /// The user may pin its menu row, and whether it is pinned.
+    pub(crate) pinned: Option<bool>,
     flags: u8,
 }
 
@@ -92,6 +94,7 @@ impl Command {
             hint: "",
             chip: None,
             options: Vec::new(),
+            pinned: None,
             flags: MENU,
         }
     }
@@ -211,6 +214,15 @@ impl Command {
         } else {
             self.flags |= OFF;
         }
+        self
+    }
+
+    /// Offers the menu row for pinning: 6 in the menu asks [`Page::pin`], and
+    /// 8 held 0.7 s leaves only the rows that are `on`.
+    ///
+    /// [`Page::pin`]: crate::Page::pin
+    pub fn pin(mut self, on: bool) -> Command {
+        self.pinned = Some(on);
         self
     }
 

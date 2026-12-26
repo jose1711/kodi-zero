@@ -86,4 +86,13 @@ menu reads the page's commands again on return. Help and pickers still close.
 [menu-arrows.patch](menu-arrows.patch) gives the menu back the arrows printed
 on F/X/Z/C, without Fn. There F is up and Z is left, so only Enter picks and
 Esc closes. R, D and G still move. Other screens keep the letters above.
+
+## Pinned rows in the menu
+
+[menu-pins.patch](menu-pins.patch) adds `Command::pin` and `Page::pin`. In the
+menu 6 pins the selected row or lets it go, and the page keeps the choice.
+Holding 8 for 0.7 s leaves only the pinned rows. The whole menu opens at once
+as before, and any other key ends the hold. Pages that pin nothing work as
+they did.
+
 Apply all patches in the order given here.

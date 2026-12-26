@@ -85,6 +85,8 @@ pub struct Config {
     pub step: i32,
     pub classic: bool,
     pub fanart: bool,
+    /// Rows of the menu that stay when 8 is held.
+    pub pins: Vec<String>,
 }
 
 impl Default for Config {
@@ -95,6 +97,7 @@ impl Default for Config {
             step: 10,
             classic: false,
             fanart: true,
+            pins: vec![],
         }
     }
 }
@@ -133,6 +136,14 @@ impl Config {
         let mut cfg = Self {
             classic: v["classic"] == true,
             fanart: v["fanart"].as_bool().unwrap_or(true),
+            pins: v["pins"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str().filter(|p| p.len() <= 32))
+                .take(64)
+                .map(Into::into)
+                .collect(),
             ..Self::default()
         };
         if let Ok(step) = Self::parse_step(&v["step"].to_string()) {
@@ -171,6 +182,7 @@ impl Config {
             "step": self.step,
             "classic": self.classic,
             "fanart": self.fanart,
+            "pins": self.pins,
         });
         f.write_all(data.to_string().as_bytes())?;
         f.sync_all()?;
@@ -192,7 +204,8 @@ mod tests {
             fs::write(&path, bad).unwrap();
             assert!(Config::load(&path).is_none());
         }
-        let cfg = Config::parse(" demo.invalid ", "9090", "15").unwrap();
+        let mut cfg = Config::parse(" demo.invalid ", "9090", "15").unwrap();
+        cfg.pins = vec!["TvOn".into(), "Log".into()];
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path), Some(cfg));
         assert!(!path.with_extension("tmp").exists());
@@ -247,6 +260,7 @@ mod tests {
             step: 600,
             classic: true,
             fanart: false,
+            pins: vec![],
         };
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), cfg);

@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.15.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.16.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -49,6 +49,10 @@ not combine with the cross: Fn+D is the volume of the device itself.
 Menu 8 is the exception. The printed arrows work there without Fn: **F** ↑,
 **X** ↓, **Z** and **C** by a page. **Enter** picks a row, **Esc** or **8**
 closes the menu. R, D and G move there as well.
+
+Press **6** on a row of the menu to pin it, and again to unpin it. Hold **8**
+for 0.7 seconds and only the pinned rows stay. A short press still opens the
+whole menu. These pins have nothing to do with Kodi's own favourites on **0**.
 
 ## Multiple Kodi instances
 
@@ -364,6 +368,7 @@ same in both views.
 | W / P | Switch Kodi / manage connections and seek step |
 | 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
 | 7 held for 0.7 s | Stop |
+| 8 held for 0.7 s | Only the pinned menu rows (**6** in the menu pins one) |
 | 8 | App menu (**Kodi home** is on the TV, **Home** near the end leaves to the device), including subtitle search, subtitles off, Kodi log, volume, mute, TV controls and the app version |
 | 9 | TV or radio by number or name, Tab switches lists |
 | Fn+H / hold Esc for 3 seconds | Help / close |
@@ -420,5 +425,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.15.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.16.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

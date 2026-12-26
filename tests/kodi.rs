@@ -1301,6 +1301,9 @@ mod ir;
 #[path = "kodi/keys.rs"]
 mod keys;
 
+#[path = "kodi/pins.rs"]
+mod pins;
+
 #[path = "kodi/layout.rs"]
 mod layout;
 

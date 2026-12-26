@@ -1,0 +1,300 @@
+diff --git a/crates/gh0st-app/src/command.rs b/crates/gh0st-app/src/command.rs
+index 88a7eed..814159d 100644
+--- a/crates/gh0st-app/src/command.rs
++++ b/crates/gh0st-app/src/command.rs
+@@ -76,6 +76,8 @@ pub struct Command {
+     pub(crate) chip: Option<(u8, &'static str, &'static str)>,
+     /// Every value of a choice, for its full list.
+     pub(crate) options: Vec<Cow<'static, str>>,
++    /// The user may pin its menu row, and whether it is pinned.
++    pub(crate) pinned: Option<bool>,
+     flags: u8,
+ }
+ 
+@@ -92,6 +94,7 @@ impl Command {
+             hint: "",
+             chip: None,
+             options: Vec::new(),
++            pinned: None,
+             flags: MENU,
+         }
+     }
+@@ -214,6 +217,15 @@ impl Command {
+         self
+     }
+ 
++    /// Offers the menu row for pinning: 6 in the menu asks [`Page::pin`], and
++    /// 8 held 0.7 s leaves only the rows that are `on`.
++    ///
++    /// [`Page::pin`]: crate::Page::pin
++    pub fn pin(mut self, on: bool) -> Command {
++        self.pinned = Some(on);
++        self
++    }
++
+     pub fn id(&self) -> u32 {
+         self.id
+     }
+diff --git a/crates/gh0st-app/src/menu.rs b/crates/gh0st-app/src/menu.rs
+index 6524710..271bf2e 100644
+--- a/crates/gh0st-app/src/menu.rs
++++ b/crates/gh0st-app/src/menu.rs
+@@ -6,6 +6,7 @@ use crate::command::{Command, Commands, Hit, Kind, Step};
+ use crate::hit::{HitMap, Target};
+ use crate::key;
+ use gh0st_core::keys::{Key as RawKey, Nav, State, code};
++use gh0st_ui::icon::{self, IconSize};
+ use gh0st_ui::marquee::Marquee;
+ use gh0st_ui::widgets::{self, Trailing};
+ use gh0st_ui::{Canvas, Rect, Theme};
+@@ -33,6 +34,11 @@ pub(crate) enum Out {
+         step: Step,
+         close: bool,
+     },
++    /// Pin a row or let it go. The menu stays.
++    Pin {
++        id: u32,
++        on: bool,
++    },
+     Help,
+     /// Enter on a choice with options: its full list.
+     Choose(u32),
+@@ -54,6 +60,8 @@ pub(crate) struct Menu {
+     /// Home is offered: the shell takes it.
+     home: bool,
+     cmds: Commands,
++    /// Only the rows that were pinned when it opened.
++    only: Option<Vec<u32>>,
+     /// The menu's rows in display order, as indices into `cmds`.
+     rows: Vec<usize>,
+     lines: Vec<Line>,
+@@ -81,6 +89,7 @@ impl Menu {
+             closable,
+             home,
+             cmds: Commands::new(),
++            only: None,
+             rows: Vec::new(),
+             lines: Vec::new(),
+             sel: 0,
+@@ -97,6 +106,27 @@ impl Menu {
+         m
+     }
+ 
++    /// Leaves only the pinned rows. False when there are none.
++    pub fn pinned_only(&mut self) -> bool {
++        let pinned = self.cmds.iter().filter(|c| c.in_menu() && c.pinned == Some(true));
++        let ids: Vec<u32> = pinned.map(|c| c.id).collect();
++        if ids.is_empty() {
++            return false;
++        }
++        self.only = Some(ids);
++        self.sel = 0;
++        self.first.set(0);
++        self.rest();
++        let cmds = std::mem::replace(&mut self.cmds, Commands::new());
++        self.show(cmds);
++        true
++    }
++
++    /// The selected row's pin, if it may have one.
++    pub fn pin(&self) -> Option<bool> {
++        self.selected().and_then(|c| c.pinned)
++    }
++
+     /// New commands from the page, after a change: the selection stays on
+     /// the same command.
+     pub fn refresh(&mut self, mut cmds: Commands) {
+@@ -110,6 +140,21 @@ impl Menu {
+         if self.closable {
+             cmds.add(Command::action(CLOSE_APP, "Close app").confirm());
+         }
++        self.show(cmds);
++        if let Some(id) = keep {
++            self.select_id(id);
++        }
++    }
++
++    fn show(&mut self, mut cmds: Commands) {
++        if let Some(ids) = &self.only {
++            // The page may offer none of them by now. Then show all it has.
++            if cmds.iter().any(|c| ids.contains(&c.id)) {
++                cmds.list.retain(|c| ids.contains(&c.id));
++            } else {
++                self.only = None;
++            }
++        }
+         self.cmds = cmds;
+         self.rows.clear();
+         self.lines.clear();
+@@ -131,9 +176,6 @@ impl Menu {
+             }
+         }
+         self.sel = self.sel.min(self.rows.len() - 1);
+-        if let Some(id) = keep {
+-            self.select_id(id);
+-        }
+     }
+ 
+     /// The app leaves the front: a row that asked for a second press asks
+@@ -236,6 +278,11 @@ impl Menu {
+         if k.code == code::ENTER {
+             return self.pick(Step::Run);
+         }
++        if k.ch == Some('6') && !k.ctrl && !k.alt && !k.fn_ {
++            if let Some((c, on)) = self.selected().and_then(|c| Some((c, c.pinned?))) {
++                return Out::Pin { id: c.id, on: !on };
++            }
++        }
+         match self.cmds.accelerator(k) {
+             Some(hit) => self.accelerate(hit),
+             None => Out::Nothing,
+@@ -357,6 +404,9 @@ impl Menu {
+             .max()
+             .unwrap_or(0)
+             .min(t.m.keys_col_max);
++        // A column for the pins, once there is one.
++        let pin = |i: usize| self.cmds.list[i].pinned == Some(true);
++        let pin_w = if self.rows.iter().any(|&i| pin(i)) { 14 } else { 0 };
+         c.set_clip(panel);
+         c.fill(panel, t.c.bg);
+         let x = panel.x + t.m.margin;
+@@ -380,7 +430,13 @@ impl Menu {
+                     let selected = n == self.sel;
+                     let row = self.row(t, cmd, selected);
+                     let dim = !cmd.is_on();
+-                    widgets::menu_row(c, t, r, &row, &keys[n], keys_w, selected, dim, slide);
++                    let side = keys_w + pin_w;
++                    widgets::menu_row(c, t, r, &row, &keys[n], side, selected, dim, slide);
++                    if pin(self.rows[n]) {
++                        let s = IconSize::Tiny as i32;
++                        let left = r.right() - 8 - keys_w - pin_w;
++                        icon::draw(c, "pin", IconSize::Tiny, left, r.y + (r.h - s) / 2, t.c.accent);
++                    }
+                     let target = Target::Row {
+                         list: MENU_LIST,
+                         i: n,
+diff --git a/crates/gh0st-app/src/page.rs b/crates/gh0st-app/src/page.rs
+index 1a029e1..6c01e1d 100644
+--- a/crates/gh0st-app/src/page.rs
++++ b/crates/gh0st-app/src/page.rs
+@@ -271,6 +271,12 @@ pub trait Page {
+         let _ = (id, step, cx);
+     }
+ 
++    /// The menu row of `id` is to be pinned or let go: keep it, so that
++    /// [`Command::pin`](crate::Command::pin) says so from now on.
++    fn pin(&mut self, id: u32, on: bool, cx: &mut Cx) {
++        let _ = (id, on, cx);
++    }
++
+     /// Help, the menu, a dialog or the busy card has come over the page.
+     /// Keys go there until it closes, releases too, so a page that passes
+     /// held keys on (a terminal, a remote keyboard) lets go of them here.
+diff --git a/crates/gh0st-app/src/runtime.rs b/crates/gh0st-app/src/runtime.rs
+index 0e1bfcb..3a1306a 100644
+--- a/crates/gh0st-app/src/runtime.rs
++++ b/crates/gh0st-app/src/runtime.rs
+@@ -49,6 +49,8 @@ enum Held {
+     Chip(u8),
+     /// A dialog's held yes on 7.
+     Dialog,
++    /// The menu's 8: only the pinned rows stay.
++    Menu,
+ }
+ 
+ /// A key held to confirm. It exists only while the key is down.
+@@ -1553,6 +1555,11 @@ impl Runtime {
+                 self.dirty = true;
+             }
+         }
++        let menu_held = |h: &Hold| h.what == Held::Menu && h.code != raw.code;
++        if raw.state == State::Press && self.hold.as_ref().is_some_and(menu_held) {
++            // The menu is in use already.
++            self.hold = None;
++        }
+         if self.spent == Some(raw.code) {
+             if raw.state != State::Press {
+                 if raw.state == State::Release {
+@@ -1678,6 +1685,15 @@ impl Runtime {
+                 self.take(raw.code);
+                 self.sound(Sound::Select);
+                 self.open_menu(top);
++                if self.commands_of(top).iter().any(|c| c.pinned.is_some()) {
++                    self.hold = Some(Hold {
++                        code: raw.code,
++                        what: Held::Menu,
++                        start: now,
++                        next: now + HOLD_MS,
++                        pc: 0,
++                    });
++                }
+             }
+             return;
+         }
+@@ -1980,7 +1996,9 @@ impl Runtime {
+                 under.push((keys, word));
+             }
+             if bars.menu {
+-                under.push(("8".into(), "Menu".into()));
++                let pins = cmds.iter().any(|c| c.pinned.is_some());
++                let word = if pins { "Menu, hold 8 for pinned rows" } else { "Menu" };
++                under.push(("8".into(), word.into()));
+             }
+         } else if bars.corner && bars.menu {
+             under.push(("8".into(), "Menu".into()));
+@@ -2144,6 +2162,14 @@ impl Runtime {
+                         self.close_overlay();
+                         self.quit_all();
+                     }
++                    Out::Pin { id, on } => {
++                        self.sound(Sound::Select);
++                        self.call(owner, now, |p, cx| p.pin(id, on, cx));
++                        let fresh = self.commands_of(owner);
++                        if let Overlay::Menu(m) = &mut self.overlay {
++                            m.refresh(fresh);
++                        }
++                    }
+                     // The shell pauses the app, as for Fn+Tab.
+                     Out::Home => {
+                         self.close_overlay();
+@@ -2531,12 +2557,23 @@ impl Runtime {
+             return;
+         }
+         let what = h.what;
+-        self.spent = Some(h.code);
++        if what != Held::Menu {
++            // The menu took its key when it opened.
++            self.spent = Some(h.code);
++        }
+         self.hold = None;
+         self.pressed = None;
+         self.dirty = true;
+         match what {
+             Held::Dialog => self.answer(Answered::Held, now),
++            Held::Menu => {
++                if let Overlay::Menu(m) = &mut self.overlay {
++                    if !m.pinned_only() {
++                        let say = "Nothing pinned yet. 6 pins a row";
++                        self.show_toast(say.into(), Tone::Info, now);
++                    }
++                }
++            }
+             Held::Chip(n) => {
+                 let top = self.stack.len().saturating_sub(1);
+                 let bars = self.top_bars();
+@@ -2696,8 +2733,13 @@ impl Runtime {
+         };
+         let bottom = bars.bottom || !matches!(self.overlay, Overlay::None);
+         match &self.overlay {
+-            Overlay::Menu(_) => {
+-                let chips = [none, none, none, none, menu(Look::On)];
++            Overlay::Menu(m) => {
++                let pin = m.pin().map_or(none, |on| widgets::Chip {
++                    icon: "pin",
++                    word: if on { "Unpin" } else { "Pin" },
++                    look: Look::Normal,
++                });
++                let chips = [none, none, pin, none, menu(Look::On)];
+                 widgets::action_bar(&mut self.canvas, &t, &chips);
+                 mark_chips(&mut self.hits, &t, &chips);
+             }

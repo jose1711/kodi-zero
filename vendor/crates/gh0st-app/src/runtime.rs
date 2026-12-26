@@ -49,6 +49,8 @@ enum Held {
     Chip(u8),
     /// A dialog's held yes on 7.
     Dialog,
+    /// The menu's 8: only the pinned rows stay.
+    Menu,
 }
 
 /// A key held to confirm. It exists only while the key is down.
@@ -1553,6 +1555,11 @@ impl Runtime {
                 self.dirty = true;
             }
         }
+        let menu_held = |h: &Hold| h.what == Held::Menu && h.code != raw.code;
+        if raw.state == State::Press && self.hold.as_ref().is_some_and(menu_held) {
+            // The menu is in use already.
+            self.hold = None;
+        }
         if self.spent == Some(raw.code) {
             if raw.state != State::Press {
                 if raw.state == State::Release {
@@ -1678,6 +1685,15 @@ impl Runtime {
                 self.take(raw.code);
                 self.sound(Sound::Select);
                 self.open_menu(top);
+                if self.commands_of(top).iter().any(|c| c.pinned.is_some()) {
+                    self.hold = Some(Hold {
+                        code: raw.code,
+                        what: Held::Menu,
+                        start: now,
+                        next: now + HOLD_MS,
+                        pc: 0,
+                    });
+                }
             }
             return;
         }
@@ -1980,7 +1996,9 @@ impl Runtime {
                 under.push((keys, word));
             }
             if bars.menu {
-                under.push(("8".into(), "Menu".into()));
+                let pins = cmds.iter().any(|c| c.pinned.is_some());
+                let word = if pins { "Menu, hold 8 for pinned rows" } else { "Menu" };
+                under.push(("8".into(), word.into()));
             }
         } else if bars.corner && bars.menu {
             under.push(("8".into(), "Menu".into()));
@@ -2143,6 +2161,14 @@ impl Runtime {
                     Out::Quit => {
                         self.close_overlay();
                         self.quit_all();
+                    }
+                    Out::Pin { id, on } => {
+                        self.sound(Sound::Select);
+                        self.call(owner, now, |p, cx| p.pin(id, on, cx));
+                        let fresh = self.commands_of(owner);
+                        if let Overlay::Menu(m) = &mut self.overlay {
+                            m.refresh(fresh);
+                        }
                     }
                     // The shell pauses the app, as for Fn+Tab.
                     Out::Home => {
@@ -2531,12 +2557,23 @@ impl Runtime {
             return;
         }
         let what = h.what;
-        self.spent = Some(h.code);
+        if what != Held::Menu {
+            // The menu took its key when it opened.
+            self.spent = Some(h.code);
+        }
         self.hold = None;
         self.pressed = None;
         self.dirty = true;
         match what {
             Held::Dialog => self.answer(Answered::Held, now),
+            Held::Menu => {
+                if let Overlay::Menu(m) = &mut self.overlay {
+                    if !m.pinned_only() {
+                        let say = "Nothing pinned yet. 6 pins a row";
+                        self.show_toast(say.into(), Tone::Info, now);
+                    }
+                }
+            }
             Held::Chip(n) => {
                 let top = self.stack.len().saturating_sub(1);
                 let bars = self.top_bars();
@@ -2696,8 +2733,13 @@ impl Runtime {
         };
         let bottom = bars.bottom || !matches!(self.overlay, Overlay::None);
         match &self.overlay {
-            Overlay::Menu(_) => {
-                let chips = [none, none, none, none, menu(Look::On)];
+            Overlay::Menu(m) => {
+                let pin = m.pin().map_or(none, |on| widgets::Chip {
+                    icon: "pin",
+                    word: if on { "Unpin" } else { "Pin" },
+                    look: Look::Normal,
+                });
+                let chips = [none, none, pin, none, menu(Look::On)];
                 widgets::action_bar(&mut self.canvas, &t, &chips);
                 mark_chips(&mut self.hits, &t, &chips);
             }
