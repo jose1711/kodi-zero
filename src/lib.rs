@@ -7,9 +7,11 @@ pub use decode::decode_art;
 mod client;
 mod config;
 mod http;
+mod log;
 mod palette;
 mod power;
 mod protocol;
+mod redact;
 mod settings;
 mod state;
 mod ui;
@@ -23,6 +25,9 @@ use settings::Panel;
 use std::path::PathBuf;
 
 const FANART: u32 = 1000;
+const LOG: u32 = 1001;
+const FILTER_LOG: u32 = 1002;
+const REFRESH_LOG: u32 = 1003;
 
 // One definition for the keyboard, SDK Help and menu.
 const KEYS: &[(KeyAction, &str, &str)] = &[
@@ -198,6 +203,8 @@ impl Page for Remote {
             "TV and power"
         } else if matches!(self.panel, Panel::Timer(_)) {
             "Sleep timer"
+        } else if matches!(self.panel, Panel::Log) {
+            "Kodi log"
         } else if matches!(self.panel, Panel::Channels) {
             "Channels"
         } else if matches!(self.panel, Panel::Favourites) {
@@ -217,9 +224,9 @@ impl Page for Remote {
 
     fn about(&self) -> &str {
         if self.config.classic {
-            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. 1 opens TV and power. 9 opens TV channels via HTTP. Type a number or name and press Enter. In full-screen TV, up/down change channels once per press. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP."
+            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 9 opens TV channels via HTTP. Type a number or name and press Enter. In full-screen TV, up/down change channels once per press. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP."
         } else {
-            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. 9 opens TV channels via HTTP. Type a number or name and press Enter. In full-screen TV, up/down change channels once per press. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 9 opens TV channels via HTTP. Type a number or name and press Enter. In full-screen TV, up/down change channels once per press. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
         }
     }
 
@@ -272,6 +279,11 @@ impl Page for Remote {
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
         if self.art.ready(w, cx) || self.background.ready(w, cx) {
             return;
+        }
+        if let Some(k) = self.config.instances.get_mut(self.config.active) {
+            if self.client.log.ready(w, &mut k.log_root, cx) {
+                return;
+            }
         }
         let online = self.client.state.online;
         let was_editing = self.editing();
@@ -351,6 +363,9 @@ impl Page for Remote {
                 .chip(6, Chip::new("house", "Home").runs(Home as u32))
                 .chip(7, play.runs(Play as u32));
         }
+        if matches!(self.panel, Panel::Log) {
+            return log::bars();
+        }
         if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
             return Bars::top().no_menu().hints([
                 ("Esc", "back"),
@@ -395,6 +410,19 @@ impl Page for Remote {
 
     fn commands(&self, c: &mut Commands) {
         match self.panel {
+            Panel::Log => {
+                c.add(
+                    Command::action(FILTER_LOG, "Errors and warnings")
+                        .keys("e")
+                        .keys_only(),
+                );
+                c.add(
+                    Command::action(REFRESH_LOG, "Refresh log")
+                        .keys("r")
+                        .keys_only(),
+                );
+                return;
+            }
             Panel::Manage(_) => return self.management_commands(c),
             Panel::Addons if self.waiting_folder() && self.typing_guard.is_none() => {}
             Panel::Remote if self.typing_guard.is_none() => {}
@@ -432,6 +460,9 @@ impl Page for Remote {
             if key == Channels {
                 c.add(Command::toggle(FANART, "Fanart background", self.config.fanart).closes());
             }
+            if key == Home {
+                c.add(Command::action(LOG, "Kodi log").opens());
+            }
             let channel_key = self.client.state.full_channel() && matches!(key, Up | Down);
             let label = if channel_key {
                 if key == Up {
@@ -462,10 +493,24 @@ impl Page for Remote {
         if matches!(self.panel, Panel::Manage(_)) {
             return self.manage(id, cx);
         }
+        if matches!(self.panel, Panel::Log) {
+            match id {
+                FILTER_LOG => self.client.log.toggle(cx.theme()),
+                REFRESH_LOG => self.client.load_log(&self.config, cx),
+                _ => {}
+            }
+            return;
+        }
         if (!matches!(self.panel, Panel::Remote) && !self.waiting_folder())
             || self.typing_guard.is_some()
             || (self.editing() && id != Switch as u32)
         {
+            return;
+        }
+        if id == LOG {
+            self.panel = Panel::Log;
+            self.client.load_log(&self.config, cx);
+            self.update_art(cx);
             return;
         }
         if id == FANART {
@@ -526,6 +571,8 @@ impl Page for Remote {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.typing_guard.is_some() {
             self.guard(cx);
+        } else if matches!(self.panel, Panel::Log) {
+            self.client.log.scroll(key, cx.theme());
         } else if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
             self.power_key(key, cx);
         } else if matches!(self.panel, Panel::Addons) {

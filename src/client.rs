@@ -385,6 +385,7 @@ fn schedule(slot: &mut Option<Timer>, cx: &mut Cx) {
 #[derive(Default)]
 pub struct Client {
     pub state: State,
+    pub log: crate::log::Viewer,
     attempt: Option<Attempt>,
     session: Option<Session>,
     watch: Option<Watch>,
@@ -455,6 +456,7 @@ impl Client {
     }
 
     pub fn stop(&mut self, cx: &mut Cx) {
+        self.log.close(cx);
         self.http.clear(cx);
         if let Some(w) = self.watch.take() {
             cx.unwatch(w);
@@ -664,6 +666,13 @@ impl Client {
         if self.state.online && !self.state.favourites.loading {
             let call = Call::Favourites;
             self.state.favourites.loading = self.command(call, call.query(), cx);
+        }
+    }
+
+    pub fn load_log(&mut self, cfg: &Config, cx: &mut Cx) {
+        if let Some(addr) = self.http_peer().filter(|_| self.state.online) {
+            self.log
+                .load(&self.http, addr, cfg.current().and_then(|k| k.log_root), cx);
         }
     }
 

@@ -23,6 +23,10 @@ pub enum Error {
     Framing,
     Oversize,
     Invalid,
+    Missing,
+    Denied,
+    IgnoredRange,
+    BadRange,
 }
 
 impl From<io::Error> for Error {
@@ -37,23 +41,46 @@ impl Error {
             Self::NoConnection | Self::Http => HTTP_HELP,
             Self::Framing => "HTTP reply needs Content-Length. Check the Kodi HTTP port",
             Self::Oversize => "Kodi HTTP reply exceeds 1 MiB",
+            Self::Missing => "Kodi log not found (404)",
+            Self::Denied => "Log access denied",
+            Self::IgnoredRange => "Kodi ignored the range request",
+            Self::BadRange => "Invalid log range",
             Self::Invalid => "Invalid Kodi HTTP reply. Check the HTTP port",
         }
     }
 }
 
-fn length(header: &[u8]) -> Result<usize, Error> {
+pub const TAIL: usize = 128 * 1024;
+
+struct Body {
+    bytes: Vec<u8>,
+    partial: bool,
+}
+
+fn length(header: &[u8], tail: bool) -> Result<(usize, bool), Error> {
     let mut lines = std::str::from_utf8(header)
         .map_err(|_| Error::Http)?
         .lines();
-    if lines.next().and_then(|line| line.split_whitespace().nth(1)) != Some("200") {
-        return Err(Error::Http);
+    let status = lines.next().and_then(|line| line.split_whitespace().nth(1));
+    match (tail, status) {
+        (true, Some("404")) => return Err(Error::Missing),
+        (true, Some("401" | "403")) => return Err(Error::Denied),
+        (true, Some("200")) => return Err(Error::IgnoredRange),
+        (true, Some("206" | "416")) | (false, Some("200")) => {}
+        _ => return Err(Error::Http),
     }
     let mut len = None;
+    let mut range = None;
     for line in lines {
         let (key, value) = line.split_once(':').ok_or(Error::Framing)?;
         if key.eq_ignore_ascii_case("transfer-encoding") {
             return Err(Error::Framing);
+        }
+        if tail
+            && key.eq_ignore_ascii_case("content-range")
+            && range.replace(value.trim()).is_some()
+        {
+            return Err(Error::BadRange);
         }
         if key.eq_ignore_ascii_case("content-length") {
             if len.is_some() {
@@ -62,9 +89,33 @@ fn length(header: &[u8]) -> Result<usize, Error> {
             len = Some(value.trim().parse::<usize>().map_err(|_| Error::Framing)?);
         }
     }
+    if tail {
+        let span = range
+            .and_then(|r| r.strip_prefix("bytes "))
+            .ok_or(Error::BadRange)?;
+        if status == Some("416") {
+            return if span == "*/0" {
+                Ok((0, false))
+            } else {
+                Err(Error::BadRange)
+            };
+        }
+        let (bounds, total) = span.split_once('/').ok_or(Error::BadRange)?;
+        let (first, last) = bounds.split_once('-').ok_or(Error::BadRange)?;
+        let number = |s: &str| s.parse::<u64>().map_err(|_| Error::BadRange);
+        let (first, last, total) = (number(first)?, number(last)?, number(total)?);
+        if last.checked_add(1) != Some(total) || first > last || total - first > TAIL as u64 {
+            return Err(Error::BadRange);
+        }
+        let n = (total - first) as usize;
+        if len.is_some_and(|declared| declared != n) {
+            return Err(Error::BadRange);
+        }
+        return Ok((n, first != 0));
+    }
     match len {
         Some(n) if n > MAX_BYTES => Err(Error::Oversize),
-        Some(n) if n > 0 => Ok(n),
+        Some(n) if n > 0 => Ok((n, false)),
         _ => Err(Error::Framing),
     }
 }
@@ -85,6 +136,27 @@ fn request(
     deadline: Instant,
     live: impl Fn() -> bool,
 ) -> Result<Vec<u8>, Error> {
+    transfer(addr, path, body, false, deadline, live).map(|body| body.bytes)
+}
+
+pub fn log_tail(
+    addr: SocketAddr,
+    path: &str,
+    deadline: Instant,
+    live: impl Fn() -> bool,
+) -> Result<(Vec<u8>, bool), Error> {
+    let path = format!("/vfs/{}", crate::art::encode(path));
+    transfer(addr, &path, None, true, deadline, live).map(|b| (b.bytes, b.partial))
+}
+
+fn transfer(
+    addr: SocketAddr,
+    path: &str,
+    body: Option<&[u8]>,
+    tail: bool,
+    deadline: Instant,
+    live: impl Fn() -> bool,
+) -> Result<Body, Error> {
     let left = || {
         deadline
             .checked_duration_since(Instant::now())
@@ -101,6 +173,7 @@ fn request(
             "POST {path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
             data.len()
         ),
+        None if tail => format!("GET {path} HTTP/1.1\r\nRange: bytes=-{TAIL}\r\n"),
         None => format!("GET {path} HTTP/1.1\r\n"),
     };
     let header = format!("{start}Host: {addr}\r\nConnection: close\r\n\r\n");
@@ -122,8 +195,31 @@ fn request(
     let mut buf = [0; 8192];
     let mut expected = None;
     loop {
-        stream.set_read_timeout(Some(left()?))?;
-        let n = stream.read(&mut buf)?;
+        if tail && !live() {
+            return Err(Error::Http);
+        }
+        // Release a partially received log promptly after Esc.
+        let timeout = if tail {
+            left()?.min(Duration::from_millis(200))
+        } else {
+            left()?
+        };
+        stream.set_read_timeout(Some(timeout))?;
+        let limit = expected.map_or(buf.len(), |(len, _): (usize, bool)| {
+            (len - data.len()).min(buf.len())
+        });
+        let n = match stream.read(&mut buf[..limit]) {
+            Err(e)
+                if tail
+                    && matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+            {
+                continue
+            }
+            result => result?,
+        };
         if n == 0 {
             return Err(Error::Http);
         }
@@ -135,16 +231,19 @@ fn request(
                 if end > HEADER {
                     return Err(Error::Http);
                 }
-                expected = Some(length(&data[..end])?);
+                expected = Some(length(&data[..end], tail)?);
                 data.drain(..end + 4);
             } else if data.len() > HEADER {
                 return Err(Error::Http);
             }
         }
-        if let Some(len) = expected {
+        if let Some((len, partial)) = expected {
             if data.len() >= len {
                 data.truncate(len);
-                return Ok(data);
+                return Ok(Body {
+                    bytes: data,
+                    partial,
+                });
             }
         }
     }
@@ -180,9 +279,13 @@ fn post(addr: SocketAddr, id: u64, mut req: Value, live: Weak<UnixStream>) -> Re
 struct Job {
     call: Call,
     fallback: Option<Value>,
-    watch: Watch,
+    worker: Worker<Result<Value, Error>>,
+}
+
+pub struct Worker<T> {
+    pub watch: Watch,
     _signal: Arc<UnixStream>,
-    result: Receiver<Result<Value, Error>>,
+    pub result: Receiver<T>,
     running: Weak<()>,
 }
 
@@ -211,59 +314,70 @@ impl Jobs {
         req: Value,
         cx: &mut Cx,
     ) -> io::Result<()> {
-        // One owner plus one reference per worker, even after Esc or a
-        // change of instance. Cancelled workers cannot publish to a new job.
-        if Arc::strong_count(&self.workers) > MAX_WORKERS
-            || self.active.iter().any(|j| j.call == call)
-        {
+        if self.active.iter().any(|j| j.call == call) {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let fallback = (call == Call::Launch).then(|| req.clone());
+        self.serial = self.serial.wrapping_add(1);
+        let id = self.serial;
+        let worker = self.spawn(cx, move |live| post(addr, id, req, live))?;
+        self.active.push(Job {
+            call,
+            fallback,
+            worker,
+        });
+        Ok(())
+    }
+
+    pub fn spawn<T: Send + 'static>(
+        &self,
+        cx: &mut Cx,
+        run: impl FnOnce(Weak<UnixStream>) -> T + Send + 'static,
+    ) -> io::Result<Worker<T>> {
+        // Count cancelled jobs too until their threads actually return.
+        if Arc::strong_count(&self.workers) > MAX_WORKERS {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         let (signal, done) = UnixStream::pair()?;
         let signal = Arc::new(signal);
         let live = Arc::downgrade(&signal);
         let (tx, result) = channel();
-        let fallback = (call == Call::Launch).then(|| req.clone());
-        self.serial = self.serial.wrapping_add(1);
-        let id = self.serial;
         let slot = self.workers.clone();
         let lifetime = Arc::new(());
         let running = Arc::downgrade(&lifetime);
         std::thread::Builder::new().spawn(move || {
-            let _ = tx.send(post(addr, id, req, live));
+            let _ = tx.send(run(live));
             drop((lifetime, slot, done));
         })?;
-        self.active.push(Job {
-            call,
-            fallback,
+        Ok(Worker {
             watch: cx.watch(signal.as_raw_fd()),
             _signal: signal,
             result,
             running,
-        });
-        Ok(())
+        })
     }
 
     pub fn finish(&mut self, watch: Watch, cx: &mut Cx) -> Option<Reply> {
-        let i = self.active.iter().position(|j| j.watch == watch)?;
+        let i = self.active.iter().position(|j| j.worker.watch == watch)?;
         let job = self.active.swap_remove(i);
         cx.unwatch(watch);
         Some(Reply {
             call: job.call,
             fallback: job.fallback,
-            result: job.result.try_recv().unwrap_or(Err(Error::Http)),
+            result: job.worker.result.try_recv().unwrap_or(Err(Error::Http)),
         })
     }
 
     pub fn cancel_folder(&mut self, cx: &mut Cx) -> Option<Weak<()>> {
         let i = self.active.iter().position(|j| j.call == Call::Directory)?;
         let job = self.active.swap_remove(i);
-        cx.unwatch(job.watch);
-        Some(job.running)
+        cx.unwatch(job.worker.watch);
+        Some(job.worker.running)
     }
 
     pub fn clear(&mut self, cx: &mut Cx) {
         for job in self.active.drain(..) {
-            cx.unwatch(job.watch);
+            cx.unwatch(job.worker.watch);
         }
     }
 }
@@ -272,6 +386,38 @@ impl Jobs {
 mod tests {
     use super::*;
     use std::net::{Ipv4Addr, TcpListener};
+
+    #[test]
+    fn accept_only_a_bounded_range_at_the_end() {
+        let span = |r: &str| {
+            length(
+                format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {r}").as_bytes(),
+                true,
+            )
+        };
+        assert_eq!(span("50-131121/131122"), Ok((TAIL, true)));
+        assert_eq!(span("0-3/4"), Ok((4, false)));
+        for range in [
+            "50-131122/131123",
+            "0-1/4",
+            "3-1/2",
+            "*/3",
+            "1-18446744073709551615/0",
+        ] {
+            assert_eq!(span(range), Err(Error::BadRange));
+        }
+        assert_eq!(
+            length(
+                b"HTTP/1.1 206 Partial\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 400",
+                true
+            ),
+            Err(Error::BadRange)
+        );
+        assert_eq!(
+            length(b"HTTP/1.1 401 Unauthorized", true),
+            Err(Error::Denied)
+        );
+    }
 
     #[test]
     fn stalled_post_hits_the_deadline_without_permitting_tcp_fallback() {

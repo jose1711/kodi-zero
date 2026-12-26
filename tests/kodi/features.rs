@@ -186,7 +186,7 @@ impl Web {
         let p = f.connect();
         (f, hosts, p, Self(web))
     }
-    fn accept(&self) -> (String, BufReader<TcpStream>) {
+    pub(super) fn accept(&self) -> (String, BufReader<TcpStream>) {
         let start = Instant::now();
         let socket = loop {
             if let Ok((s, _)) = self.0.accept() {

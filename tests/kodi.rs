@@ -1230,3 +1230,6 @@ mod layout;
 mod channels;
 #[path = "kodi/paging.rs"]
 mod paging;
+
+#[path = "kodi/log.rs"]
+mod log;

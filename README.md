@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.8.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.8.1_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -135,6 +135,25 @@ On a full-screen Kodi TV channel, **Up/Down** change channels once per
 press (**F/X** in standard, **R/X** in classic). Live streams from add-ons
 keep their usual seek controls. Arrows navigate when an overlay is open.
 
+## Kodi log
+
+Open **8 → Kodi log** for the last 128 KiB of the current Kodi log.
+The newest entry is at the bottom. **F/X** or Up/Down scroll one line.
+**Z/C** or Left/Right move one page. Hold to repeat. **E** switches between
+all entries and warnings (**W**) plus errors (**E**), including their
+tracebacks. **R** refreshes and jumps to the end. **Esc** closes the panel.
+
+Kodi HTTP control must allow range requests to the log through VFS.
+The viewer checks the standard CoreELEC/LibreELEC, OSMC and Linux Kodi
+paths. It remembers the working path per connection in memory. It stops
+if the server ignores the range and never polls for updates.
+
+The worker masks URL credentials, query values, stream headers, IPTV
+credentials and sensitive fields before display. It may hide the rest
+of a line to avoid exposing a value. Treat unfamiliar log formats as
+potentially sensitive. The app drops the log on close and never saves
+or forwards it.
+
 ## Favourites and artwork
 
 Press **R** or choose **8 → Favourites** in the classic layout. Type words
@@ -204,7 +223,7 @@ Backspace, K and all other shortcuts still work.
 | T | Type text |
 | W / P | Switch Kodi / manage connections and seek step |
 | 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
-| 8 | App menu, including volume, mute and TV controls |
+| 8 | App menu, including Kodi log, volume, mute and TV controls |
 | 9 | TV channels by number or name |
 | Fn+H / hold Esc for 3 seconds | Help / close |
 
@@ -249,5 +268,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.8.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.8.1_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

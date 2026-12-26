@@ -16,6 +16,8 @@ pub struct Instance {
     pub port: u16,
     pub http_port: u16,
     pub mac: Option<Mac>,
+    // Runtime-only Kodi VFS root, deliberately omitted from settings.json.
+    pub log_root: Option<&'static str>,
 }
 
 impl Instance {
@@ -53,6 +55,7 @@ impl Instance {
             port,
             http_port: HTTP_PORT,
             mac: None,
+            log_root: None,
         })
     }
 

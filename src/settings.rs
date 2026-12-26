@@ -14,6 +14,7 @@ pub enum Panel {
     Remote,
     Favourites,
     Channels,
+    Log,
     Addons,
     Power(List),
     Timer(List),
@@ -85,6 +86,9 @@ impl Editor {
         if let Some(old) = next.instances.get_mut(self.index) {
             if old.host != item.host && old.mac == item.mac {
                 item.mac = None;
+            }
+            if old.host == item.host && old.http_port == item.http_port && old.port == item.port {
+                item.log_root = old.log_root;
             }
             *old = item;
         } else {
@@ -273,6 +277,7 @@ impl Remote {
             Panel::Power(_)
             | Panel::Timer(_)
             | Panel::Remote
+            | Panel::Log
             | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
@@ -293,6 +298,10 @@ impl Remote {
                 form.index
                     .min(self.config.instances.len().saturating_sub(1)),
             )),
+            Panel::Log => {
+                self.client.log.close(cx);
+                Panel::Remote
+            }
             Panel::Channels => {
                 self.client.state.tune = crate::state::Tune::Idle;
                 Panel::Remote
