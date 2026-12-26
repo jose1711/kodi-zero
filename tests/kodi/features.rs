@@ -308,6 +308,19 @@ fn switch_during_download_rejects_late_image_even_for_same_url() {
 }
 
 #[test]
+fn classic_pad_skips_cover_download_until_standard_layout_returns() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("tab");
+    video(&mut f, &mut p, json!({"poster":"portrait"}));
+    f.ui.wait(200).pump(20);
+    assert!(web.0.accept().is_err());
+    f.ui.keys("tab").wait(170);
+    let before = body(&mut f.ui);
+    respond(web.request("portrait"), POSTER);
+    wait_change(&mut f.ui, &before);
+}
+
+#[test]
 fn covers_use_poster_then_thumb_then_fanart_and_fail_quietly() {
     let (mut f, _hosts, mut p, web) = Web::new();
     video(&mut f, &mut p, json!({"icon":"image://DefaultVideo.png/"}));

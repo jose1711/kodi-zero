@@ -85,6 +85,7 @@ pub enum KeyAction {
     Power,
     TvOn,
     Wake,
+    Layout,
 }
 
 impl KeyAction {
@@ -206,7 +207,9 @@ pub fn route(
                 json!({"window":"subtitlesearch"}),
             ))
         }
-        Power | TvOn | Wake | Text | Settings | Switch | Browse | Addons | Youtube => return None,
+        Layout | Power | TvOn | Wake | Text | Settings | Switch | Browse | Addons | Youtube => {
+            return None
+        }
     };
     Some(rpc(input, json!({})))
 }

@@ -75,6 +75,7 @@ pub struct Config {
     pub instances: Vec<Instance>,
     pub active: usize,
     pub step: i32,
+    pub classic: bool,
 }
 
 impl Default for Config {
@@ -83,6 +84,7 @@ impl Default for Config {
             instances: vec![],
             active: 0,
             step: 10,
+            classic: false,
         }
     }
 }
@@ -102,8 +104,8 @@ impl Config {
     pub fn parse(host: &str, port: &str, step: &str) -> Result<Self, Invalid> {
         Ok(Self {
             instances: vec![Instance::parse(host, port, "")?],
-            active: 0,
             step: Self::parse_step(step).map_err(|msg| (2, msg))?,
+            ..Self::default()
         })
     }
 
@@ -118,7 +120,10 @@ impl Config {
 
     pub fn load(path: &Path) -> Option<Self> {
         let v: Value = serde_json::from_reader(File::open(path).ok()?.take(65536)).ok()?;
-        let mut cfg = Self::default();
+        let mut cfg = Self {
+            classic: v["classic"] == true,
+            ..Self::default()
+        };
         if let Ok(step) = Self::parse_step(&v["step"].to_string()) {
             cfg.step = step;
         }
@@ -149,7 +154,8 @@ impl Config {
             .iter()
             .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port,"mac":k.mac.map(Mac::text)}))
             .collect();
-        let data = json!({"instances":items,"active":self.active,"step":self.step});
+        let data =
+            json!({"instances":items,"active":self.active,"step":self.step,"classic":self.classic});
         f.write_all(data.to_string().as_bytes())?;
         f.sync_all()?;
         fs::rename(tmp, path)
@@ -223,6 +229,7 @@ mod tests {
             instances: vec![k.clone(); LIMIT],
             active: LIMIT - 1,
             step: 600,
+            classic: true,
         };
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), cfg);
@@ -239,6 +246,8 @@ mod tests {
         for value in [old.clone(), json!({"active":0,"instances":[old],"step":15})] {
             fs::write(&path, value.to_string()).unwrap();
             let mut cfg = Config::load(&path).unwrap();
+            assert!(!cfg.classic);
+            cfg.classic = true;
             assert_eq!(cfg.current().unwrap().http_port, 8080);
             assert_eq!(cfg.current().unwrap().mac, None);
             cfg.instances[0].mac = Mac::parse("020000000042");

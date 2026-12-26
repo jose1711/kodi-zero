@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.5.4_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.6.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -104,8 +104,9 @@ and no other command has intervened.
 
 ## Favourites and artwork
 
-Press **R** and type any words from a title, in any order. Case and Slovak
-accents are ignored. F and X type letters here. Use Fn+F/X or Up/Down
+Press **R** or choose **8 → Favourites** in the classic layout. Type words
+from a title in any order. Case and Slovak accents are ignored.
+F and X type letters here. Use Fn+F/X or Up/Down
 to select a row, Enter to play a file or open a folder, and Esc to return.
 The list refreshes on each visit and stays in memory until you switch Kodi.
 The maximum JSON reply is 1 MiB. A plug-in favourite can still launch via
@@ -122,10 +123,31 @@ All attempts for a preview share a four-second deadline.
 The app decodes images in an isolated copy of
 its own executable and holds at most eight small previews in RAM.
 
-## Keys
+## Remote layouts
+
+Press **Tab** on the remote or select the first item in **menu 8** to switch
+layouts, even offline. Standard is the default. The choice is saved for all
+Kodi connections. Lists, menus, text entry and settings keep their usual keys.
+
+In **classic** mode the on-screen pad takes the place of video artwork.
+Its keys follow the physical keyboard.
+
+| Left | Centre | Right |
+| --- | --- | --- |
+| | **R** ↑ | |
+| **D** ← | **F** OK | **G** → |
+| **Z** Back | **X** ↓ | **C** Context menu |
+
+Hold a direction to repeat. In full-screen video D/G seek by the configured
+step, R/X jump forward or back, and F opens the controls. Use **menu 8**
+for Favourites, Subtitles off and Find subtitles. Fn arrows, Enter,
+Backspace, K and all other shortcuts still work.
+
+## Standard keys
 
 | Key | Action |
 | --- | --- |
+| Tab | Switch remote layout |
 | 1 / 2 / 3 | TV and power / TV on and select Kodi / wake offline Kodi |
 | F X Z C, with or without Fn | Up, down, left, right |
 | Enter / Backspace | Select / back |
@@ -184,5 +206,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.5.4_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.6.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

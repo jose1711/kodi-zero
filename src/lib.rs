@@ -29,11 +29,15 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Right, "c", "Right / seek forward"),
     (Select, "Enter", "Select / video controls"),
     (Back, "Bksp", "Back"),
-    (Home, "h", "Home"),
+    (Layout, "Tab", "Use classic layout"),
     (Quieter, "v", "Volume down"),
     (Louder, "b", "Volume up"),
     (Mute, "m", "Mute or unmute"),
     (Power, "1", "TV and power"),
+    (Browse, "r", "Favourites"),
+    (SubOff, "d", "Subtitles off"),
+    (Download, "g", "Find subtitles"),
+    (Home, "h", "Home"),
     (Context, "k", "Context menu"),
     (Info, "i", "Info"),
     (Osd, "o", "Video controls"),
@@ -43,12 +47,9 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Forward, "l", "Seek forward"),
     (Addons, "e", "Video add-ons"),
     (Youtube, "q", "Search YouTube"),
-    (Browse, "r", "Favourites"),
     (Earlier, "y", "Subtitle delay -"),
     (Later, "u", "Subtitle delay +"),
-    (Download, "g", "Find subtitles"),
     (Subtitle, "n", "Next subtitle"),
-    (SubOff, "d", "Subtitles off"),
     (Audio, "a", "Next audio track"),
     (Text, "t", "Send text"),
     (Switch, "w", "Switch Kodi"),
@@ -103,7 +104,7 @@ impl Remote {
                 .favourites
                 .selected()
                 .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
-            Panel::Remote if state.input.is_none() => state
+            Panel::Remote if state.input.is_none() && !self.config.classic => state
                 .player
                 .as_ref()
                 .filter(|p| p.video)
@@ -178,7 +179,11 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        "Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Find these in menu 8 too. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+        if self.config.classic {
+            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. Lists and text entry keep their usual keys. V/B change volume, M toggles mute. 1 opens TV and power. Use a trusted network. Keys and text go over plain TCP."
+        } else {
+            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Find these in menu 8 too. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+        }
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -357,6 +362,24 @@ impl Page for Remote {
             return;
         }
         for &(key, spec, label) in KEYS {
+            // Explicit arrow bindings come first: the SDK also treats the
+            // bare F/Z/C bindings below as aliases for those same arrows.
+            let (spec, label) = if self.config.classic {
+                match key {
+                    Up => ("r Up", label),
+                    Down => ("x Down", label),
+                    Left => ("d Left", label),
+                    Right => ("g Right", label),
+                    Select => ("Enter f", label),
+                    Back => ("Bksp z", label),
+                    Context => ("k c", label),
+                    Browse | SubOff | Download => ("", label),
+                    Layout => ("Tab", "Use standard layout"),
+                    _ => (spec, label),
+                }
+            } else {
+                (spec, label)
+            };
             let mut cmd = Command::action(key as u32, label).keys(spec);
             if key.repeats() {
                 cmd = cmd.repeats();
@@ -365,7 +388,9 @@ impl Page for Remote {
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube => {
                     cmd.opens()
                 }
-                Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later => cmd,
+                Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later => {
+                    cmd
+                }
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
                 _ => cmd.keys_only(),
             });
@@ -386,6 +411,11 @@ impl Page for Remote {
             return;
         };
         match key {
+            Layout => {
+                let mut next = self.config.clone();
+                next.classic = !next.classic;
+                self.save(next, false, cx);
+            }
             Power => self.power_panel(cx),
             TvOn => self.client.event(power::Event::On, cx),
             Wake => self.wake(cx),
@@ -458,7 +488,7 @@ mod tests {
     use gh0st_app::testing::Driver;
     use std::{cell::RefCell, rc::Rc};
 
-    struct Probe(Rc<RefCell<Vec<u32>>>);
+    struct Probe(Rc<RefCell<Vec<u32>>>, bool);
     impl Page for Probe {
         fn title(&self) -> &str {
             "Keys"
@@ -470,7 +500,9 @@ mod tests {
             remote.bars()
         }
         fn commands(&self, c: &mut Commands) {
-            Remote::default().commands(c);
+            let mut remote = Remote::default();
+            remote.config.classic = self.1;
+            remote.commands(c);
         }
         fn command(&mut self, id: u32, _: Step, _: &mut Cx) {
             self.0.borrow_mut().push(id);
@@ -480,15 +512,73 @@ mod tests {
     #[test]
     fn sdk_bare_and_fn_arrows_and_reserved_keys() {
         let log = Rc::new(RefCell::new(Vec::new()));
-        let mut d = Driver::new(Probe(log.clone()));
+        let mut d = Driver::new(Probe(log.clone(), false));
         d.keys("f\nx\nz\nc\nfn+f\nfn+x\nfn+z\nfn+c\nup\ndown\nleft\nright\ntab\n4\n5\n6\n7\n8");
         assert!(d.menu_open());
         let mut expected = [Up, Down, Left, Right].repeat(3);
-        expected.extend([Back, Addons, Home, Play]);
+        expected.extend([Layout, Back, Addons, Home, Play]);
         assert_eq!(
             *log.borrow(),
             expected.into_iter().map(|k| k as u32).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn displaced_menu_actions_only_show_shortcuts_in_standard_layout() {
+        let mut remote = Remote::default();
+        for classic in [false, true] {
+            remote.config.classic = classic;
+            let mut commands = Commands::new();
+            remote.commands(&mut commands);
+            for (action, spec) in [(Browse, "r"), (SubOff, "d"), (Download, "g")] {
+                let cmd = commands.iter().find(|c| c.id() == action as u32).unwrap();
+                assert_eq!(cmd.keys_text(), if classic { "" } else { spec });
+            }
+        }
+    }
+
+    #[test]
+    fn classic_arrows_aliases_and_repeat() {
+        for (name, action) in [
+            ("r", Up),
+            ("x", Down),
+            ("d", Left),
+            ("g", Right),
+            ("f", Select),
+            ("z", Back),
+            ("c", Context),
+            ("enter", Select),
+            ("backspace", Back),
+            ("k", Context),
+            ("up", Up),
+            ("down", Down),
+            ("left", Left),
+            ("right", Right),
+            ("fn+f", Up),
+            ("fn+x", Down),
+            ("fn+z", Left),
+            ("fn+c", Right),
+        ] {
+            let log = Rc::new(RefCell::new(Vec::new()));
+            let mut d = Driver::new(Probe(log.clone(), true));
+            if name.starts_with("fn+") {
+                d.keys(name);
+            } else {
+                d.keys(&format!("down {name}"))
+                    .wait(850)
+                    .keys(&format!("up {name}"));
+            }
+            let events = log.borrow();
+            assert!(
+                !events.is_empty() && events.iter().all(|&id| id == action as u32),
+                "{name}: {events:?}"
+            );
+            assert_eq!(
+                events.len() > 1,
+                !name.starts_with("fn+") && matches!(action, Up | Down | Left | Right),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -500,7 +590,7 @@ mod tests {
                 spec.to_ascii_lowercase()
             };
             let log = Rc::new(RefCell::new(Vec::new()));
-            let mut d = Driver::new(Probe(log.clone()));
+            let mut d = Driver::new(Probe(log.clone(), false));
             d.keys(&format!("down {name}"))
                 .wait(900)
                 .keys(&format!("up {name}"));

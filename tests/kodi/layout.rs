@@ -1,0 +1,206 @@
+use super::*;
+
+fn pad(ui: &mut Driver) -> bool {
+    ui.hits()
+        .iter()
+        .filter(|(_, t)| matches!(t, Target::Command(_)))
+        .count()
+        == 7
+}
+
+#[test]
+fn shared_layout_survives_switch_reload_and_offline_changes() {
+    let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
+    let mut p = f.connect();
+    assert!(!pad(&mut f.ui));
+    f.ui.keys("tab");
+    assert_eq!(hosts.saved()["classic"], true);
+    assert!(pad(&mut f.ui));
+    screen(&mut f.ui, "classic");
+    f.ui.keys("r");
+    p.answer("Input.Up", json!("OK"));
+    f.ui.pump(15).keys("w");
+    p.closed_without_more_requests();
+    let mut other = hosts.connect(&mut f, 1);
+    f.ui.keys("c");
+    other.answer("Input.ContextMenu", json!("OK"));
+    f.ui = Driver::new(Remote::with_file(hosts.file.clone()));
+    let mut restarted = f.connect();
+    assert!(pad(&mut f.ui));
+    f.ui.keys("z");
+    restarted.answer("Input.Back", json!("OK"));
+    f.ui.pump(20);
+    drop(restarted);
+    f.ui.pump(20);
+    assert_eq!(f.ui.status().as_deref(), Some("Offline"));
+    f.ui.keys("tab");
+    assert_eq!(hosts.saved()["classic"], false);
+    assert!(!pad(&mut f.ui));
+    f.ui.keys("tab");
+    assert!(pad(&mut f.ui));
+    screen(&mut f.ui, "classic-offline");
+    f.ui.keys("f");
+    assert_eq!(f.ui.toast(), Some("Offline. Command dropped"));
+}
+
+#[test]
+fn layout_change_cancels_held_keys_in_both_directions() {
+    for (setup, old, new) in [
+        ("tab", "Input.Select", "Input.Up"),
+        ("", "Input.Up", "Input.Select"),
+    ] {
+        let (mut f, _hosts) = Hosts::start(&[""], 0);
+        let mut p = f.connect();
+        f.ui.keys(setup).keys("down f");
+        p.answer(old, json!("OK"));
+        f.ui.pump(10).keys("tab").wait(660).keys("up f");
+        // Only the ordinary refresh after the old command is allowed.
+        p.gui(10000);
+        p.answer("Player.GetActivePlayers", json!([]));
+        f.ui.pump(10);
+        p.quiet();
+        f.ui.keys("f");
+        p.answer(new, json!("OK"));
+    }
+}
+
+#[test]
+fn failed_layout_save_keeps_standard_bindings() {
+    let (mut f, hosts) = Hosts::start(&[""], 0);
+    let mut p = f.connect();
+    let tmp = hosts.file.with_extension("tmp");
+    fs::create_dir(&tmp).unwrap();
+    f.ui.keys("tab");
+    fs::remove_dir(tmp).unwrap();
+    assert_eq!(f.ui.toast(), Some("Could not save settings"));
+    assert!(!pad(&mut f.ui));
+    f.ui.keys("c");
+    p.answer("Input.Right", json!("OK"));
+}
+
+fn video() -> (Fake, Hosts, Peer) {
+    let (mut f, hosts) = Hosts::start(&[""], 0);
+    let mut p = f.accept();
+    p.answer("JSONRPC.SetConfiguration", json!({}));
+    p.gui(12005);
+    p.answer(
+        "Player.GetActivePlayers",
+        json!([{"type":"video","playerid":1}]),
+    );
+    p.volume(83, false);
+    f.ui.pump(20).keys("tab");
+    p.answer(
+        "Player.GetProperties",
+        json!({"speed":1,"time":{"hours":1,"minutes":20},"totaltime":{"hours":2,"minutes":49}}),
+    );
+    p.answer("Player.GetItem",json!({"item":{"showtitle":"Tajomstvá Tatier","title":"Cesta do doliny","season":2,"episode":3}}));
+    f.ui.pump(20);
+    (f, hosts, p)
+}
+
+#[test]
+fn classic_video_routes_pad_to_seek_and_osd() {
+    let (mut f, _hosts, mut p) = video();
+    assert!(pad(&mut f.ui));
+    assert_eq!(chip_slots(&mut f.ui), [4, 5, 6, 7, 8]);
+    sound_row(&mut f.ui);
+    screen(&mut f.ui, "classic-video");
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":100,"muted":true}),
+    );
+    f.ui.pump(20);
+    screen(&mut f.ui, "classic-muted");
+    f.ui.keys("f");
+    p.answer("Input.ShowOSD", json!("OK"));
+    // Keep Kodi on the video when the normal refresh arrives.
+    f.ui.pump(15).wait(130);
+    p.gui(12005);
+    p.answer(
+        "Player.GetActivePlayers",
+        json!([{"type":"video","playerid":1}]),
+    );
+    f.ui.pump(15);
+    p.answer(
+        "Player.GetProperties",
+        json!({"speed":0,"time":{"minutes":7},"totaltime":{"minutes":44}}),
+    );
+    p.answer("Player.GetItem",json!({"item":{"title":"Najkrajšie miesta v slovenských horách a dolinách","showtitle":"Tajomstvá slovenských národných parkov","season":3,"episode":5}}));
+    f.ui.pump(20);
+    screen(&mut f.ui, "classic-long");
+    for (key, value) in [
+        ("d", json!({"seconds":-23})),
+        ("g", json!({"seconds":23})),
+        ("r", json!({"step":"bigforward"})),
+        ("x", json!({"step":"bigbackward"})),
+    ] {
+        f.ui.keys(key);
+        assert_eq!(p.answer("Player.Seek", json!({}))["value"], value);
+        f.ui.pump(12);
+    }
+}
+
+#[test]
+fn menu_switches_layout_and_keeps_displaced_commands() {
+    let (mut f, hosts) = Hosts::start(&[""], 0);
+    let mut p = f.connect();
+    f.ui.keys("8\nenter");
+    assert_eq!(hosts.saved()["classic"], true);
+    f.ui.keys("help");
+    screen(&mut f.ui, "classic-help");
+    f.ui.keys("esc\n8");
+    screen(&mut f.ui, "classic-menu");
+    f.ui.keys(&"down\n".repeat(7));
+    screen(&mut f.ui, "classic-menu-more");
+    f.ui.keys("up\nup\nenter");
+    p.answer("Favourites.GetFavourites", json!({"favourites":[]}));
+    f.ui.pump(20).keys("esc\n8\nenter");
+    assert_eq!(hosts.saved()["classic"], false);
+    f.ui.keys("8\nr");
+    p.answer("Favourites.GetFavourites", json!({"favourites":[]}));
+
+    for (position, method, field, value) in [
+        (6, "Player.SetSubtitle", "subtitle", "off"),
+        (7, "GUI.ActivateWindow", "window", "subtitlesearch"),
+    ] {
+        let (mut f, _hosts, mut p) = video();
+        f.ui.keys("8")
+            .keys(&"down\n".repeat(position))
+            .keys("enter");
+        assert_eq!(p.answer(method, json!("OK"))[field], value);
+    }
+}
+
+#[test]
+fn classic_letters_and_tab_stay_local_in_editors_lists_and_panels() {
+    let (mut f, hosts) = Hosts::start(&[""], 0);
+    let mut p = f.connect();
+    f.ui.keys("tab\nt\ntype rdfgxzc\ntab\nenter");
+    assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "rdfgxzc");
+    f.ui.keys("p\ntab\nenter\ntab\ntab\ntype RDFGXZC\nenter\nesc");
+    assert_eq!(hosts.saved()["instances"][0]["name"], "RDFGXZC");
+    f.ui.keys("1\ntab\nx\nf\nesc\nq\ntype rdfgxzc\ntab\nesc");
+    p.answer("System.GetProperties", json!({}));
+    f.ui.keys("e");
+    p.answer(
+        "Addons.GetAddons",
+        json!({"addons":[
+            {"addonid":"plugin.video.other","name":"Other","enabled":true},
+            {"addonid":"plugin.video.match","name":"RDFGXZC","enabled":true}
+        ]}),
+    );
+    f.ui.pump(20).keys("tab\ntype rdfgxzc");
+    assert!(f
+        .ui
+        .hits()
+        .iter()
+        .any(|(_, t)| matches!(t, Target::Row { i: 0, .. })));
+    assert!(!f
+        .ui
+        .hits()
+        .iter()
+        .any(|(_, t)| matches!(t, Target::Row { i: 1, .. })));
+    f.ui.keys("esc\nf");
+    p.answer("Input.Select", json!("OK"));
+    assert_eq!(hosts.saved()["classic"], true);
+}

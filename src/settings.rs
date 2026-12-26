@@ -59,7 +59,9 @@ impl Editor {
     fn candidate(&self, cfg: &Config) -> Result<Config, (usize, &'static str)> {
         let [host, port, last, http, mac] = &self.fields;
         if cfg.instances.is_empty() {
-            return Config::parse(host.text(), port.text(), last.text());
+            let mut next = Config::parse(host.text(), port.text(), last.text())?;
+            next.classic = cfg.classic;
+            return Ok(next);
         }
         let mut item = Instance::parse(host.text(), port.text(), last.text())?;
         item.http_port = if http.text().is_empty() {
@@ -107,7 +109,7 @@ impl Remote {
 
     // Only commit a new target after the complete file has been saved. Even
     // two profiles sharing a network address must never share a draft/session.
-    fn save(&mut self, next: Config, switched: bool, cx: &mut Cx) -> bool {
+    pub(crate) fn save(&mut self, next: Config, switched: bool, cx: &mut Cx) -> bool {
         if !self.file.as_ref().is_some_and(|p| next.save(p).is_ok()) {
             cx.toast_tone(Tone::Critical, "Could not save settings");
             return false;

@@ -37,3 +37,11 @@ patch. It adds `Cx::reset_interaction()` to clear the SDK keyboard's held
 keys and the current toast between targets. Enter on a list does not itself
 cancel a repeating arrow. Without this reset a held arrow could be sent to
 the newly selected Kodi. The patch is included in this copy.
+
+## Fn arrows
+
+[fn-keys.patch](fn-keys.patch) makes named command keys use the SDK's
+`keys::layered` mapping. The keyboard driver sends an arrow code directly,
+while simulator scripts send Fn plus a letter. Both now match the explicit
+arrow commands before the classic layout's bare F, Z and C bindings.
+The one-line patch is included here and applies with `patch -p1` in this directory.

@@ -4,7 +4,10 @@ use crate::{
     state::Playback,
     Remote,
 };
-use gh0st_app::gfx::{Color, Font, Rect};
+use gh0st_app::gfx::{
+    icon::{self, IconSize},
+    Color, Font, Rect,
+};
 use gh0st_app::prelude::*;
 
 fn line(ui: &mut Ui, font: Font, h: i32, color: Color, text: &str) {
@@ -87,8 +90,21 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
     };
     let y = ui.take(t.m.note_h).y + (t.m.note_h + t.f.small.cap()) / 2;
     let left = x + w - t.f.small.measure(&time);
-    t.f.small_bold
-        .draw_elided(ui.canvas(), x, y, &status, left - x - t.m.gap, t.c.accent);
+    let status_width = left - x - t.m.gap;
+    if status_width < t.f.small_bold.measure(&status) && matches!(p.speed, 0 | 1) && !p.live {
+        let name = if p.speed == 0 { "pause" } else { "play" };
+        icon::draw(
+            ui.canvas(),
+            name,
+            IconSize::Bar,
+            x,
+            y - (16 + t.f.small.cap()) / 2,
+            t.c.accent,
+        );
+    } else {
+        t.f.small_bold
+            .draw_elided(ui.canvas(), x, y, &status, status_width, t.c.accent);
+    }
     t.f.small.draw(ui.canvas(), left, y, &time, t.c.fg);
     let title = if p.media.title.is_empty() {
         "Unknown title"
@@ -121,17 +137,66 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
     }
 }
 
-fn beside_art(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut Ui)) {
-    if let Some(img) = app.art.image() {
-        let r = ui.area();
-        let h = r.h - bottom;
-        let margin = ui.theme().m.margin;
-        ui.canvas()
-            .image(r.x + r.w - img.w - margin, r.y + (h - img.h) / 2, img);
-        ui.region(Rect::new(r.x, r.y, r.w - img.w - margin, h), draw);
-    } else {
-        draw(ui);
+fn classic_pad(ui: &mut Ui, right: i32, center: i32) -> i32 {
+    use crate::protocol::KeyAction::*;
+    const W: i32 = 36;
+    const H: i32 = 24;
+    const GAP: i32 = 3;
+    let w = 3 * W + 2 * GAP;
+    let top = center - (3 * H + 2 * GAP) / 2;
+    let t = *ui.theme();
+    let font = t.f.small_bold;
+    for (col, row, action, letter, symbol) in [
+        (1, 0, Up, "R", "chevron-up"),
+        (0, 1, Left, "D", "chevron-left"),
+        (1, 1, Select, "F", "OK"),
+        (2, 1, Right, "G", "chevron-right"),
+        (0, 2, Back, "Z", "corner-down-left"),
+        (1, 2, Down, "X", "chevron-down"),
+        (2, 2, Context, "C", "menu"),
+    ] {
+        let x = right - w + col * (W + GAP);
+        let y = top + row * (H + GAP);
+        let tile = Rect::new(x, y, W, H);
+        let (bg, ink) = match action {
+            Select => (t.c.accent, t.c.accent_fg),
+            Back | Context => (t.c.surface, t.c.fg),
+            _ => (t.c.border, t.c.fg),
+        };
+        let baseline = y + (H + font.cap()) / 2;
+        let c = ui.canvas();
+        c.round_rect(tile, t.m.radius, bg);
+        font.draw(c, x + 4, baseline, letter, ink);
+        if action == Select {
+            font.draw(c, x + 16, baseline, symbol, ink);
+        } else {
+            icon::draw(
+                c,
+                symbol,
+                IconSize::Bar,
+                x + 16,
+                y + (H - 16) / 2,
+                t.c.accent,
+            );
+        }
+        ui.hit(tile, Target::Command(action as u32));
     }
+    w
+}
+
+fn beside_preview(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut Ui)) {
+    let r = ui.area();
+    let h = r.h - bottom;
+    let right = r.right() - ui.theme().m.margin;
+    let width = if app.config.classic && matches!(app.panel, Panel::Remote) {
+        classic_pad(ui, right, r.y + h / 2)
+    } else if let Some(img) = app.art.image() {
+        ui.canvas().image(right - img.w, r.y + (h - img.h) / 2, img);
+        img.w
+    } else {
+        return draw(ui);
+    };
+    ui.region(Rect::new(r.x, r.y, right - width - r.x, h), draw);
 }
 
 fn favourites(app: &Remote, ui: &mut Ui) {
@@ -188,7 +253,7 @@ fn catalogue(app: &Remote, ui: &mut Ui, fav: &crate::favourites::Catalogue, yout
         - t.m.row_icon
         - (4 + 9 + 8);
     if t.f.body_bold.measure(title) <= label_width {
-        return beside_art(app, ui, 0, |ui| ui.list(&fav.list, &rows));
+        return beside_preview(app, ui, 0, |ui| ui.list(&fav.list, &rows));
     }
 
     // Keep the full height of the list. The static caption also works with
@@ -312,23 +377,30 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     let media = state.player.as_ref().filter(|_| media_view);
     let space = KeyHint::new("Space", if state.playing() { "pause" } else { "play" });
     if !state.online {
-        ui.space(t.m.margin_v);
-        ui.heading(if app.client.waking() {
-            "Waiting for Kodi…"
-        } else if app.client.connecting() {
-            "Connecting…"
-        } else {
-            "Reconnecting…"
+        let bottom = t.m.pill_h + 2 * t.m.margin_v;
+        beside_preview(app, ui, bottom, |ui| {
+            ui.space(t.m.margin_v);
+            ui.heading(if app.client.waking() {
+                "Waiting for Kodi…"
+            } else if app.client.connecting() {
+                "Connecting…"
+            } else {
+                "Reconnecting…"
+            });
+            line(
+                ui,
+                t.f.body,
+                t.m.head_h,
+                t.c.muted,
+                &format!("{}  ·  {}", active.host, active.port),
+            );
+            ui.note(if cfg.classic {
+                "Offline. Keys dropped"
+            } else {
+                "Commands are dropped while offline"
+            });
         });
-        line(
-            ui,
-            t.f.body,
-            t.m.head_h,
-            t.c.muted,
-            &format!("{}  ·  {}", active.host, active.port),
-        );
-        ui.note("Commands are dropped while offline");
-        ui.space((ui.rest().h - t.m.pill_h - 2 * t.m.margin_v).max(0));
+        ui.space((ui.rest().h - bottom).max(0));
         let extra = if cfg.instances.len() > 1 {
             KeyHint::new("w", "switch")
         } else {
@@ -346,7 +418,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         return;
     }
     let hints_h = 2 * (t.m.pill_h + t.m.margin_v);
-    beside_art(app, ui, hints_h, |ui| {
+    beside_preview(app, ui, hints_h, |ui| {
         if let Some(player) = media {
             playing(player, ui, false);
         } else {
@@ -377,14 +449,20 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     if full {
         ui.keys(&[
             space,
-            KeyHint::new("z c", "seek"),
-            KeyHint::new("Enter", "OSD"),
+            KeyHint::new(if cfg.classic { "d g" } else { "z c" }, "seek"),
+            KeyHint::new(if cfg.classic { "f" } else { "Enter" }, "OSD"),
         ]);
     } else if media.is_some() {
         ui.keys(&[
             space,
             KeyHint::new("j l", "seek"),
             KeyHint::new("Enter", "OK"),
+        ]);
+    } else if cfg.classic {
+        ui.keys(&[
+            KeyHint::new("z", "back"),
+            KeyHint::new("c", "menu"),
+            KeyHint::new("Tab", "layout"),
         ]);
     } else {
         ui.keys(&[

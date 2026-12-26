@@ -1222,3 +1222,6 @@ mod browser;
 
 #[path = "kodi/power.rs"]
 mod power;
+
+#[path = "kodi/layout.rs"]
+mod layout;

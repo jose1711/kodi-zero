@@ -540,7 +540,7 @@ impl Chord {
         match self.key {
             K::Code(c) => {
                 let fn_ok = layered(c) || k.fn_ == self.fn_;
-                (k.code == c && k.shift == self.shift && fn_ok).then_some(0)
+                (keys::layered(k) == c && k.shift == self.shift && fn_ok).then_some(0)
             }
             K::Digits(a, b) => {
                 if typing || !plain || k.shift || k.fn_ {
