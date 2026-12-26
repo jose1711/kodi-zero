@@ -417,6 +417,9 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         }
         return;
     }
+    if let Some(background) = app.background.image() {
+        background.draw(ui.canvas());
+    }
     let hints_h = 2 * (t.m.pill_h + t.m.margin_v);
     beside_preview(app, ui, hints_h, |ui| {
         if let Some(player) = media {

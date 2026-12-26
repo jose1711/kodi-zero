@@ -1,0 +1,250 @@
+use super::*;
+
+const LIGHT: &[u8] = include_bytes!("../data/snow.png");
+
+fn toggle(ui: &mut Driver) {
+    ui.keys("8\ndown\ndown\ndown\ndown\ndown\ndown\ndown\ndown\nenter");
+    assert!(!ui.menu_open());
+}
+
+#[test]
+fn shared_source_slow_background_does_not_hold_up_cover_or_change_bars() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    video(&mut f, &mut p, json!({"thumb":"same"}));
+    let plain = body(&mut f.ui);
+    f.ui.wait(170);
+    let cover = web.request("same%2F HTTP");
+    f.ui.wait(250);
+    let bg = web.request("same%2F?width=320 HTTP");
+    respond(cover, POSTER);
+    wait_change(&mut f.ui, &plain);
+    let before = body(&mut f.ui);
+    let frame = f.ui.frame().pixels().to_vec();
+    respond(bg, POSTER);
+    wait_change(&mut f.ui, &before);
+    let after = f.ui.frame().pixels();
+    assert_eq!(frame[..18 * 320], after[..18 * 320]);
+    assert_eq!(frame[150 * 320..], after[150 * 320..]);
+    // The opaque centre of the small cover must stay in front.
+    let middle = 64 * 320 + 269..64 * 320 + 300;
+    assert_eq!(frame[middle.clone()], after[middle]);
+    assert_ne!(frame[60 * 320], after[60 * 320]);
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn paused_long_title_in_both_layouts_and_panels_without_fanart() {
+    for (name, data) in [("light", LIGHT), ("dark", WIDE), ("colour", POSTER)] {
+        let (mut f, _hosts, mut p, web) = Web::new();
+        video(&mut f, &mut p, json!({"poster":"cover","fanart":"scene"}));
+        let before = body(&mut f.ui);
+        f.ui.wait(170);
+        respond(web.request("cover%2F HTTP"), POSTER);
+        wait_change(&mut f.ui, &before);
+        let covered = body(&mut f.ui);
+        f.ui.wait(250);
+        respond(web.request("scene%2F?width=320 HTTP"), data);
+        wait_change(&mut f.ui, &covered);
+        screen(&mut f.ui, &format!("fanart-{name}"));
+        f.ui.keys("tab");
+        screen(&mut f.ui, &format!("classic-fanart-{name}"));
+        let classic = body(&mut f.ui);
+        f.ui.keys("p");
+        let panel = body(&mut f.ui);
+        f.ui.keys("esc");
+        assert!(classic == body(&mut f.ui));
+        toggle(&mut f.ui);
+        assert!(classic != body(&mut f.ui));
+        f.ui.keys("p");
+        assert!(panel == body(&mut f.ui));
+        f.ui.keys("esc\ntab");
+        assert!(covered == body(&mut f.ui));
+    }
+}
+
+#[test]
+fn menu_disables_and_restores_background_globally() {
+    let (mut f, hosts, mut p, web) = Web::new();
+    toggle(&mut f.ui);
+    assert_eq!(hosts.saved()["fanart"], false);
+    f.ui.keys("tab");
+    video(&mut f, &mut p, json!({"fanart":"disabled"}));
+    f.ui.wait(420).pump(20);
+    assert!(web.0.accept().is_err());
+    let plain = body(&mut f.ui);
+    screen(&mut f.ui, "classic-fanart-off");
+    toggle(&mut f.ui);
+    assert_eq!(hosts.saved()["fanart"], true);
+    f.ui.wait(420);
+    respond(web.request("disabled%2F?width=320 HTTP"), LIGHT);
+    wait_change(&mut f.ui, &plain);
+    toggle(&mut f.ui);
+    assert!(body(&mut f.ui) == plain);
+    f.ui.keys("w");
+    assert_eq!(hosts.saved()["fanart"], false);
+}
+
+#[test]
+fn missing_then_broken_then_poster_and_no_picture_when_all_fail() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("tab");
+    video(
+        &mut f,
+        &mut p,
+        json!({"fanart":"missing","thumb":"broken","poster":"fallback"}),
+    );
+    f.ui.wait(420);
+    let plain = body(&mut f.ui);
+    web.request("missing%2F?width=320 HTTP")
+        .write_all(b"HTTP/1.1 404 Missing\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    respond(web.request("broken%2F?width=320 HTTP"), b"broken");
+    respond(web.request("fallback%2F?width=320 HTTP"), POSTER);
+    wait_change(&mut f.ui, &plain);
+    video(&mut f, &mut p, json!({"fanart":"broken"}));
+    assert!(plain == body(&mut f.ui));
+    f.ui.wait(420);
+    respond(web.request("broken%2F?width=320 HTTP"), b"broken");
+    f.ui.pump(80);
+    assert!(plain == body(&mut f.ui));
+    assert!(web.0.accept().is_err());
+    assert_eq!(f.ui.toast(), None);
+    screen(&mut f.ui, "classic-fanart-none");
+    f.ui.keys("tab");
+    screen(&mut f.ui, "fanart-none");
+}
+
+#[test]
+fn change_and_stop_during_download_reject_even_reused_url() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("tab");
+    let item = json!({"fanart":"same"});
+    video(&mut f, &mut p, item.clone());
+    f.ui.wait(410);
+    let first = web.request("same%2F?width=320 HTTP");
+    video(&mut f, &mut p, item);
+    let plain = body(&mut f.ui);
+    respond(first, LIGHT);
+    f.ui.pump(60).wait(410);
+    assert!(plain == body(&mut f.ui));
+    let second = web.request("same%2F?width=320 HTTP");
+    // The two waits crossed the regular one-second GUI poll.
+    p.gui(12005);
+    p.notify("Player.OnStop", json!({}));
+    f.ui.pump(20);
+    respond(second, POSTER);
+    f.ui.pump(75);
+    assert!(plain == body(&mut f.ui));
+    f.ui.wait(130);
+    p.gui(10000);
+    p.answer("Player.GetActivePlayers", json!([]));
+    f.ui.pump(20);
+    assert_eq!(body(&mut f.ui)[0], hex("#0a1218"));
+}
+
+#[test]
+fn switch_during_background_request_discards_previous_instance() {
+    let (mut f, hosts, mut p, web) = Web::new();
+    f.ui.keys("tab");
+    video(&mut f, &mut p, json!({"thumb":"same"}));
+    f.ui.wait(420);
+    let old = web.request("same%2F?width=320 HTTP");
+    f.ui.keys("w");
+    let mut next = hosts.connect(&mut f, 1);
+    video(&mut f, &mut next, json!({"thumb":"same"}));
+    f.ui.wait(420);
+    let plain = body(&mut f.ui);
+    respond(old, LIGHT);
+    f.ui.pump(80);
+    assert!(plain == body(&mut f.ui));
+    respond(web.request("same%2F?width=320 HTTP"), WIDE);
+    wait_change(&mut f.ui, &plain);
+}
+
+fn running_sync(f: &mut Fake, p: &mut Peer) {
+    p.answer(
+        "Player.GetActivePlayers",
+        json!([{"type":"video","playerid":1}]),
+    );
+    f.ui.pump(15);
+    p.answer(
+        "Player.GetProperties",
+        json!({"speed":1,"time":{"minutes":7},"totaltime":{"minutes":23}}),
+    );
+    p.answer(
+        "Player.GetItem",
+        json!({"item":{"title":"Podvečer v horách","art":{"thumb":"wide","fanart":"colour"}}}),
+    );
+    f.ui.pump(15);
+}
+
+#[test]
+fn running_video_uses_one_background_across_syncs_with_no_extra_frames() {
+    fn frames(enabled: bool) -> u64 {
+        let (mut f, _hosts, mut p, web) = Web::new();
+        if !enabled {
+            toggle(&mut f.ui);
+        }
+        p.notify("Player.OnPlay", json!({}));
+        f.ui.pump(20).wait(150);
+        p.gui(12005);
+        running_sync(&mut f, &mut p);
+        f.ui.wait(170);
+        let blank = body(&mut f.ui);
+        respond(web.request("wide%2F HTTP"), WIDE);
+        wait_change(&mut f.ui, &blank);
+        f.ui.wait(250);
+        if enabled {
+            let before = body(&mut f.ui);
+            respond(web.request("colour%2F?width=320 HTTP"), POSTER);
+            wait_change(&mut f.ui, &before);
+            screen(&mut f.ui, "fanart-playing");
+            f.ui.keys("tab");
+            screen(&mut f.ui, "classic-fanart-playing");
+            f.ui.keys("tab");
+        }
+        f.ui.wait(200);
+        let start = f.ui.frames();
+        for tick in 1..=8 {
+            f.ui.wait(1000);
+            p.gui(12005);
+            if tick % 4 == 0 {
+                running_sync(&mut f, &mut p);
+            }
+            f.ui.pump(10);
+            p.quiet();
+            assert!(web.0.accept().is_err());
+        }
+        f.ui.frames() - start
+    }
+    let baseline = frames(false);
+    assert!(baseline >= 8);
+    assert_eq!(frames(true), baseline);
+}
+
+#[test]
+fn music_uses_top_level_fanart_and_disconnect_clears_it() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    p.notify("Player.OnPlay", json!({}));
+    f.ui.pump(20).wait(150);
+    p.gui(12006);
+    p.answer(
+        "Player.GetActivePlayers",
+        json!([{"type":"audio","playerid":0}]),
+    );
+    f.ui.pump(15);
+    p.answer("Player.GetProperties", json!({"speed":1}));
+    p.answer(
+        "Player.GetItem",
+        json!({"item":{"title":"Song","fanart":"music","thumbnail":"other"}}),
+    );
+    f.ui.pump(15).wait(420);
+    let plain = body(&mut f.ui);
+    respond(web.request("music%2F?width=320 HTTP"), LIGHT);
+    wait_change(&mut f.ui, &plain);
+    assert_ne!(body(&mut f.ui)[0], hex("#0a1218"));
+    drop(p);
+    f.ui.pump(30);
+    assert_eq!(f.ui.status().as_deref(), Some("Offline"));
+    assert_eq!(body(&mut f.ui)[0], hex("#0a1218"));
+}

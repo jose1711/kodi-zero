@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.6.1_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.7.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -126,7 +126,7 @@ The maximum JSON reply is 1 MiB. A plug-in favourite can still launch via
 TCP if the HTTP connection could not be established. Once connected, even
 a missing reply or an HTTP error never triggers a second launch.
 
-Previews and video covers use Kodi's optional HTTP server. Set its port
+Previews, video covers and fanart use Kodi's optional HTTP server. Set its port
 under P → Enter → HTTP (default 8080). If the server requires a password
 or an image fails, the remote works without artwork. Only the connected
 Kodi is contacted. JPEG and PNG images are limited to 1 MiB, 4096 pixels
@@ -136,13 +136,20 @@ All attempts for a preview share a four-second deadline.
 The app decodes images in an isolated copy of
 its own executable and holds at most eight small previews in RAM.
 
+Both remote layouts show dimmed artwork during playback and pause.
+Use **8 → Fanart background** to turn it off or back on for all connections.
+It defaults to on. The remote asks Kodi for a 320-pixel-wide image, trying
+fanart first, then a thumbnail and finally a poster. It crops to fill the
+screen and darkens the picture once in the decoder. Only the current
+background stays in RAM (108,800 bytes). The small cover loads separately.
+
 ## Remote layouts
 
 Press **Tab** on the remote or select the first item in **menu 8** to switch
 layouts, even offline. Standard is the default. The choice is saved for all
 Kodi connections. Lists, menus, text entry and settings keep their usual keys.
 
-In **classic** mode the on-screen pad takes the place of video artwork.
+In **classic** mode the on-screen pad takes the place of the small video cover.
 Its keys follow the physical keyboard.
 
 | Left | Centre | Right |
@@ -219,5 +226,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.6.1_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.7.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

@@ -61,6 +61,7 @@ impl Editor {
         if cfg.instances.is_empty() {
             let mut next = Config::parse(host.text(), port.text(), last.text())?;
             next.classic = cfg.classic;
+            next.fanart = cfg.fanart;
             return Ok(next);
         }
         let mut item = Instance::parse(host.text(), port.text(), last.text())?;
@@ -123,6 +124,7 @@ impl Remote {
             || self.config.current().map(|k| k.http_port) != next.current().map(|k| k.http_port)
         {
             self.art.clear(cx);
+            self.background.clear(cx);
             if let Some(k) = next.current() {
                 self.client.http_port_changed(k.http_port, cx);
             }

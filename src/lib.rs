@@ -1,6 +1,7 @@
 mod art;
 mod browser;
 mod decode;
+mod fanart;
 mod favourites;
 pub use decode::decode_art;
 mod client;
@@ -20,6 +21,8 @@ use gh0st_app::prelude::*;
 use protocol::KeyAction::{self, *};
 use settings::Panel;
 use std::path::PathBuf;
+
+const FANART: u32 = 1000;
 
 // One definition for the keyboard, SDK Help and menu.
 const KEYS: &[(KeyAction, &str, &str)] = &[
@@ -84,7 +87,8 @@ pub struct Remote {
     file: Option<PathBuf>,
     panel: Panel,
     client: Client,
-    art: art::Art,
+    art: art::Art<gh0st_app::gfx::Image>,
+    background: art::Art<fanart::Background>,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
 }
@@ -101,11 +105,17 @@ impl Remote {
 
     /// The simulator runs inside a test harness rather than the app executable.
     pub fn with_image_helper(mut self, binary: PathBuf) -> Self {
+        self.background.helper = Some(binary.clone());
         self.art.helper = Some(binary);
         self
     }
 
     fn update_art(&mut self, cx: &mut Cx) {
+        if let Some(player) = &mut self.client.state.player {
+            if std::mem::take(&mut player.new_item) {
+                self.background.clear(cx);
+            }
+        }
         let state = &self.client.state;
         let urls: &[String] = match self.panel {
             Panel::Addons if state.input.is_none() => state
@@ -124,12 +134,19 @@ impl Remote {
                 .map_or(&[], |p| &p.art),
             _ => &[],
         };
-        let addr = if state.online && !urls.is_empty() {
+        // Keep the current programme across panels and layout changes.
+        let backgrounds: &[String] = state
+            .player
+            .as_ref()
+            .filter(|_| self.config.fanart)
+            .map_or(&[], |p| &p.fanart);
+        let addr = if state.online && (!urls.is_empty() || !backgrounds.is_empty()) {
             self.client.http_peer()
         } else {
             None
         };
         self.art.want(addr, urls, cx);
+        self.background.want(addr, backgrounds, cx);
     }
 
     // Keep SDK text routing until even a held key has gone quiet. The SDK
@@ -193,9 +210,9 @@ impl Page for Remote {
 
     fn about(&self) -> &str {
         if self.config.classic {
-            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. 1 opens TV and power. Use a trusted network. Keys and text go over plain TCP."
+            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. 1 opens TV and power. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP."
         } else {
-            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Find these in menu 8 too. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
         }
     }
 
@@ -223,6 +240,7 @@ impl Page for Remote {
 
     fn stop(&mut self, cx: &mut Cx) {
         self.art.clear(cx);
+        self.background.clear(cx);
         self.client.end_wake(cx);
         self.client.stop(cx);
     }
@@ -238,13 +256,14 @@ impl Page for Remote {
                 cx.cancel(t);
             }
             self.art.clear(cx);
+            self.background.clear(cx);
             self.client.end_wake(cx);
             self.client.stop(cx);
         }
     }
 
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
-        if self.art.ready(w, cx) {
+        if self.art.ready(w, cx) || self.background.ready(w, cx) {
             return;
         }
         let online = self.client.state.online;
@@ -280,6 +299,7 @@ impl Page for Remote {
             self.client.timer(t, &self.config, cx);
             self.update_art(cx);
             self.art.timer(t, cx);
+            self.background.timer(t, cx);
         }
     }
 
@@ -393,6 +413,9 @@ impl Page for Remote {
             } else {
                 (spec, label)
             };
+            if key == Home {
+                c.add(Command::toggle(FANART, "Fanart background", self.config.fanart).closes());
+            }
             let mut cmd = Command::action(key as u32, label).keys(spec);
             if key.repeats() {
                 cmd = cmd.repeats();
@@ -418,6 +441,13 @@ impl Page for Remote {
             || self.typing_guard.is_some()
             || (self.editing() && id != Switch as u32)
         {
+            return;
+        }
+        if id == FANART {
+            let mut next = self.config.clone();
+            next.fanart = !next.fanart;
+            self.save(next, false, cx);
+            self.update_art(cx);
             return;
         }
         let Some(&(key, _, _)) = KEYS.iter().find(|(key, _, _)| *key as u32 == id) else {

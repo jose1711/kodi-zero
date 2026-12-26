@@ -76,6 +76,7 @@ pub struct Config {
     pub active: usize,
     pub step: i32,
     pub classic: bool,
+    pub fanart: bool,
 }
 
 impl Default for Config {
@@ -85,6 +86,7 @@ impl Default for Config {
             active: 0,
             step: 10,
             classic: false,
+            fanart: true,
         }
     }
 }
@@ -122,6 +124,7 @@ impl Config {
         let v: Value = serde_json::from_reader(File::open(path).ok()?.take(65536)).ok()?;
         let mut cfg = Self {
             classic: v["classic"] == true,
+            fanart: v["fanart"].as_bool().unwrap_or(true),
             ..Self::default()
         };
         if let Ok(step) = Self::parse_step(&v["step"].to_string()) {
@@ -154,8 +157,13 @@ impl Config {
             .iter()
             .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port,"mac":k.mac.map(Mac::text)}))
             .collect();
-        let data =
-            json!({"instances":items,"active":self.active,"step":self.step,"classic":self.classic});
+        let data = json!({
+            "instances": items,
+            "active": self.active,
+            "step": self.step,
+            "classic": self.classic,
+            "fanart": self.fanart,
+        });
         f.write_all(data.to_string().as_bytes())?;
         f.sync_all()?;
         fs::rename(tmp, path)
@@ -230,6 +238,7 @@ mod tests {
             active: LIMIT - 1,
             step: 600,
             classic: true,
+            fanart: false,
         };
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), cfg);
@@ -247,6 +256,8 @@ mod tests {
             fs::write(&path, value.to_string()).unwrap();
             let mut cfg = Config::load(&path).unwrap();
             assert!(!cfg.classic);
+            assert!(cfg.fanart);
+            cfg.fanart = false;
             cfg.classic = true;
             assert_eq!(cfg.current().unwrap().http_port, 8080);
             assert_eq!(cfg.current().unwrap().mac, None);

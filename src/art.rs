@@ -1,3 +1,4 @@
+use crate::fanart::{Background, HEIGHT, WIDTH};
 use gh0st_app::{gfx::Image, Cx, Timer, Watch};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -20,14 +21,31 @@ const ART_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub fn covers(item: &Value) -> Vec<String> {
     let art = &item["art"];
-    let mut urls = Vec::new();
-    for field in [
+    sources(&[
         &art["poster"],
         &art["thumb"],
         &item["thumbnail"],
         &art["fanart"],
         &item["fanart"],
-    ] {
+    ])
+}
+
+pub fn backgrounds(item: &Value) -> Vec<String> {
+    let art = &item["art"];
+    sources(&[
+        &art["fanart"],
+        &item["fanart"],
+        &art["thumb"],
+        &item["thumb"],
+        &item["thumbnail"],
+        &art["poster"],
+        &item["poster"],
+    ])
+}
+
+fn sources(fields: &[&Value]) -> Vec<String> {
+    let mut urls = Vec::new();
+    for field in fields {
         if let Some(s) = field.as_str().filter(|s| usable(s)) {
             if !urls.iter().any(|u| u == s) {
                 urls.push(s.to_owned());
@@ -63,39 +81,97 @@ fn image_path(url: &str) -> String {
     format!("/image/{image}")
 }
 
-// Ask Kodi to resize only when the original exceeds a local limit or
-// fails to decode. Every cover candidate shares the same deadline.
-fn thumbnail(
-    addr: SocketAddr,
-    url: &str,
-    exe: &Path,
-    deadline: Instant,
-    stale: &AtomicBool,
-) -> Option<Image> {
-    let live = || !stale.load(Ordering::Relaxed) && Instant::now() < deadline;
-    let mut path = image_path(url);
-    for resize in [false, true] {
-        if resize {
-            let size = SIZE * 2;
-            path.push_str(&format!("?width={size}&height={size}"));
+pub trait Artwork: Sized + Send + 'static {
+    /// Number of images allowed to survive a change of selection.
+    const HISTORY: usize;
+    const DELAY: u64;
+    fn load(
+        addr: SocketAddr,
+        url: &str,
+        exe: &Path,
+        deadline: Instant,
+        stale: &AtomicBool,
+    ) -> Option<Self>;
+}
+
+impl Artwork for Background {
+    const HISTORY: usize = 0;
+    // Give the cover a head start, but never wait for its response.
+    const DELAY: u64 = 400;
+
+    fn load(
+        addr: SocketAddr,
+        url: &str,
+        exe: &Path,
+        deadline: Instant,
+        stale: &AtomicBool,
+    ) -> Option<Self> {
+        let live = || !stale.load(Ordering::Relaxed) && Instant::now() < deadline;
+        let path = format!("{}?width={WIDTH}", image_path(url));
+        let bytes = crate::http::get(addr, &path, deadline, live).ok()?;
+        if !live() {
+            return None;
         }
-        let data = match crate::http::get(addr, &path, deadline, live) {
-            Ok(data) if live() => data,
-            Err(crate::http::Error::Oversize) => continue,
-            _ => return None,
-        };
-        match isolated(exe, &data, deadline) {
-            Ok(image) => return Some(image),
-            Err(e) if e.kind() == ErrorKind::InvalidData => continue,
-            Err(_) => return None,
-        }
+        let size = WIDTH * HEIGHT * 2;
+        let data = isolated(exe, "--decode-fanart", &bytes, deadline, size).ok()?;
+        (data.len() == size).then(|| {
+            Background(
+                data.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|p| u16::from_le_bytes(*p))
+                    .collect(),
+            )
+        })
     }
-    None
+}
+
+impl Artwork for Image {
+    const HISTORY: usize = 8;
+    const DELAY: u64 = 160;
+
+    // Ask Kodi to resize only when the original exceeds a local limit or
+    // fails to decode. Every cover candidate shares the same deadline.
+    fn load(
+        addr: SocketAddr,
+        url: &str,
+        exe: &Path,
+        deadline: Instant,
+        stale: &AtomicBool,
+    ) -> Option<Image> {
+        let live = || !stale.load(Ordering::Relaxed) && Instant::now() < deadline;
+        let mut path = image_path(url);
+        for resize in [false, true] {
+            if resize {
+                let size = SIZE * 2;
+                path.push_str(&format!("?width={size}&height={size}"));
+            }
+            let data = match crate::http::get(addr, &path, deadline, live) {
+                Ok(data) if live() => data,
+                Err(crate::http::Error::Oversize) => continue,
+                _ => return None,
+            };
+            match isolated(exe, "--decode-art", &data, deadline, SIZE * SIZE * 3 + 2)
+                .and_then(preview)
+            {
+                Ok(image) => return Some(image),
+                Err(e) if e.kind() == ErrorKind::InvalidData => continue,
+                Err(_) => return None,
+            }
+        }
+        None
+    }
 }
 
 // A decoder panic must not abort the remote. Use the same executable in
 // helper mode, with an anonymous socket and only the image bytes as input.
-fn isolated(exe: &Path, bytes: &[u8], deadline: Instant) -> io::Result<Image> {
+fn isolated(
+    exe: &Path,
+    mode: &str,
+    bytes: &[u8],
+    deadline: Instant,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
     let (mut socket, peer) = UnixStream::pair()?;
     let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
     let remaining = || {
@@ -105,7 +181,7 @@ fn isolated(exe: &Path, bytes: &[u8], deadline: Instant) -> io::Result<Image> {
     };
     socket.set_write_timeout(Some(remaining()?))?;
     let mut child = Command::new(exe)
-        .arg("--decode-art")
+        .arg(mode)
         .stdin(Stdio::from(OwnedFd::from(peer.try_clone()?)))
         .stdout(Stdio::from(OwnedFd::from(peer)))
         .stderr(Stdio::null())
@@ -116,17 +192,25 @@ fn isolated(exe: &Path, bytes: &[u8], deadline: Instant) -> io::Result<Image> {
         .and_then(|_| socket.shutdown(std::net::Shutdown::Write))
         .and_then(|_| {
             socket.set_read_timeout(Some(remaining()?))?;
-            socket
-                .take((SIZE * SIZE * 3 + 3) as u64)
-                .read_to_end(&mut data)
+            socket.take((limit + 1) as u64).read_to_end(&mut data)
         });
     if result.is_err() {
         let _ = child.kill();
     }
-    let status = child.wait()?;
+    // gh0st-app also reaps children on SIGCHLD. If it won the race,
+    // wait() has no status left. Both readers validate the exact frame
+    // length before using any pixels, including in that case.
+    let status = child.wait();
     result?;
     remaining()?;
-    if !status.success() || data.len() < 2 {
+    if status.is_ok_and(|s| !s.success()) || data.is_empty() || data.len() > limit {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(data)
+}
+
+fn preview(data: Vec<u8>) -> io::Result<Image> {
+    if data.len() < 2 {
         return Err(ErrorKind::InvalidData.into());
     }
     let (w, h) = (data[0] as usize, data[1] as usize);
@@ -153,56 +237,68 @@ struct Request {
     urls: Vec<String>,
 }
 
-struct Work {
+struct Work<T> {
     _signal: UnixStream,
     watch: Watch,
-    result: Receiver<Option<Image>>,
+    result: Receiver<Option<T>>,
     request: Request,
     stale: Arc<AtomicBool>,
 }
 
-#[derive(Default)]
-pub struct Art {
+pub struct Art<T> {
     pub helper: Option<PathBuf>,
     wanted: Option<Request>,
     delay: Option<Timer>,
-    work: Option<Work>,
-    cache: VecDeque<(Request, Option<Image>)>,
+    work: Option<Work<T>>,
+    cache: VecDeque<(Request, Option<T>)>,
 }
 
-impl Art {
+impl<T> Default for Art<T> {
+    fn default() -> Self {
+        Self {
+            helper: None,
+            wanted: None,
+            delay: None,
+            work: None,
+            cache: VecDeque::new(),
+        }
+    }
+}
+
+impl<T: Artwork> Art<T> {
     pub fn clear(&mut self, cx: &mut Cx) {
         self.cache.clear();
         self.want(None, &[], cx);
     }
 
-    pub fn image(&self) -> Option<&Image> {
+    pub fn image(&self) -> Option<&T> {
         let target = self.wanted.as_ref()?;
         self.cache.iter().find(|(k, _)| k == target)?.1.as_ref()
     }
 
     pub fn want(&mut self, addr: Option<SocketAddr>, urls: &[String], cx: &mut Cx) {
-        let target = addr
-            .filter(|_| urls.first().is_some_and(|s| usable(s)))
-            .map(|addr| Request {
-                addr,
-                urls: urls.to_vec(),
-            });
-        if target == self.wanted {
-            return;
+        let addr = addr.filter(|_| urls.first().is_some_and(|s| usable(s)));
+        match (&self.wanted, addr) {
+            (None, None) => return,
+            (Some(req), Some(addr)) if req.addr == addr && req.urls == urls => return,
+            _ => {}
         }
         // A superseded worker can finish its current read, but must not
         // contact the old server for fallback artwork or publish its result.
         if let Some(w) = &self.work {
             w.stale.store(true, Ordering::Relaxed);
         }
+        self.cache.truncate(T::HISTORY);
         self.cache.retain(|(_, image)| image.is_some());
-        self.wanted = target;
+        self.wanted = addr.map(|addr| Request {
+            addr,
+            urls: urls.to_vec(),
+        });
         if let Some(t) = self.delay.take() {
             cx.cancel(t);
         }
         if self.wanted.is_some() {
-            self.delay = Some(cx.after(160));
+            self.delay = Some(cx.after(T::DELAY));
         }
     }
 
@@ -237,7 +333,7 @@ impl Art {
                 let image = req
                     .urls
                     .iter()
-                    .find_map(|url| thumbnail(req.addr, url, &exe, deadline, &cancelled));
+                    .find_map(|url| T::load(req.addr, url, &exe, deadline, &cancelled));
                 let _ = tx.send(image);
                 drop(done);
             })
@@ -261,10 +357,12 @@ impl Art {
         if let Some(job) = self.work.take().filter(|j| {
             !j.stale.load(Ordering::Relaxed) && Some(&j.request) == self.wanted.as_ref()
         }) {
-            self.cache
-                .push_front((job.request, job.result.try_recv().ok().flatten()));
-            self.cache.truncate(8);
-            cx.redraw();
+            let image = job.result.try_recv().ok().flatten();
+            if image.is_some() {
+                cx.redraw();
+            }
+            self.cache.push_front((job.request, image));
+            self.cache.truncate(T::HISTORY.max(1));
         }
         self.start(cx);
         true
@@ -291,6 +389,25 @@ mod tests {
             ["p", "t", "f"]
         );
         assert!(covers(&json!({"thumbnail":"image://DefaultVideo.png/"})).is_empty());
+    }
+
+    #[test]
+    fn background_order_skips_defaults_and_duplicates() {
+        let item = json!({
+            "art":{"fanart":"first","thumb":"third","poster":"last","icon":"unused"},
+            "fanart":"second","thumbnail":"fourth"
+        });
+        assert_eq!(
+            backgrounds(&item),
+            ["first", "second", "third", "fourth", "last"]
+        );
+        assert_eq!(
+            backgrounds(
+                &json!({"art":{"fanart":"image://DefaultVideo.png/", "thumb":"a","poster":"a"}, "thumbnail":"a"})
+            ),
+            ["a"]
+        );
+        assert!(backgrounds(&Value::Null).is_empty());
     }
 
     fn server(data: &'static [u8], trickle: bool) -> Option<Vec<u8>> {
@@ -344,7 +461,7 @@ mod tests {
         // Leave the connection in the accept queue until the deadline.
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let image = thumbnail(
+        let image = Image::load(
             listener.local_addr().unwrap(),
             "image://test/",
             Path::new("unused"),

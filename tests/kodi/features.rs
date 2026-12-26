@@ -649,3 +649,6 @@ fn late_resized_image_is_discarded_after_scrolling() {
     respond(web.request("ridge%2F HTTP"), WIDE);
     wait_change(&mut f.ui, &before);
 }
+
+#[path = "fanart.rs"]
+mod fanart;

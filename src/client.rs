@@ -206,7 +206,24 @@ impl Session {
                             state.input = None;
                             cx.redraw();
                         }
-                        Some(m) if m.starts_with("Player.") => schedule(refresh, cx),
+                        Some(m) if m.starts_with("Player.") => {
+                            // Drop the previous picture immediately, including any
+                            // item reply still in flight before the next sync.
+                            if matches!(m, "Player.OnStop" | "Player.OnPlay") {
+                                if let Some(p) = state.player.as_mut().filter(|p| {
+                                    v["params"]["data"]["player"]["playerid"]
+                                        .as_u64()
+                                        .is_none_or(|id| id == u64::from(p.id))
+                                }) {
+                                    self.pending.retain(|q| q.call != Call::Item(p.id));
+                                    p.art.clear();
+                                    p.fanart.clear();
+                                    p.new_item = true;
+                                    cx.redraw();
+                                }
+                            }
+                            schedule(refresh, cx);
+                        }
                         _ => {}
                     }
                 }
@@ -319,7 +336,10 @@ impl Session {
                 if let Some(p) = state.player.as_mut().filter(|p| p.id == id) {
                     let media = Media::from(&v["item"]);
                     let art = crate::art::covers(&v["item"]);
-                    if media != p.media || art != p.art {
+                    let fanart = crate::art::backgrounds(&v["item"]);
+                    if media != p.media || art != p.art || fanart != p.fanart {
+                        p.new_item |= media != p.media;
+                        p.fanart = fanart;
                         p.art = art;
                         p.media = media;
                         cx.redraw();
