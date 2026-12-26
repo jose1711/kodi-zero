@@ -73,4 +73,11 @@ the remote. Fn+F/X/Z/C stay arrows as printed on the keys. A letter that
 acted does not type into what it opened. `Page::digits_type` lets a page
 take digits, including 4, while letters move. The SDK's unit tests in the
 patched files are updated. They run in a full checkout with these patches.
+
+## A menu that survives the dark
+
+[keep-menu.patch](keep-menu.patch) keeps the menu open with its row when the
+app leaves the front, which also happens when the screen goes dark. The SDK
+closes it, so the key pressed after waking reached the page behind it. The
+menu reads the page's commands again on return. Help and pickers still close.
 Apply all patches in the order given here.

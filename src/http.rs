@@ -165,7 +165,7 @@ fn transfer(
     if !live() {
         return Err(Error::Http);
     }
-    // Only this step can permit a favourite to use its TCP fallback.
+    // Only this step can permit a launch to use its TCP fallback.
     let mut stream = TcpStream::connect_timeout(&addr, left()?.min(Duration::from_secs(3)))
         .map_err(|_| Error::NoConnection)?;
     let start = match body {
@@ -317,7 +317,7 @@ impl Jobs {
         if self.active.iter().any(|j| j.call == call) {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let fallback = (call == Call::Launch).then(|| req.clone());
+        let fallback = matches!(call, Call::Launch | Call::OpenFile).then(|| req.clone());
         self.serial = self.serial.wrapping_add(1);
         let id = self.serial;
         let worker = self.spawn(cx, move |live| post(addr, id, req, live))?;

@@ -4,7 +4,7 @@ use crate::{
 };
 use gh0st_app::TextField;
 use serde_json::Value;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Default, PartialEq)]
 pub struct Gui {
@@ -82,7 +82,7 @@ pub fn active(v: &Value) -> Option<(u8, Option<Kind>)> {
         .map(|(_, id, kind)| (id, kind))
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Media {
     pub title: String,
     pub detail: String,
@@ -154,14 +154,21 @@ pub struct Playback {
     offset: f64,
     // Place in the play queue, if Kodi follows one.
     pub position: Option<usize>,
+    // Where the item came from: its own address, the one it resolved to and
+    // the channel. Empty until Kodi tells.
+    pub sources: Vec<String>,
+    pub channel_id: Option<u64>,
     watched: Instant,
     grown: u8,
+    grew: Option<Instant>,
 }
 
 // Near the end of a stream's buffer, where live viewers are.
 const EDGE: f64 = 120.;
 // Longer than one segment, after which a live buffer must have grown.
-const SETTLE: f64 = 16.;
+const SETTLE: Duration = Duration::from_secs(16);
+// A live buffer that stops growing for this long is only a recording.
+const STALE: Duration = Duration::from_secs(60);
 
 fn seconds(t: &Value) -> f64 {
     let n = |k: &str, max| t[k].as_u64().unwrap_or(0).min(max) as f64;
@@ -189,16 +196,22 @@ impl Playback {
             start: Instant::now(),
             offset: 0.,
             position: None,
+            sources: vec![],
+            channel_id: None,
             watched: Instant::now(),
             grown: 0,
+            grew: None,
         }
     }
 
     /// Another item in the same player.
     pub fn restart(&mut self) {
         self.new_item = true;
+        self.sources.clear();
+        self.channel_id = None;
         self.watched = Instant::now();
         self.grown = 0;
+        self.grew = None;
     }
 
     pub fn sync(&mut self, props: &Value) {
@@ -206,10 +219,14 @@ impl Playback {
         // Kodi calls a channel from an add-on a plain video. Its length is
         // only the stream's buffer, which grows by a segment at a time.
         let growth = total - self.total;
-        if self.total > 0. && offset >= self.offset && growth > 0. && growth <= 60. {
-            // A recording may correct its estimated length once or twice.
-            let step = if total - offset < EDGE { 3 } else { 1 };
-            self.grown = self.grown.saturating_add(step);
+        let growing = self.total > 0. && offset >= self.offset && (1. ..=60.).contains(&growth);
+        // Only viewers near the edge need it. One growth may be a corrected
+        // estimate of a recording's length, two are a stream.
+        if growing && (total - offset < EDGE || self.grown >= 2) {
+            self.grown = self.grown.saturating_add(1);
+            self.grew = Some(Instant::now());
+        } else if self.speed == 1 && self.grew.is_some_and(|t| t.elapsed() > STALE) {
+            self.grown = 0;
         }
         self.start = Instant::now();
         self.offset = offset;
@@ -217,17 +234,21 @@ impl Playback {
         self.position = props["position"].as_u64().map(|n| n as usize);
         self.percent = props["percentage"].as_f64().unwrap_or(0.).clamp(0., 100.);
         self.speed = props["speed"].as_i64().unwrap_or(0).clamp(-64, 64) as i32;
-        self.live = props["live"].as_bool().unwrap_or(false) || self.grown >= 3;
+        self.live = props["live"].as_bool().unwrap_or(false) || self.grown >= 2;
     }
 
     /// False where time and progress would only describe a live buffer, or
-    /// might: at its edge that takes one segment to find out.
+    /// might: at its edge that takes two segments to find out.
     pub fn timed(&self) -> bool {
-        !self.live && !self.unsettled(self.watched.elapsed().as_secs_f64())
+        !self.live && !self.unsettled()
     }
 
-    fn unsettled(&self, watched: f64) -> bool {
-        watched < SETTLE && self.offset > EDGE && self.total - self.offset < EDGE && self.total > 0.
+    fn unsettled(&self) -> bool {
+        let recent = |t: Instant| t.elapsed() < SETTLE;
+        (recent(self.watched) || self.grew.is_some_and(recent))
+            && self.offset > EDGE
+            && self.total - self.offset < EDGE
+            && self.total > 0.
     }
 
     pub fn radio(&self) -> bool {
@@ -372,6 +393,8 @@ pub struct State {
     // Addresses and titles added to the play queue from here.
     pub queued: Vec<(String, String)>,
     pub sleep: Option<crate::power::Sleep>,
+    // Kodi refused the last launch.
+    pub refused: bool,
 }
 
 impl State {
@@ -458,29 +481,45 @@ mod tests {
                 "totaltime":{"minutes":total / 60,"seconds":total % 60}})
         };
         let mut p = Playback::new(1, Some(Kind::Video));
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s)).unwrap();
         // Kodi's own numbers for a channel opened from an add-on.
         p.sync(&props(1987, 2020));
-        assert!(!p.live && p.unsettled(5.) && !p.unsettled(20.));
+        assert!(!p.live && !p.timed());
+        p.watched = ago(20);
+        assert!(p.timed());
         p.sync(&props(1991, 2030));
+        assert!(!p.live && !p.timed());
+        p.sync(&props(1995, 2030)); // no new segment
+        p.sync(&props(1999, 2040));
         assert!(p.live && !p.timed());
-        p.sync(&props(1995, 2030)); // no new segment, still live
+        p.sync(&props(2003, 2040));
         assert!(p.live);
+        // Paused long behind the edge it stays live while the buffer grows.
+        p.grew = Some(ago(70));
+        p.sync(&props(2003, 2070));
+        assert!(p.live);
+        // Without growth it is only a recording.
+        p.grew = Some(ago(70));
+        p.sync(&props(2007, 2070));
+        assert!(!p.live);
         p.restart();
         p.sync(&props(3, 2700));
-        assert!(!p.live && p.timed());
-        for total in [2705, 2708] {
+        for total in [2705, 2708, 2718, 2728] {
             p.sync(&props(10, total));
-            assert!(p.timed());
+            assert!(!p.live && p.timed());
         }
-        // Paused far behind the edge the buffer still gives it away.
-        p.sync(&props(10, 2718));
-        assert!(p.live);
-        // The end of a film stays timed once its length has held.
-        let mut p = Playback::new(1, Some(Kind::Video));
-        for pos in [20, 24, 28] {
-            p.sync(&json!({"speed":1,"time":{"hours":1,"minutes":28,"seconds":pos},"totaltime":{"hours":1,"minutes":30}}));
-        }
-        assert!(!p.live && !p.unsettled(20.));
+        // One correction near the end hides the clock only for a while, and
+        // less than a second is no correction at all.
+        p.watched = ago(20);
+        p.sync(&props(2690, 2728));
+        p.sync(&json!({"speed":1,"time":{"minutes":44,"seconds":52},
+            "totaltime":{"minutes":45,"seconds":28,"milliseconds":400}}));
+        assert!(p.timed());
+        p.sync(&props(2696, 2731));
+        assert!(!p.live && !p.timed());
+        p.grew = Some(ago(17));
+        p.sync(&props(2712, 2731));
+        assert!(!p.live && p.timed());
     }
     #[test]
     fn episode_music_channel_and_missing_metadata() {

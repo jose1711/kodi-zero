@@ -143,8 +143,17 @@ fn toggling_remote_alternates_its_two_frames() {
     let (mut f, _hosts, mut tv) = Tv::new(&[""]);
     let _p = f.connect();
     f.ui.keys("ctrl+b");
-    for n in [1, 2, 1] {
-        tv.press(&mut f.ui, &code(n));
+    // RC5 volume up, first with the toggle bit off, then on, then off.
+    let up = |toggle| -> Vec<u32> {
+        let start = if toggle {
+            vec![889, 889, 889, 889, 1778]
+        } else {
+            vec![889, 889, 1778, 889, 889]
+        };
+        [start, [889].repeat(18)].concat()
+    };
+    for toggle in [false, true, false] {
+        tv.press(&mut f.ui, &up(toggle));
     }
     let mut out = Vec::new();
     for _ in 0..4 {

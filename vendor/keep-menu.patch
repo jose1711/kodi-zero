@@ -1,0 +1,76 @@
+diff --git a/crates/gh0st-app/src/menu.rs b/crates/gh0st-app/src/menu.rs
+index c0f2dc7..e751106 100644
+--- a/crates/gh0st-app/src/menu.rs
++++ b/crates/gh0st-app/src/menu.rs
+@@ -136,6 +136,13 @@ impl Menu {
+         }
+     }
+ 
++    /// The app leaves the front: a row that asked for a second press asks
++    /// again.
++    pub fn rest(&mut self) {
++        self.armed = false;
++        self.paging = false;
++    }
++
+     fn select_id(&mut self, id: u32) {
+         if let Some(r) = self.rows.iter().position(|&i| self.cmds.list[i].id == id) {
+             self.sel = r;
+diff --git a/crates/gh0st-app/src/runtime.rs b/crates/gh0st-app/src/runtime.rs
+index 8136c97..14bc3fa 100644
+--- a/crates/gh0st-app/src/runtime.rs
++++ b/crates/gh0st-app/src/runtime.rs
+@@ -2281,9 +2281,12 @@ impl Runtime {
+ 
+     /// Another app or the shell is in front: no keys, no frames.
+     pub fn pause_input(&mut self, now: u64) {
+-        // A dialog waits for its answer; the menu and Help close.
+-        if !matches!(self.overlay, Overlay::Dialog { .. }) {
+-            self.overlay = Overlay::None;
++        // A dialog waits for its answer. The menu stays too: the screen goes
++        // dark over it, and the next key must not reach the page instead.
++        match &mut self.overlay {
++            Overlay::Dialog { .. } => {}
++            Overlay::Menu(m) => m.rest(),
++            _ => self.overlay = Overlay::None,
+         }
+         self.hold = None;
+         self.esc_first = None;
+@@ -2323,6 +2326,18 @@ impl Runtime {
+         // A long label slides again, from rest.
+         self.marquee.reset();
+         self.tell_front(true, now);
++        // The page may offer other commands by now.
++        if let Overlay::Menu(m) = &self.overlay {
++            let owner = m.owner;
++            if owner < self.stack.len() {
++                let fresh = self.commands_of(owner);
++                if let Overlay::Menu(m) = &mut self.overlay {
++                    m.refresh(fresh);
++                }
++            } else {
++                self.overlay = Overlay::None;
++            }
++        }
+         if std::mem::take(&mut self.net_behind) {
+             self.network_changed(now);
+         }
+@@ -3487,6 +3502,18 @@ mod tests {
+             );
+         }
+ 
++        #[test]
++        fn the_menu_keeps_its_row_while_another_app_is_in_front() {
++            let (mut d, _log) = probe(false, false);
++            d.keys("8\nx");
++            let before = d.frame().pixels().to_vec();
++            d.pause().resume();
++            assert!(d.menu_open());
++            assert!(d.frame().pixels() == before.as_slice());
++            d.keys("esc\nfn+h").pause().resume();
++            assert!(!d.menu_open());
++        }
++
+         #[test]
+         fn a_page_hears_once_when_help_or_the_menu_covers_it() {
+             let covered = |log: &Log| log.borrow().iter().filter(|l| *l == "covered").count();

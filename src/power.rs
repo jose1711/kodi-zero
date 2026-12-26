@@ -1,4 +1,9 @@
-use crate::{protocol::rpc, settings::Panel, state::Playback, Remote};
+use crate::{
+    protocol::rpc,
+    settings::Panel,
+    state::{Media, Playback},
+    Remote,
+};
 use gh0st_app::prelude::*;
 use serde_json::{json, Value};
 use std::net::{SocketAddr, UdpSocket};
@@ -120,7 +125,7 @@ const DRIFT: Duration = Duration::from_secs(15);
 /// this app sleeps. In front the app moves it after a pause or a seek.
 pub struct Sleep {
     addr: SocketAddr,
-    title: String,
+    media: Media,
     // When the alarm goes off. None while paused.
     due: Option<Instant>,
 }
@@ -133,7 +138,9 @@ fn remaining(p: &Playback) -> Option<f64> {
 impl Sleep {
     /// The event to send for what is playing now.
     pub fn event(p: &Playback) -> Option<Event> {
-        remaining(p).map(|s| Event::Ending(s.ceil() as u32))
+        remaining(p)
+            .filter(|_| p.timed())
+            .map(|s| Event::Ending(s.ceil() as u32))
     }
 
     pub fn start(event: Event, addr: SocketAddr, p: Option<&Playback>) -> Option<Self> {
@@ -142,7 +149,7 @@ impl Sleep {
         };
         Some(Self {
             addr,
-            title: p.media.title.clone(),
+            media: p.media.clone(),
             due: Some(Instant::now() + Duration::from_secs(s.into())),
         })
     }
@@ -152,9 +159,12 @@ impl Sleep {
         if p.media.title.is_empty() || p.total == 0. {
             return true; // not known yet
         }
-        if p.media.title != self.title {
+        if p.media != self.media || p.live {
             self.cancel(cx);
             return false;
+        }
+        if !p.timed() {
+            return true; // its length may still change
         }
         let due = remaining(p).map(|s| Instant::now() + Duration::from_secs_f64(s));
         let moved = match (self.due, due) {
@@ -168,14 +178,14 @@ impl Sleep {
         true
     }
 
-    /// The item stopped or another one started. At its natural end the
-    /// alarm stays, also when Kodi goes on with the queue.
+    /// The item stopped or another one started. The alarm stays only if the
+    /// item ended by itself about when it should.
     pub fn changed(self, ended: bool, cx: &mut Cx) {
         let near = Duration::from_secs(45);
         let left = self
             .due
             .map(|t| t.saturating_duration_since(Instant::now()));
-        if !ended && left.is_none_or(|t| t > near) {
+        if !ended || left.is_none_or(|t| t > near) {
             self.cancel(cx);
         }
     }

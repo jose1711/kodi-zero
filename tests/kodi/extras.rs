@@ -30,6 +30,7 @@ struct Player {
     p: Peer,
     props: Value,
     title: &'static str,
+    item: Option<Value>,
 }
 
 impl Player {
@@ -38,6 +39,7 @@ impl Player {
             p,
             props: Value::Null,
             title: "",
+            item: None,
         }
     }
 
@@ -52,7 +54,10 @@ impl Player {
             "Player.GetActivePlayers" if self.props.is_null() => json!([]),
             "Player.GetActivePlayers" => json!([{"playerid":1,"type":"video"}]),
             PROPS if v["params"]["properties"][0] == "speed" => self.props.clone(),
-            "Player.GetItem" => json!({"item":{"title":self.title}}),
+            "Player.GetItem" => {
+                let item = self.item.clone();
+                json!({"item":item.unwrap_or_else(|| json!({"title":self.title}))})
+            }
             _ => return false,
         };
         self.reply(v, result);
@@ -375,6 +380,14 @@ fn timer_for_the_end_follows_pause_seek_and_stop() {
         near(alarm(&s), 3618);
         p.plays(&mut f, film(6600, 1), "Film");
         near(alarm(&s), 620);
+        if ended {
+            // A stop far from the end, even one that Kodi calls an end, must
+            // not leave the alarm to the next video.
+            let short = json!({"speed":1,"time":{"minutes":1,"seconds":30},
+                "totaltime":{"minutes":1,"seconds":50}});
+            p.plays(&mut f, short, "Film");
+            near(alarm(&s), 40);
+        }
         p.p.notify(
             "Player.OnStop",
             json!({"end":ended,"item":{"type":"movie"}}),
@@ -390,4 +403,145 @@ fn timer_for_the_end_follows_pause_seek_and_stop() {
         p.plays(&mut f, film(5, 1), "Ďalší film");
         power::quiet(&s);
     }
+}
+
+fn end_timer(f: &mut Fake, p: &mut Player, s: &std::net::UdpSocket) {
+    panel(f, p);
+    f.ui.keys("x\nx\nx\nf\nd\nx\nx\nx\nx\nf");
+    for value in [
+        json!(true),
+        json!(true),
+        json!(s.local_addr().unwrap().port()),
+    ] {
+        p.answer(f, "Settings.GetSettingValue", json!({"value":value}));
+    }
+    f.ui.keys("z");
+}
+
+#[test]
+fn end_timer_never_outlives_what_it_waits_for() {
+    // Stopped near the end by hand, then stopped or replaced while the app
+    // was away, and last the switch to another Kodi.
+    for case in 0..4 {
+        let (mut f, hosts, p, _web) = Web::new();
+        let mut p = Player::new(p);
+        let s = power::udp();
+        let near_end = json!({"speed":1,"time":{"minutes":1,"seconds":30},
+            "totaltime":{"minutes":1,"seconds":50}});
+        let props = if case == 0 { near_end } else { film(3600, 1) };
+        p.plays(&mut f, props, "Film");
+        end_timer(&mut f, &mut p, &s);
+        alarm(&s);
+        match case {
+            0 => {
+                p.p.notify("Player.OnStop", json!({"end":false}));
+                f.ui.pump(20);
+            }
+            3 => {
+                f.ui.keys("w");
+            }
+            _ => {
+                f.ui.pause().wait(1000).resume();
+                p.p = hosts.connect(&mut f, 0);
+                if case == 1 {
+                    p.props = Value::Null;
+                } else {
+                    p.title = "Iný film";
+                }
+                for _ in 0..6 {
+                    p.idle(&mut f);
+                    f.ui.wait(1000);
+                }
+            }
+        }
+        cancelled(&s);
+        if matches!(case, 0 | 3) {
+            assert_eq!(f.ui.toast(), Some("Sleep timer cancelled"));
+        }
+    }
+}
+
+#[test]
+fn end_timer_refuses_the_edge_of_a_possible_live_stream() {
+    let (mut f, _hosts, p, _web) = Web::new();
+    let mut p = Player::new(p);
+    let props = json!({"speed":1,"time":{"minutes":33,"seconds":7},
+        "totaltime":{"minutes":33,"seconds":40}});
+    p.plays(&mut f, props, "Kanál");
+    panel(&mut f, &mut p);
+    f.ui.keys("x\nx\nx\nf\nd\nx\nx\nx\nx\nf");
+    assert_eq!(f.ui.toast(), Some("Needs a playing video with a known end"));
+    p.idle(&mut f);
+}
+
+#[test]
+fn k_returns_to_the_last_item_when_something_else_plays_or_the_launch_failed() {
+    let (mut f, _hosts, p, web) = Web::new();
+    channel(&mut f, &web, 1);
+    channel(&mut f, &web, 2);
+    let mut p = Player::new(p);
+    let other = json!({"title":"Film","file":"/media/film.mkv","mediapath":"/media/film.mkv"});
+    let two = json!({"type":"channel","id":72,"channel":"Dvojka","title":"Správy"});
+    p.item = Some(other);
+    p.plays(&mut f, film(60, 1), "");
+    f.ui.keys("k");
+    assert_eq!(opened(&mut f, &web)["channelid"], 72);
+    // Channel 2 plays now. Kodi refuses channel 1, twice.
+    p.item = Some(two);
+    p.p.notify("Player.OnPlay", json!({"player":{"playerid":1}}));
+    p.plays(&mut f, json!({"speed":1}), "");
+    for _ in 0..2 {
+        f.ui.keys("k");
+        assert_eq!(web.answer(OPEN, Value::Null)["item"]["channelid"], 71);
+        f.ui.pump(20);
+        assert_eq!(f.ui.toast(), Some("Cannot open item. Check add-on"));
+    }
+}
+
+#[test]
+fn recent_add_on_items_open_without_http() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    drop(web);
+    f.ui.keys("0");
+    p.answer(
+        "Favourites.GetFavourites",
+        json!({"favourites":[{"title":"Film","type":"media","path":"plugin://demo/film"}]}),
+    );
+    f.ui.pump(20).keys("f").pump(60);
+    let file = json!({"item":{"file":"plugin://demo/film"}});
+    assert_eq!(p.answer(OPEN, json!("OK")), file);
+    f.ui.pump(20).keys("k").pump(60);
+    assert_eq!(p.answer(OPEN, json!("OK")), file);
+}
+
+#[test]
+fn queue_is_read_around_the_current_item() {
+    let (mut f, _hosts, p, web) = Web::new();
+    let mut p = Player::new(p);
+    let mut props = film(60, 1);
+    props["position"] = json!(250);
+    p.plays(&mut f, props, "Pieseň 251");
+    f.ui.keys("shift+q");
+    let items: Vec<_> = (230..330)
+        .map(|i| json!({"title":format!("Pieseň {}", i + 1),"file":format!("/m/{i}.mp3")}))
+        .collect();
+    let asked = p.answer(&mut f, "Playlist.GetItems", json!({"items":items}));
+    assert_eq!(asked["limits"], json!({"start":230,"end":330}));
+    paging::page(&mut f.ui, 20);
+    screen(&mut f.ui, "queue-long");
+    f.ui.keys("x\nf");
+    assert_eq!(opened(&mut f, &web)["position"], 251);
+}
+
+#[test]
+fn menu_keeps_its_place_through_a_dark_screen() {
+    let (mut f, hosts, _p, _web) = Web::new();
+    f.ui.keys("8").keys(&"x\n".repeat(11));
+    f.ui.pause().wait(3000).resume();
+    let mut p = hosts.connect(&mut f, 0);
+    assert!(f.ui.menu_open());
+    screen(&mut f.ui, "menu-after-dark");
+    f.ui.keys("f");
+    p.recv("Input.Home");
+    assert!(!f.ui.menu_open());
 }

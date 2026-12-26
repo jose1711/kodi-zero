@@ -8,6 +8,9 @@ use crate::{
 use gh0st_app::{prelude::*, Tone};
 use serde_json::{json, Value};
 
+// Long addresses must fit into one reply of 1 MiB.
+const PAGE: usize = 100;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
     Subtitles,
@@ -24,14 +27,14 @@ impl What {
         }
     }
 
-    fn request(self, player: u8) -> Value {
+    fn request(self, player: u8, start: usize) -> Value {
         let properties = match self {
             Self::Subtitles => json!(["subtitles", "currentsubtitle", "subtitleenabled"]),
             Self::Audio => json!(["audiostreams", "currentaudiostream"]),
             Self::Queue => {
                 return rpc(
                     "Playlist.GetItems",
-                    json!({"playlistid":player,"properties":["title","file"],"limits":{"start":0,"end":500}}),
+                    json!({"playlistid":player,"properties":["title","file"],"limits":{"start":start,"end":start + PAGE}}),
                 )
             }
         };
@@ -45,6 +48,8 @@ impl What {
 pub struct Picker {
     pub what: What,
     player: u8,
+    // Place of the first row in the queue.
+    start: usize,
     // Labels and the requests they send. None until Kodi answers.
     rows: Option<Vec<(String, Value)>>,
     current: Option<usize>,
@@ -102,6 +107,37 @@ fn track(v: &Value, number: usize) -> String {
     }
 }
 
+fn decode(text: &str) -> String {
+    let b = text.as_bytes();
+    let hex = |i: usize| (*b.get(i)? as char).to_digit(16);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 2;
+            }
+            (c, ..) => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Kodi's label, unless it only repeats an address that may hold a token.
+fn shown(v: &Value, file: &str) -> String {
+    let raw = v.as_str().unwrap_or("");
+    let private = file.starts_with("plugin://") || raw.contains(['?', '&', '=']);
+    if private
+        && file.contains("://")
+        && (file.contains(raw) || decode(file).contains(&decode(raw)))
+    {
+        return String::new();
+    }
+    label(v)
+}
+
 impl Picker {
     pub fn fill(&mut self, v: &Value, player: Option<&Playback>, queued: &[(String, String)]) {
         let id = self.player;
@@ -149,7 +185,9 @@ impl Picker {
                 }
             }
             What::Queue => {
-                self.current = player.filter(|p| p.id == id).and_then(|p| p.position);
+                self.current = player
+                    .filter(|p| p.id == id)
+                    .and_then(|p| p.position?.checked_sub(self.start));
                 for (n, item) in v["items"].as_array().into_iter().flatten().enumerate() {
                     // Kodi knows an add-on's title only once it has played.
                     // Until then its label is made from the address.
@@ -159,7 +197,7 @@ impl Picker {
                         None => label(&item["title"]),
                     };
                     if title.is_empty() {
-                        title = label(&item["label"]);
+                        title = shown(&item["label"], file);
                     }
                     if let Some(p) = player.filter(|_| title.is_empty() && self.current == Some(n))
                     {
@@ -168,11 +206,12 @@ impl Picker {
                     if title.is_empty() {
                         title = "Untitled".into();
                     }
+                    let place = self.start + n;
                     rows.push((
-                        format!("{}  {title}", n + 1),
+                        format!("{}  {title}", place + 1),
                         rpc(
                             "Player.Open",
-                            json!({"item":{"playlistid":id,"position":n}}),
+                            json!({"item":{"playlistid":id,"position":place}}),
                         ),
                     ));
                 }
@@ -190,13 +229,17 @@ impl Remote {
             cx.toast("Nothing playing");
             return;
         };
+        // From a little before what plays now.
+        let position = self.client.state.player.as_ref().and_then(|p| p.position);
+        let start = position.unwrap_or(0).saturating_sub(20);
         if self
             .client
-            .command(Call::Pick(what), what.request(player), cx)
+            .command(Call::Pick(what), what.request(player, start), cx)
         {
             self.client.state.picker = Some(Picker {
                 what,
                 player,
+                start,
                 rows: None,
                 current: None,
                 list: List::new(),
@@ -218,7 +261,10 @@ impl Remote {
         };
         let sent = match picker.what {
             // An add-on may take its time to find the stream.
-            What::Queue => self.client.launch(Call::OpenFile, request, cx),
+            What::Queue => {
+                self.history.settle();
+                self.client.launch(Call::OpenFile, request, cx)
+            }
             What::Subtitles => self
                 .client
                 .command(Call::Press(KeyAction::Subtitle), request, cx),
@@ -317,6 +363,28 @@ pub fn added(ok: bool, cx: &mut Cx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_labels_never_show_an_address() {
+        for (label, file, want) in [
+            (
+                "play?id=5&token=abc",
+                "plugin://demo/play?id=5&token=abc",
+                "",
+            ),
+            ("play?t=a b", "plugin://demo/play?t=a%20b", ""),
+            (
+                "list.m3u8?key=1",
+                "https://example.invalid/list.m3u8?key=1",
+                "",
+            ),
+            ("Leto.mkv", "smb://nas/filmy/Leto.mkv", "Leto.mkv"),
+            ("JOJ | [B]Film[/B]", "plugin://demo/?id=5", "JOJ | Film"),
+            ("Čo? Áno & nie", "/media/7.mp4", "Čo? Áno & nie"),
+        ] {
+            assert_eq!(shown(&json!(label), file), want);
+        }
+    }
 
     #[test]
     fn track_labels_name_what_kodi_knows() {

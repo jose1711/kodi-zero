@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.11.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.11.1_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -92,8 +92,9 @@ Sony, 36 kHz for RC5 and RC6 and 38 kHz for all others.
 from this app, newest first. F opens one again and T filters.
 
 **K** works like the last-channel button of a TV remote. It opens the item
-before the current one, and pressed again it comes back. With nothing
-playing it opens the latest item. What you start with another remote or
+before the current one, and pressed again it comes back. When nothing or
+something started elsewhere is playing, it opens the latest item. A launch
+that Kodi refuses does not change the order. What you start with another remote or
 change with R/X in full-screen TV is not in the list.
 
 The list is kept per Kodi in `settings.recent.json` beside the settings.
@@ -116,7 +117,8 @@ plain number of minutes work in both. A space or a dot can replace the colon.
 Press **Q** on a video or song in an add-on, in favourites or in the recent
 list to play it after everything already queued. **Shift+Q** shows the queue
 and F plays the chosen item at once. Kodi goes on by itself when an item
-ends. A live stream does not end, so pick the next item from the queue.
+ends. The list shows up to 100 items, starting 20 before the current one.
+A live stream does not end, so pick the next item from the queue.
 Opening anything the usual way clears the queue in Kodi.
 
 ## TV, power and sleep timer
@@ -133,8 +135,10 @@ running when Kodi Zero closes. Setting a new timer replaces both alarms.
 Cancel timer clears both.
 **When this ends** sets the alarms to 20 seconds after the end of the current
 video. While the app is in front it moves them after a pause or a seek and
-cancels them when you stop the video or open another. In the background it
-cannot, so a pause made with another remote then cuts the end off. Each action uses two separate UDP packets, so
+cancels them when you stop the video, open another or switch Kodi. In the
+background it cannot, so a pause made with another remote then cuts the end
+off. The timer is refused while the app cannot yet tell a live stream from
+a video near its end. Each action uses two separate UDP packets, so
 delivery of both cannot be guaranteed.
 
 Suspend, shutdown and reboot require confirmation. Only actions supported
@@ -229,8 +233,9 @@ allows. Live radio shows the station without a clock or progress bar.
 Audio with no reported duration is treated as live.
 A channel started from an add-on looks like a plain video to Kodi. Its
 length is only the buffer of the stream and keeps growing. The remote
-recognises that within about 15 seconds and shows **Live TV** without a
-clock or progress bar.
+recognises that from the second growth, usually within 25 seconds, and shows
+**Live TV** without a clock or progress bar. Until then the clock stays
+hidden near the end of the buffer.
 
 ## Kodi log
 
@@ -257,7 +262,7 @@ Press **0** or choose **8 → Favourites**. After **T**, type words
 from a title in any order. Case and Slovak accents are ignored.
 F plays a file or opens a folder and Z returns.
 The list refreshes on each visit and stays in memory until you switch Kodi.
-The maximum JSON reply is 1 MiB. A plug-in favourite can still launch via
+The maximum JSON reply is 1 MiB. A plug-in item can still launch via
 TCP if the HTTP connection could not be established. Once connected, even
 a missing reply or an HTTP error never triggers a second launch.
 
@@ -323,9 +328,12 @@ same in both views.
 | W / P | Switch Kodi / manage connections and seek step |
 | 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
 | 7 held for 0.7 s | Stop |
-| 8 | App menu, including subtitle search, subtitles off, Kodi log, volume, mute, TV controls and the app version |
+| 8 | App menu (**Kodi home** is on the TV, **Home** near the end leaves to the device), including subtitle search, subtitles off, Kodi log, volume, mute, TV controls and the app version |
 | 9 | TV or radio by number or name, Tab switches lists |
 | Fn+H / hold Esc for 3 seconds | Help / close |
+
+After 35 seconds without a key the device turns its screen off and pauses the
+app. The first key only wakes it. An open menu then still shows the same row.
 
 The four remote shortcuts appear when Kodi is online. **4** sends the
 same Back command as Backspace. Esc still handles local navigation.
@@ -371,5 +379,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.11.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.11.1_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

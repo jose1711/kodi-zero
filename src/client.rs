@@ -176,9 +176,11 @@ impl Session {
                             self.expected_disconnect = 0;
                             cx.toast_tone(Tone::Warning, "Kodi rejected power request");
                         } else if call == Call::OpenFile {
+                            state.refused = true;
                             cx.toast_tone(Tone::Warning, "Cannot open item. Check add-on");
                             cx.redraw();
                         } else if call == Call::Launch {
+                            state.refused = true;
                             cx.toast_tone(Tone::Warning, "Cannot open favourite. Check add-on");
                             cx.redraw();
                         } else if call == Call::Favourites {
@@ -245,7 +247,10 @@ impl Session {
                                     p.fanart.clear();
                                     p.restart();
                                     cx.redraw();
-                                    let ended = v["params"]["data"]["end"] == true;
+                                    // Kodi may go on with the queue
+                                    // without announcing a stop.
+                                    let ended =
+                                        m == "Player.OnPlay" || v["params"]["data"]["end"] == true;
                                     if let Some(sleep) = state.sleep.take() {
                                         sleep.changed(ended, cx);
                                     }
@@ -358,8 +363,10 @@ impl Session {
             Call::Players => {
                 let player = active(v);
                 if player.is_none() {
-                    // It ended while the app was away.
-                    state.sleep = None;
+                    // It ended or was stopped while the app was away.
+                    if let Some(sleep) = state.sleep.take() {
+                        sleep.changed(true, cx);
+                    }
                 }
                 if state.player.as_ref().map(|p| (p.id, p.kind)) != player {
                     state.player = player.map(|(id, kind)| Playback::new(id, kind));
@@ -396,6 +403,13 @@ impl Session {
                         if media != p.media {
                             p.restart();
                         }
+                        p.sources = ["mediapath", "file"]
+                            .iter()
+                            .filter_map(|key| v["item"][key].as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        p.channel_id = v["item"]["id"].as_u64().filter(|_| channel);
                         p.logos = logos;
                         p.fanart = fanart;
                         p.art = art;
@@ -575,7 +589,10 @@ impl Client {
         self.state.channels.clear();
         self.state.browser = Default::default();
         self.state.queued.clear();
-        self.state.sleep = None;
+        // Nothing would move the alarm of a Kodi that is out of sight.
+        if let Some(sleep) = self.state.sleep.take() {
+            sleep.changed(false, cx);
+        }
         self.failures = 0;
         self.start(cfg, cx);
     }
@@ -864,8 +881,14 @@ impl Client {
                     }
                     schedule(&mut self.refresh, cx);
                 }
-                Ok(_) => cx.toast_tone(Tone::Warning, "Cannot open channel"),
-                Err(e) => cx.toast_tone(Tone::Warning, e.message()),
+                Ok(_) => {
+                    self.state.refused = true;
+                    cx.toast_tone(Tone::Warning, "Cannot open channel");
+                }
+                Err(e) => {
+                    self.state.refused = e == http::Error::NoConnection;
+                    cx.toast_tone(Tone::Warning, e.message());
+                }
             }
             return;
         }
@@ -883,7 +906,10 @@ impl Client {
                 self.command(Call::Launch, req, cx);
             }
             (Err(e), _) => cx.toast_tone(Tone::Warning, e.message()),
-            (Ok(Value::Null), _) => cx.toast_tone(Tone::Warning, "Cannot open item. Check add-on"),
+            (Ok(Value::Null), _) => {
+                self.state.refused = true;
+                cx.toast_tone(Tone::Warning, "Cannot open item. Check add-on");
+            }
             (Ok(_), _) => schedule(&mut self.refresh, cx),
         }
     }

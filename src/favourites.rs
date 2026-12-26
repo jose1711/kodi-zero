@@ -211,6 +211,25 @@ impl Entry {
         self.target == other.target
     }
 
+    /// Whether this is what plays. Also true when that cannot be told.
+    pub fn plays(&self, p: &crate::state::Playback) -> bool {
+        match &self.target {
+            Target::Channel { id, .. } => match p.channel_id {
+                Some(playing) => playing == u64::from(*id),
+                None => p.sources.is_empty(),
+            },
+            Target::File(path) => {
+                // An add-on's item may be known only by its final stream.
+                let resolved = |s: &String| s.starts_with("http");
+                !p.channel
+                    && (p.sources.is_empty()
+                        || p.sources.contains(path)
+                        || path.starts_with("plugin://") && p.sources.iter().all(resolved))
+            }
+            _ => false,
+        }
+    }
+
     pub fn path(&self) -> Option<&str> {
         match &self.target {
             Target::File(path) => Some(path),

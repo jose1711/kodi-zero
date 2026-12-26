@@ -54,7 +54,7 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (SubOff, "", "Subtitles off"),
     (Download, "", "Find subtitles"),
     (Channels, "9", "Channels"),
-    (Home, "h", "Home"),
+    (Home, "h", "Kodi home"),
     (Context, "c", "Context menu"),
     (Info, "i", "Info"),
     (Osd, "o", "Video controls"),
@@ -469,6 +469,9 @@ impl Page for Remote {
         let online = self.client.state.online;
         let was_editing = self.editing();
         self.client.ready(w, cx);
+        if std::mem::take(&mut self.client.state.refused) {
+            self.history.undo();
+        }
         if !online && self.client.state.online {
             self.learn_mac(cx);
             if matches!(self.panel, Panel::Channels) {

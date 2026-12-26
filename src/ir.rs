@@ -126,9 +126,37 @@ fn signal(f: &[u32]) -> (u32, Frame) {
         let gap = 45_000u32.saturating_sub(f.iter().sum()).max(10_000);
         return (40_000, [f, &[gap], f, &[gap], f].concat());
     }
-    let rc5 = (600..=2100).contains(&f[0]) && f.iter().all(|&n| n < 2200);
-    let rc6 = (2000..=2900).contains(&f[0]);
-    (if rc5 || rc6 { 36_000 } else { 38_000 }, f.to_vec())
+    let philips = half_bit(f).is_some();
+    (if philips { 36_000 } else { 38_000 }, f.to_vec())
+}
+
+/// Length of half a bit in RC5 and RC6, the protocols with a toggle bit.
+fn half_bit(f: &[u32]) -> Option<u32> {
+    if (600..=2100).contains(&f[0]) && f.iter().all(|&n| n < 2200) {
+        Some(889)
+    } else if (2000..=2900).contains(&f[0]) && f[1] >= 720 {
+        Some(444)
+    } else {
+        None
+    }
+}
+
+/// Whether two frames of one button differ only in the toggle bit. Another
+/// button differs in at least one more bit.
+fn toggled(a: &[u32], b: &[u32]) -> bool {
+    let (Some(unit), true) = (half_bit(a), half_bit(a) == half_bit(b)) else {
+        return false;
+    };
+    let halves = |f: &[u32]| -> Vec<bool> {
+        f.iter()
+            .enumerate()
+            .flat_map(|(i, n)| vec![i % 2 == 0; ((n + unit / 2) / unit) as usize])
+            .collect()
+    };
+    let (a, b) = (halves(a), halves(b));
+    // The toggle bit of RC6 is twice as long.
+    let limit = if unit == 444 { 4 } else { 2 };
+    a.len() == b.len() && a.iter().zip(&b).filter(|(a, b)| a != b).count() <= limit
 }
 
 #[derive(Debug, PartialEq)]
@@ -211,8 +239,14 @@ impl Learner {
         self.taken = true;
         let step = match self.takes.as_slice() {
             [a] if same(a, &frame) => Step::Done(vec![average(a, &frame)]),
-            [a, b] if same(a, &frame) => Step::Done(vec![average(a, &frame), b.clone()]),
-            // The first press was damaged.
+            [a, b] if same(a, &frame) && toggled(a, b) => {
+                Step::Done(vec![average(a, &frame), b.clone()])
+            }
+            // Without a toggle bit the second press was a slip or damaged.
+            [a, _] if same(a, &frame) && half_bit(a).is_none() => {
+                Step::Done(vec![average(a, &frame)])
+            }
+            // The first press was.
             [_, b] if same(b, &frame) => Step::Done(vec![average(b, &frame)]),
             [_, _] => {
                 self.takes = vec![frame];
@@ -418,10 +452,10 @@ impl Remote {
         let Some(kodi) = next.instances.get_mut(next.active) else {
             return;
         };
-        let taken = BUTTONS
-            .into_iter()
-            .filter(|&b| b != button)
-            .any(|b| kodi.ir.get(b).iter().any(|f| same(f, &frames[0])));
+        let taken = BUTTONS.into_iter().filter(|&b| b != button).any(|b| {
+            let known = kodi.ir.get(b);
+            known.iter().any(|f| frames.iter().any(|new| same(f, new)))
+        });
         if taken {
             if let Some(session) = &mut self.ir.session {
                 session.learner = Learner::new();
@@ -476,7 +510,11 @@ mod tests {
 
     // Biphase as the receiver sees it: equal halves join.
     fn rc5(toggle: bool) -> Frame {
-        let bits = [1, 1, toggle as u8, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        rc5_code(toggle, 0)
+    }
+
+    fn rc5_code(toggle: bool, low: u8) -> Frame {
+        let bits = [1, 1, toggle as u8, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, low];
         let halves: Vec<bool> = bits.iter().flat_map(|&b| [b == 0, b == 1]).collect();
         let mut f: Frame = Vec::new();
         for (i, &on) in halves.iter().enumerate().skip(1) {
@@ -534,6 +572,47 @@ mod tests {
         };
         assert!(frames.len() == 2 && same(&frames[0], &a) && same(&frames[1], &b));
         assert_eq!(signal(&frames[0]).0, 36_000);
+    }
+
+    #[test]
+    fn a_slip_to_another_button_is_not_a_toggle_bit() {
+        // NEC: the two equal presses win.
+        let mut l = Learner::new();
+        for (n, want) in [(5, Some(Step::More)), (9, Some(Step::More))] {
+            assert_eq!(feed(&mut l, 500_000, &nec(n), 0), want);
+        }
+        let last = feed(&mut l, 500_000, &nec(5), 0);
+        assert_eq!(last, Some(Step::Done(vec![nec(5)])));
+        // RC5: volume down between two presses of volume up.
+        let mut l = Learner::new();
+        feed(&mut l, 500_000, &rc5(false), 0);
+        feed(&mut l, 500_000, &rc5_code(true, 1), 0);
+        let last = feed(&mut l, 500_000, &rc5(false), 0);
+        assert_eq!(last, Some(Step::Different));
+        // RC6 has a leader and a toggle bit twice as long.
+        let rc6 = |toggle: bool, code: u32| -> Frame {
+            let mut halves = vec![true; 6];
+            halves.extend([false, false, true, false]);
+            halves.extend([false, true].repeat(3));
+            halves.extend([toggle, toggle, !toggle, !toggle]);
+            for bit in (0..16).rev() {
+                let one = code >> bit & 1 == 1;
+                halves.extend([one, !one]);
+            }
+            let mut f: Frame = Vec::new();
+            for (n, &on) in halves.iter().enumerate() {
+                match f.last_mut() {
+                    Some(last) if halves[n - 1] == on => *last += 444,
+                    _ => f.push(444),
+                }
+            }
+            f.truncate((f.len() - 1) | 1);
+            f
+        };
+        let up = rc6(false, 16);
+        assert!(valid(&up) && half_bit(&up) == Some(444));
+        assert!(toggled(&up, &rc6(true, 16)));
+        assert!(!toggled(&up, &rc6(true, 17)) && !toggled(&up, &rc6(false, 17)));
     }
 
     #[test]

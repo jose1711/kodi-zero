@@ -19,6 +19,8 @@ const LIMIT: usize = 20;
 pub struct History {
     settings: PathBuf,
     kodis: Vec<(String, Vec<Entry>)>,
+    // A list as it was before the last launch.
+    before: Option<(String, Vec<Entry>)>,
 }
 
 fn name(k: &Instance) -> String {
@@ -42,6 +44,7 @@ impl History {
         Self {
             settings: settings.into(),
             kodis,
+            before: None,
         }
     }
 
@@ -60,10 +63,26 @@ impl History {
             self.kodis.push((key, Vec::new()));
             self.kodis.len() - 1
         });
+        self.before = Some(self.kodis[i].clone());
         let items = &mut self.kodis[i].1;
         items.retain(|old| !old.same(&entry));
         items.insert(0, entry);
         items.truncate(LIMIT);
+    }
+
+    /// A launch that is not remembered follows.
+    pub fn settle(&mut self) {
+        self.before = None;
+    }
+
+    /// Kodi refused the launch. Without this K would next reopen what plays.
+    pub fn undo(&mut self) {
+        if let Some((key, items)) = self.before.take() {
+            if let Some(list) = self.kodis.iter_mut().find(|(k, _)| *k == key) {
+                list.1 = items;
+                let _ = self.save();
+            }
+        }
     }
 
     /// Forget every Kodi that is no longer set up.
@@ -108,6 +127,7 @@ impl Remote {
         let Some(k) = self.config.current() else {
             return;
         };
+        self.history.settle();
         // K must never repeat what asks first, such as signing out.
         if entry.confirm(false) {
             return;
@@ -146,8 +166,10 @@ impl Remote {
             .config
             .current()
             .map_or(&[][..], |k| self.history.of(k));
-        let playing = self.client.state.player.is_some();
-        match items.get(usize::from(playing)).cloned() {
+        // Something else may have been started with another remote.
+        let playing = self.client.state.player.as_ref();
+        let first = playing.is_some_and(|p| items.first().is_some_and(|e| e.plays(p)));
+        match items.get(usize::from(first)).cloned() {
             Some(entry) => self.reopen(&entry, cx),
             None => cx.toast("Nothing opened from here before"),
         }

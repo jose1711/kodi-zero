@@ -306,7 +306,7 @@ impl Call {
             ),
             Self::Item(id) => rpc(
                 "Player.GetItem",
-                json!({"playerid":id,"properties":["title","showtitle","season","episode","artist","channel","art","thumbnail","fanart"]}),
+                json!({"playerid":id,"properties":["title","showtitle","season","episode","artist","channel","art","thumbnail","fanart","file","mediapath"]}),
             ),
             Self::Channels(kind) => rpc(
                 "PVR.GetChannels",

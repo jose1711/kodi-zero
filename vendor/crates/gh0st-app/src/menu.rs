@@ -136,6 +136,13 @@ impl Menu {
         }
     }
 
+    /// The app leaves the front: a row that asked for a second press asks
+    /// again.
+    pub fn rest(&mut self) {
+        self.armed = false;
+        self.paging = false;
+    }
+
     fn select_id(&mut self, id: u32) {
         if let Some(r) = self.rows.iter().position(|&i| self.cmds.list[i].id == id) {
             self.sel = r;
