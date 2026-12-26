@@ -13,6 +13,7 @@ pub enum Panel {
     #[default]
     Remote,
     Favourites,
+    Channels,
     Addons,
     Power(List),
     Timer(List),
@@ -272,6 +273,7 @@ impl Remote {
             Panel::Power(_)
             | Panel::Timer(_)
             | Panel::Remote
+            | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
         }
@@ -291,6 +293,10 @@ impl Remote {
                 form.index
                     .min(self.config.instances.len().saturating_sub(1)),
             )),
+            Panel::Channels => {
+                self.client.state.tune = crate::state::Tune::Idle;
+                Panel::Remote
+            }
             Panel::Remote => {
                 self.client.state.input = None;
                 Panel::Remote

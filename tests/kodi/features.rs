@@ -14,7 +14,7 @@ fn sample() -> Value {
     ]})
 }
 
-fn body(ui: &mut Driver) -> Vec<u16> {
+pub(super) fn body(ui: &mut Driver) -> Vec<u16> {
     ui.frame().pixels()[18 * 320..150 * 320].to_vec()
 }
 
@@ -178,7 +178,7 @@ fn subtitle_shortcuts_require_video_and_throttle_delay() {
 
 pub(super) struct Web(pub(super) TcpListener);
 impl Web {
-    fn new() -> (Fake, Hosts, Peer, Self) {
+    pub(super) fn new() -> (Fake, Hosts, Peer, Self) {
         let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         web.set_nonblocking(true).unwrap();
         let (mut f, hosts) =
@@ -238,7 +238,7 @@ impl Web {
         );
         req["params"].clone()
     }
-    fn request(&self, expected: &str) -> TcpStream {
+    pub(super) fn request(&self, expected: &str) -> TcpStream {
         let (header, reader) = self.accept();
         assert!(header.starts_with("GET /image/image%3A%2F%2F"));
         assert!(header.contains(expected));
@@ -255,7 +255,7 @@ pub(super) fn respond(mut stream: TcpStream, bytes: &[u8]) {
     stream.write_all(bytes).unwrap();
 }
 
-fn wait_change(ui: &mut Driver, before: &[u16]) {
+pub(super) fn wait_change(ui: &mut Driver, before: &[u16]) {
     let end = Instant::now() + Duration::from_secs(2);
     while body(ui) == before {
         assert!(Instant::now() < end, "art did not appear");

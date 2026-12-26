@@ -133,6 +133,7 @@ pub struct Playback {
     pub id: u8,
     pub media: Media,
     pub video: bool,
+    pub channel: bool,
     pub art: Vec<String>,
     pub fanart: Vec<String>,
     pub new_item: bool,
@@ -158,6 +159,7 @@ impl Playback {
             id,
             media: Media::default(),
             video: false,
+            channel: false,
             art: vec![],
             fanart: vec![],
             new_item: true,
@@ -239,11 +241,21 @@ impl Input {
     }
 }
 
+#[derive(Default, PartialEq)]
+pub enum Tune {
+    #[default]
+    Idle,
+    Opening,
+    Opened,
+}
+
 #[derive(Default)]
 pub struct State {
     pub system: Vec<crate::power::System>,
     pub confirm: Option<crate::power::System>,
     pub favourites: crate::favourites::Catalogue,
+    pub channels: crate::favourites::Catalogue,
+    pub tune: Tune,
     pub browser: crate::browser::Browser,
     pub online: bool,
     pub volume: Option<u8>,
@@ -256,6 +268,14 @@ pub struct State {
 impl State {
     pub fn playing(&self) -> bool {
         self.player.as_ref().is_some_and(|p| p.speed != 0)
+    }
+
+    pub fn channel(&self) -> bool {
+        self.player.as_ref().is_some_and(|p| p.video && p.channel)
+    }
+
+    pub fn full_channel(&self) -> bool {
+        self.gui.id == Some(crate::protocol::VIDEO_WINDOW) && self.channel()
     }
 
     pub fn player_id(&self) -> Option<u8> {

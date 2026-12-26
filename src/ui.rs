@@ -72,6 +72,18 @@ fn clock(seconds: f64) -> String {
 fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
     let t = *ui.theme();
     let (x, w) = ui.column();
+    if p.video && p.channel {
+        let status = if p.speed == 0 { "Paused" } else { "Live TV" };
+        line(ui, t.f.small_bold, t.m.note_h, t.c.accent, status);
+        if compact {
+            line(ui, t.f.body, t.m.text_h, t.c.muted, &p.media.title);
+        } else {
+            ui.space(t.m.gap);
+            line(ui, t.f.title, t.m.head_h, t.c.fg, &p.media.title);
+            ui.space(t.m.gap);
+        }
+        return;
+    }
     let elapsed = p.elapsed();
     let status = match p.speed {
         0 => "Paused".into(),
@@ -197,6 +209,37 @@ fn beside_preview(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut
         return draw(ui);
     };
     ui.region(Rect::new(r.x, r.y, right - width - r.x, h), draw);
+}
+
+fn channels(app: &Remote, ui: &mut Ui) {
+    let state = &app.client.state;
+    let list = &state.channels;
+    if !state.online {
+        ui.heading("Offline");
+        ui.note("Waiting for Kodi");
+    } else if state.tune == crate::state::Tune::Opening {
+        ui.heading("Opening channel…");
+        ui.note("Esc to return to the remote");
+    } else if list.failed {
+        ui.heading("Channels unavailable");
+        ui.note("Check Kodi PVR and HTTP control");
+    } else if list.empty() && list.loading {
+        ui.heading("Loading channels…");
+        ui.note("Type now. Press Enter when listed.");
+    } else if list.empty() {
+        ui.heading("No TV channels");
+        ui.note("Check PVR in Kodi");
+    } else if list.selected().is_none() {
+        ui.heading("No matching channel");
+        ui.note("Try another number or name");
+    } else {
+        if app.config.instances.len() > 1 {
+            ui.note("Channels");
+            ui.region(ui.rest(), |ui| catalogue(app, ui, list, None));
+        } else {
+            catalogue(app, ui, list, None);
+        }
+    }
 }
 
 fn favourites(app: &Remote, ui: &mut Ui) {
@@ -325,6 +368,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         Panel::Power(list) | Panel::Timer(list) => return app.draw_power(list, ui),
         Panel::Addons if state.input.is_none() => return addons(app, ui),
         Panel::Favourites => return favourites(app, ui),
+        Panel::Channels => return channels(app, ui),
         Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
         Panel::Switch(list) => {
             let rows: Vec<_> = cfg
@@ -424,6 +468,12 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     beside_preview(app, ui, hints_h, |ui| {
         if let Some(player) = media {
             playing(player, ui, false);
+            if state.full_channel() {
+                ui.keys(&[KeyHint::new(
+                    if cfg.classic { "r x" } else { "f x" },
+                    "channel +/-",
+                )]);
+            }
         } else {
             let gui = &state.gui;
             let window = if gui.window.is_empty() {
@@ -479,5 +529,6 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         KeyHint::new("v b", volume.as_deref().unwrap_or("volume")),
         KeyHint::new("m", if state.muted { "MUTED" } else { "mute" }),
         KeyHint::new("1", "TV"),
+        KeyHint::new("9", "CH"),
     ]);
 }

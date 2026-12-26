@@ -77,6 +77,7 @@ pub enum KeyAction {
     Settings,
     Switch,
     Browse,
+    Channels,
     Addons,
     Youtube,
     Earlier,
@@ -106,6 +107,8 @@ pub enum Call {
     Check(crate::power::Event, crate::power::Check),
     System,
     Favourites,
+    Channels,
+    Tune,
     Launch,
     OpenFile,
     Addons,
@@ -125,6 +128,7 @@ pub fn route(
     window: Option<i64>,
     player: Option<u8>,
     step: i32,
+    channel: bool,
 ) -> Option<Value> {
     use KeyAction::*;
     let full = window == Some(VIDEO_WINDOW);
@@ -137,6 +141,14 @@ pub fn route(
     let input = match action {
         Left if full => return seek(-step),
         Right if full => return seek(step),
+        Up | Down if full && channel => {
+            let action = if action == Up {
+                "channelup"
+            } else {
+                "channeldown"
+            };
+            return Some(rpc("Input.ExecuteAction", json!({"action":action})));
+        }
         Up | Down if full => {
             let jump = if action == Up {
                 "bigforward"
@@ -207,9 +219,8 @@ pub fn route(
                 json!({"window":"subtitlesearch"}),
             ))
         }
-        Layout | Power | TvOn | Wake | Text | Settings | Switch | Browse | Addons | Youtube => {
-            return None
-        }
+        Layout | Power | TvOn | Wake | Text | Settings | Switch | Browse | Channels | Addons
+        | Youtube => return None,
     };
     Some(rpc(input, json!({})))
 }
@@ -228,7 +239,7 @@ impl Call {
     }
 
     pub fn launch(self) -> bool {
-        matches!(self, Self::Launch | Self::OpenFile)
+        matches!(self, Self::Launch | Self::OpenFile | Self::Tune)
     }
 
     pub fn query(self) -> Value {
@@ -259,6 +270,10 @@ impl Call {
                 "Player.GetItem",
                 json!({"playerid":id,"properties":["title","showtitle","season","episode","artist","channel","art","thumbnail","fanart"]}),
             ),
+            Self::Channels => rpc(
+                "PVR.GetChannels",
+                json!({"channelgroupid":"alltv","properties":["channelnumber","subchannelnumber","thumbnail","hidden"]}),
+            ),
             Self::Favourites => rpc(
                 "Favourites.GetFavourites",
                 json!({"properties":["window","path","thumbnail","windowparameter"]}),
@@ -268,6 +283,7 @@ impl Call {
                 json!({"type":"xbmc.addon.video","properties":["name","enabled","thumbnail"]}),
             ),
             Self::System
+            | Self::Tune
             | Self::Launch
             | Self::OpenFile
             | Self::Directory
@@ -319,9 +335,12 @@ mod tests {
             (Select, "Input.Select", Value::Null),
         ] {
             for id in [None, Some(12901), Some(10000)] {
-                assert_eq!(route(key, id, Some(1), 15).unwrap()["method"], method);
+                assert_eq!(
+                    route(key, id, Some(1), 15, false).unwrap()["method"],
+                    method
+                );
             }
-            let v = route(key, Some(12005), Some(1), 15).unwrap();
+            let v = route(key, Some(12005), Some(1), 15, false).unwrap();
             assert_eq!(
                 v["method"],
                 if key == Select {
@@ -332,6 +351,6 @@ mod tests {
             );
             assert_eq!(v["params"]["value"], value);
         }
-        assert!(route(Forward, None, None, 10).is_none());
+        assert!(route(Forward, None, None, 10, false).is_none());
     }
 }

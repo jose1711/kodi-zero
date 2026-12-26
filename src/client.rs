@@ -2,7 +2,7 @@ use crate::config::{Config, Instance};
 use crate::http;
 use crate::power::{Check, Event, System};
 use crate::protocol::{route, rpc, send_text, Call, Frames, KeyAction};
-use crate::state::{active, Gui, Input, Media, Playback, State};
+use crate::state::{active, Gui, Input, Media, Playback, State, Tune};
 use gh0st_app::{Cx, Timer, Tone, Watch};
 use serde_json::Value;
 use std::io::{self, ErrorKind, Read, Write};
@@ -288,7 +288,7 @@ impl Session {
                     }
                 }
             }
-            Call::Subscribe | Call::Directory | Call::Addons => {}
+            Call::Subscribe | Call::Directory | Call::Addons | Call::Channels | Call::Tune => {}
             Call::Favourites => {
                 state.favourites.update(v);
                 cx.redraw();
@@ -337,7 +337,13 @@ impl Session {
                     let media = Media::from(&v["item"]);
                     let art = crate::art::covers(&v["item"]);
                     let fanart = crate::art::backgrounds(&v["item"]);
-                    if media != p.media || art != p.art || fanart != p.fanart {
+                    let channel = v["item"]["type"] == "channel";
+                    if media != p.media
+                        || art != p.art
+                        || fanart != p.fanart
+                        || p.channel != channel
+                    {
+                        p.channel = channel;
                         p.new_item |= media != p.media;
                         p.fanart = fanart;
                         p.art = art;
@@ -467,6 +473,8 @@ impl Client {
         if let Some(i) = &mut input {
             i.requested = false;
         }
+        let mut channels = std::mem::take(&mut self.state.channels);
+        channels.loading = false;
         let mut favourites = std::mem::take(&mut self.state.favourites);
         favourites.loading = false;
         let mut browser = std::mem::take(&mut self.state.browser);
@@ -476,6 +484,7 @@ impl Client {
         self.state = State {
             browser,
             favourites,
+            channels,
             input,
             ..State::default()
         };
@@ -486,6 +495,7 @@ impl Client {
         self.last_ip = None;
         self.state.input = None;
         self.state.favourites = Default::default();
+        self.state.channels = Default::default();
         self.state.browser = Default::default();
         self.failures = 0;
         self.start(cfg, cx);
@@ -631,7 +641,13 @@ impl Client {
             cx.toast("Play a video first");
             return;
         }
-        if let Some(request) = route(key, self.state.gui.id, self.state.player_id(), step) {
+        if let Some(request) = route(
+            key,
+            self.state.gui.id,
+            self.state.player_id(),
+            step,
+            self.state.channel(),
+        ) {
             self.command(Call::Press(key), request, cx);
         } else {
             cx.toast("Nothing playing");
@@ -651,8 +667,18 @@ impl Client {
         }
     }
 
+    pub fn load_channels(&mut self, cx: &mut Cx) {
+        if self.state.online && !self.state.channels.loading {
+            let call = Call::Channels;
+            let started = self.post(call, call.query(), cx);
+            self.state.channels.loading = started;
+            self.state.channels.failed = !started;
+        }
+    }
+
     pub fn http_port_changed(&mut self, port: u16, cx: &mut Cx) {
         self.http.clear(cx);
+        self.state.channels.loading = false;
         self.user_action();
         self.http_port = port;
     }
@@ -682,6 +708,32 @@ impl Client {
     }
 
     fn http_reply(&mut self, reply: http::Reply, cx: &mut Cx) {
+        if reply.call == Call::Channels {
+            match reply.result {
+                Ok(v) => self.state.channels.update_channels(&v),
+                Err(e) => {
+                    self.state.channels.update_channels(&Value::Null);
+                    cx.toast_tone(Tone::Warning, e.message());
+                }
+            }
+            return;
+        }
+        if reply.call == Call::Tune {
+            // Esc detaches the panel. A late reply must not close a new one.
+            let waiting = self.state.tune == Tune::Opening;
+            self.state.tune = Tune::Idle;
+            match reply.result {
+                Ok(v) if v == "OK" => {
+                    if waiting {
+                        self.state.tune = Tune::Opened;
+                    }
+                    schedule(&mut self.refresh, cx);
+                }
+                Ok(_) => cx.toast_tone(Tone::Warning, "Cannot open TV channel"),
+                Err(e) => cx.toast_tone(Tone::Warning, e.message()),
+            }
+            return;
+        }
         if reply.call == Call::Directory {
             match reply.result {
                 Ok(v) => {
@@ -751,9 +803,10 @@ impl Client {
             });
             return false;
         }
-        if request["params"]["item"]["file"]
-            .as_str()
-            .is_some_and(|path| path.starts_with("plugin://"))
+        if call == Call::Tune
+            || request["params"]["item"]["file"]
+                .as_str()
+                .is_some_and(|path| path.starts_with("plugin://"))
         {
             self.post(call, request, cx)
         } else {

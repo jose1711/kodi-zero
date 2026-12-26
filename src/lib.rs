@@ -40,6 +40,7 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Browse, "r", "Favourites"),
     (SubOff, "d", "Subtitles off"),
     (Download, "g", "Find subtitles"),
+    (Channels, "9", "Channels"),
     (Home, "h", "Home"),
     (Context, "k", "Context menu"),
     (Info, "i", "Info"),
@@ -123,6 +124,10 @@ impl Remote {
                 .visible()
                 .and_then(|list| list.selected())
                 .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
+            Panel::Channels if state.online && !state.channels.failed => state
+                .channels
+                .selected()
+                .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
             Panel::Favourites => state
                 .favourites
                 .selected()
@@ -166,7 +171,7 @@ impl Remote {
     fn editing(&self) -> bool {
         matches!(
             self.panel,
-            Panel::Addons | Panel::Edit(_) | Panel::Favourites
+            Panel::Addons | Panel::Edit(_) | Panel::Favourites | Panel::Channels
         ) || (matches!(self.panel, Panel::Remote) && self.client.state.input.is_some())
     }
 
@@ -193,6 +198,8 @@ impl Page for Remote {
             "TV and power"
         } else if matches!(self.panel, Panel::Timer(_)) {
             "Sleep timer"
+        } else if matches!(self.panel, Panel::Channels) {
+            "Channels"
         } else if matches!(self.panel, Panel::Favourites) {
             "Favourites"
         } else if !matches!(self.panel, Panel::Remote) {
@@ -210,9 +217,9 @@ impl Page for Remote {
 
     fn about(&self) -> &str {
         if self.config.classic {
-            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. 1 opens TV and power. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP."
+            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. 1 opens TV and power. 9 opens TV channels via HTTP. Type a number or name and press Enter. In full-screen TV, up/down change channels once per press. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP."
         } else {
-            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. 9 opens TV channels via HTTP. Type a number or name and press Enter. In full-screen TV, up/down change channels once per press. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
         }
     }
 
@@ -271,6 +278,9 @@ impl Page for Remote {
         self.client.ready(w, cx);
         if !online && self.client.state.online {
             self.learn_mac(cx);
+            if matches!(self.panel, Panel::Channels) {
+                self.client.load_channels(cx);
+            }
             if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
                 self.client.capabilities(cx);
             }
@@ -282,14 +292,16 @@ impl Page for Remote {
         {
             self.client.load_favourites(cx);
         }
-        self.update_art(cx);
-        if was_editing && !self.editing() {
+        if self.client.state.tune == state::Tune::Opened {
+            self.close_panel(cx);
+        } else if was_editing && !self.editing() {
             self.guard(cx);
         } else if self.editing() {
             if let Some(t) = self.typing_guard.take() {
                 cx.cancel(t);
             }
         }
+        self.update_art(cx);
     }
 
     fn timer(&mut self, t: Timer, cx: &mut Cx) {
@@ -356,7 +368,11 @@ impl Page for Remote {
             }
             return bars.hints([("Esc", "back")]);
         }
-        if matches!(self.panel, Panel::Favourites) {
+        if matches!(self.panel, Panel::Channels) {
+            Bars::top()
+                .no_menu()
+                .search(&self.client.state.channels.search)
+        } else if matches!(self.panel, Panel::Favourites) {
             Bars::top()
                 .no_menu()
                 .search(&self.client.state.favourites.search)
@@ -413,17 +429,26 @@ impl Page for Remote {
             } else {
                 (spec, label)
             };
-            if key == Home {
+            if key == Channels {
                 c.add(Command::toggle(FANART, "Fanart background", self.config.fanart).closes());
             }
+            let channel_key = self.client.state.full_channel() && matches!(key, Up | Down);
+            let label = if channel_key {
+                if key == Up {
+                    "Channel up"
+                } else {
+                    "Channel down"
+                }
+            } else {
+                label
+            };
             let mut cmd = Command::action(key as u32, label).keys(spec);
-            if key.repeats() {
+            if key.repeats() && !channel_key {
                 cmd = cmd.repeats();
             }
             c.add(match key {
-                Text | Power | Settings | Switch | Browse | Download | Addons | Youtube => {
-                    cmd.opens()
-                }
+                Text | Power | Settings | Switch | Browse | Download | Addons | Youtube
+                | Channels => cmd.opens(),
                 Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later => {
                     cmd
                 }
@@ -464,6 +489,11 @@ impl Page for Remote {
             Wake => self.wake(cx),
             Addons => self.addons(None, cx),
             Youtube => self.youtube(cx),
+            Channels => {
+                self.panel = Panel::Channels;
+                self.client.state.channels.open();
+                self.client.load_channels(cx);
+            }
             Browse => {
                 self.panel = Panel::Favourites;
                 self.client.state.favourites.open();
@@ -500,6 +530,18 @@ impl Page for Remote {
             self.power_key(key, cx);
         } else if matches!(self.panel, Panel::Addons) {
             self.browser_key(key, cx);
+        } else if matches!(self.panel, Panel::Channels) {
+            if self.client.state.tune == state::Tune::Opening {
+                return;
+            }
+            let list = &mut self.client.state.channels;
+            if list.channel_key(key) && self.client.state.online && !list.failed {
+                let Some(entry) = list.selected() else { return };
+                let request = entry.request();
+                if self.client.launch(protocol::Call::Tune, request, cx) {
+                    self.client.state.tune = state::Tune::Opening;
+                }
+            }
         } else if matches!(self.panel, Panel::Favourites) {
             let fav = &mut self.client.state.favourites;
             if fav.key(key) {

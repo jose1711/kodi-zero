@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.7.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.8.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -115,6 +115,26 @@ does not identify the source of a keyboard notification. After Esc the
 remote dismisses one late prompt only while that folder is still pending
 and no other command has intervened.
 
+## TV channels
+
+Press **9** or choose **8 → Channels** in either remote layout. Type a
+channel number and press **Enter**. For example, **9 → 2 → 4 → Enter**
+tunes channel 24. Exact matches come first, followed by numbers starting
+with those digits. If the exact number is missing, use the arrows to pick
+a suggestion. Type a name instead to filter without accents or case
+(`ct24` finds `ČT24`). Use **Fn+F/X** to move, **Fn+Z/C** to page and
+**Esc** to go back.
+
+You can type while the list loads. Press Enter when the channel is visible.
+An early Enter without a selection is ignored. The list refreshes on each
+visit and stays in memory until you switch Kodi. Listing and tuning require
+Kodi HTTP control and a configured PVR client. Only visible TV channels
+are listed.
+
+On a full-screen Kodi TV channel, **Up/Down** change channels once per
+press (**F/X** in standard, **R/X** in classic). Live streams from add-ons
+keep their usual seek controls. Arrows navigate when an overlay is open.
+
 ## Favourites and artwork
 
 Press **R** or choose **8 → Favourites** in the classic layout. Type words
@@ -159,8 +179,9 @@ Its keys follow the physical keyboard.
 | **Z** Back | **X** ↓ | **C** Context menu |
 
 Hold a direction to repeat. In full-screen video D/G seek by the configured
-step, R/X jump forward or back, and F opens the controls. Use **menu 8**
-for Favourites, Subtitles off and Find subtitles. Fn arrows, Enter,
+step and F opens the controls. R/X jump forward or back, or change channels
+once per press on TV. Use **menu 8** for Favourites, Subtitles off and
+Find subtitles. Fn arrows, Enter,
 Backspace, K and all other shortcuts still work.
 
 ## Standard keys
@@ -184,6 +205,7 @@ Backspace, K and all other shortcuts still work.
 | W / P | Switch Kodi / manage connections and seek step |
 | 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
 | 8 | App menu, including volume, mute and TV controls |
+| 9 | TV channels by number or name |
 | Fn+H / hold Esc for 3 seconds | Help / close |
 
 The four remote shortcuts appear when Kodi is online. **4** sends the
@@ -196,9 +218,10 @@ volume. **MUTED** means sound is off even if the level is above zero.
 The app reads the level and mute state once per connection, then follows
 Kodi notifications, including changes from other remotes.
 
-In full-screen video, Z/C seek by the configured step, F/X jump forward
-or back by Kodi's big step, and Enter opens the controls. Arrows navigate
-again in dialogs and overlays. Hold arrows, J/L, V/B or Y/U to repeat.
+In full-screen video, Z/C seek by the configured step. F/X change channels
+on TV or jump by Kodi's big step in other videos. Enter opens the controls.
+Arrows navigate again in dialogs and overlays. Hold arrows, J/L, V/B or
+Y/U to repeat. Channel changes never repeat.
 Choose a download in Kodi’s subtitle search using the arrows and Enter.
 A Kodi subtitle service add-on must be configured for downloads.
 
@@ -226,5 +249,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.7.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.8.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.
