@@ -63,7 +63,7 @@ fn tab_cycles_kinds_and_keeps_text_and_selection_across_a_folder() {
     screen(&mut f.ui, "addons-video");
     page(f.ui.keys("tab"), 1);
 
-    assert_eq!(page(f.ui.keys("type kino"), 0), 2);
+    assert_eq!(page(f.ui.keys("t\ntype kino\nenter"), 0), 2);
     assert_eq!(page(f.ui.keys("tab"), 0), 1);
     let root = frame(&mut f.ui);
     p.quiet();
@@ -96,13 +96,13 @@ fn tab_cycles_kinds_and_keeps_text_and_selection_across_a_folder() {
 #[test]
 fn tab_while_loading_applies_with_the_text_and_sends_nothing() {
     let (mut f, mut p, web) = start();
-    f.ui.keys("e\ntab\ntype sp");
+    f.ui.keys("e\ntab\nt\ntype sp");
     assert_eq!(f.ui.title(), "Add-ons");
     screen(&mut f.ui, "addons-loading-music");
     load(&mut f, &mut p, video(), music());
     assert_eq!(page(&mut f.ui, 0), 1);
     p.quiet();
-    f.ui.keys("enter\ntab\ntab");
+    f.ui.keys("enter\nenter\ntab\ntab");
     let (req, stream) = web.post(DIR);
     assert_eq!(req["params"]["directory"], "plugin://plugin.audio.news/");
     respond(
@@ -124,7 +124,7 @@ fn empty_kind_says_so_and_tab_leads_back() {
     f.ui.keys("tab");
     assert!(no_rows(&mut f.ui));
     screen(&mut f.ui, "addons-no-music");
-    f.ui.keys("enter\ntab\ntype xyz");
+    f.ui.keys("enter\ntab\nt\ntype xyz");
     assert!(no_rows(&mut f.ui));
     screen(&mut f.ui, "addons-video-no-match");
     f.ui.keys("backspace\nbackspace\nbackspace\ntab");

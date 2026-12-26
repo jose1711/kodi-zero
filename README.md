@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.8.4_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.9.0_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -23,17 +23,40 @@ automatically. While offline, only Wake on LAN sends a command.
 The remote reconnects after about 10 seconds of silence while waiting for
 a TCP reply. HTTP requests have separate time limits.
 
+## One set of keys
+
+The same letters work on the remote, in every list, in menu 8, in the Kodi
+log and in confirmations. Their places on the keyboard form a cross.
+
+| Left | Centre | Right |
+| --- | --- | --- |
+| | **R** ↑ | |
+| **D** ← | **F** OK | **G** → |
+| **Z** Back | **X** ↓ | **C** Context menu |
+
+Hold a direction to repeat. In lists D and G move by a page. Enter and
+Backspace also work on the remote, Enter and Esc in lists.
+
+Letters type only in text fields and in a list's filter. In add-ons,
+folders, favourites and channels press **T** to start the filter. **Enter**
+ends typing and keeps the filter, so the letters move again. **Esc** while
+typing clears it. Digits go to the filter at once, without T. The bottom
+line shows the current filter next to T.
+
+The arrows printed on the keys (Fn+F/X/Z/C) still work as arrows. Fn does
+not combine with the cross: Fn+D is the volume of the device itself.
+
 ## Multiple Kodi instances
 
-Press **P** to manage up to 12 connections. Use F/X or the arrows to select
-one. Enter edits it, A or 5 adds one, S or 6 changes the shared seek step,
-and D or 7 asks before deleting. Tab moves between host, TCP port,
+Press **P** to manage up to 12 connections. Use R/X to select
+one. F edits it, A or 5 adds one, S or 6 changes the shared seek step,
+and 7 asks before deleting. Tab moves between host, TCP port,
 optional name, HTTP port and optional wake MAC. Enter saves and Esc goes
 back. Names can include spaces and accents
 (up to 64 characters). A blank name shows the host.
 
 Press **W** to switch, even offline. With two connections it toggles them.
-With three or more, choose with F/X and Enter. The check marks the current
+With three or more, choose with R/X and F. The check marks the current
 Kodi. Its name appears in the top bar when several connections are saved.
 Switching discards the old draft, pending requests and held keys. While
 editing a remote text draft, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
@@ -69,16 +92,11 @@ It may work from suspend only.
 
 ## Paging through lists
 
-Press **Fn+Z** or **Left** to move up one page, **Fn+C** or **Right** to
-move down. Hold to repeat. Each step moves by the number of visible rows
-and stops at the first or last item. This works in add-ons, folders,
-YouTube results, favourites, Kodi management and switching, the TV panel,
-the sleep timer and menu 8.
-
-In lists without a filter, **Z** and **C** also page. In a filter they
-type letters. Typing and Backspace edit the end of the filter. Left and
-Right still move the cursor in settings, Kodi text and the YouTube search
-box. The remote keeps its normal navigation and seek commands.
+Press **D** to move up one page and **G** to move down. Hold to repeat.
+Each step moves by the number of visible rows and stops at the first or
+last item. This works in add-ons, folders, YouTube results, favourites,
+channels, Kodi management and switching, the TV panel, the sleep timer and
+menu 8. Typing and Backspace edit the end of the filter.
 
 ## Add-ons and YouTube
 
@@ -91,26 +109,26 @@ Press **E** or **5** to browse enabled video and music plug-ins in one
 alphabetical list. A musical note marks music plug-ins. **Tab** narrows the
 root to Music, then Video, then back to All, together with the typed text.
 The line below the list shows the current kind. The app remembers it until
-you quit or switch Kodi. Tab does nothing inside a folder. Type to filter the
-current list, use Fn+F/X or Up/Down to move, and press Enter to open a
-folder or start playback. Esc restores the parent
-list with its filter and selection. At the root, Esc returns to the remote.
+you quit or switch Kodi. Tab does nothing inside a folder. Press T to filter
+the current list, R/X to move and F to open a folder or start playback.
+Z restores the parent
+list with its filter and selection. At the root, Z returns to the remote.
 After playback starts, E resumes where you left off. Switching Kodi clears
 the history. It holds up to 12 levels and about 4 MiB of list data.
 Long selected titles wrap beside the list, below the preview when present.
 
 Press **Q** on the remote to search YouTube. Enter submits the query to
-Kodi's YouTube add-on. Esc discards it. In the results, typing filters the
+Kodi's YouTube add-on. Esc discards it. In the results, T filters the
 current list locally. A warning triangle marks YouTube actions such as
-signing out. These require a second Enter to confirm. A search that would
+signing out. These ask for confirmation. A search that would
 exceed 12 levels starts a new history from the add-on list.
 
-Start typing while a folder loads to filter the incoming list. Letters
-and spaces stay local. Esc cancels and Ctrl+W switches Kodi during loading.
+Press T while a folder loads to filter the incoming list. Letters
+and spaces stay local. Z cancels loading and Ctrl+W switches Kodi during loading.
 
 Folders and `plugin://` launches use HTTP so the TCP channel stays free
 for status, text and notifications. Replies need a Content-Length header
-and may take up to 90 seconds. Esc stops waiting for a folder. Kodi may
+and may take up to 90 seconds. Z stops waiting for a folder. Kodi may
 still finish the request, but the remote ignores its reply. Up to four HTTP
 RPCs can run at once, including cancelled requests still finishing.
 
@@ -132,21 +150,19 @@ progress and a small picture. Search matches station names only. When the
 selected programme ends, the open panel refreshes once, at most once per
 minute. It keeps your filter and selection.
 
-Type a number and press **Enter**. For example, **9 → 2 → 4 → Enter**
+Type a number and press **F**. For example, **9 → 2 → 4 → F**
 tunes channel 24 in the current list. Exact matches come first, followed by numbers starting
-with those digits. If the exact number is missing, use the arrows to pick
-a suggestion. Type a name instead to filter without accents or case
-(`ct24` finds `ČT24`). Use **Fn+F/X** to move, **Fn+Z/C** to page and
-**Esc** to go back.
+with those digits. If the exact number is missing, use R/X to pick
+a suggestion. Press **T** and type a name to filter without accents or case
+(`ct24` finds `ČT24`).
 
-You can type while the list loads. Press Enter when the channel is visible.
-An early Enter without a selection is ignored. The list refreshes on each
+You can type while the list loads. Press F when the channel is visible.
+An early F without a selection is ignored. The list refreshes on each
 visit and stays in memory until you switch Kodi. Listing and tuning require
 Kodi HTTP control and a configured PVR client. Hidden channels are skipped.
 
-On full-screen PVR TV and in full-screen PVR radio visualization, **Up/Down**
-change stations once per press (**F/X** in standard, **R/X** in classic).
-Arrows navigate in menus and overlays. Add-on streams keep their usual
+On full-screen PVR TV and in full-screen PVR radio visualization, **R/X**
+change stations once per press. They navigate in menus and overlays. Add-on streams keep their usual
 controls. The remote shows the current title below the station when space
 allows. Live radio shows the station without a clock or progress bar.
 Audio with no reported duration is treated as live.
@@ -154,10 +170,10 @@ Audio with no reported duration is treated as live.
 ## Kodi log
 
 Open **8 → Kodi log** for the last 128 KiB of the current Kodi log.
-The newest entry is at the bottom. **F/X** or Up/Down scroll one line.
-**Z/C** or Left/Right move one page. Hold to repeat. **E** switches between
+The newest entry is at the bottom. **R/X** scroll one line.
+**D/G** move one page. Hold to repeat. **E** switches between
 all entries and warnings (**W**) plus errors (**E**), including their
-tracebacks. **R** refreshes and jumps to the end. **Esc** closes the panel.
+tracebacks. **F** refreshes and jumps to the end. **Z** closes the panel.
 
 Kodi HTTP control must allow range requests to the log through VFS.
 The viewer checks the standard CoreELEC/LibreELEC, OSMC and Linux Kodi
@@ -172,10 +188,9 @@ or forwards it.
 
 ## Favourites and artwork
 
-Press **R** or choose **8 → Favourites** in the classic layout. Type words
+Press **0** or choose **8 → Favourites**. After **T**, type words
 from a title in any order. Case and Slovak accents are ignored.
-F and X type letters here. Use Fn+F/X or Up/Down
-to select a row, Enter to play a file or open a folder, and Esc to return.
+F plays a file or opens a folder and Z returns.
 The list refreshes on each visit and stays in memory until you switch Kodi.
 The maximum JSON reply is 1 MiB. A plug-in favourite can still launch via
 TCP if the HTTP connection could not be established. Once connected, even
@@ -191,7 +206,7 @@ All attempts for a preview share a four-second deadline.
 The app decodes images in an isolated copy of
 its own executable and holds at most eight small previews in RAM.
 
-Both remote layouts show dimmed artwork during playback and pause.
+Both views show dimmed artwork during playback and pause.
 Use **8 → Fanart background** to turn it off or back on for all connections.
 It defaults to on. The remote asks Kodi for a 320-pixel-wide image, trying
 fanart first, then a thumbnail and finally a poster. It crops to fill the
@@ -203,54 +218,40 @@ independently. The background prefers fanart, then the current programme
 thumbnail. The station logo is excluded even when Kodi repeats it in
 another field. With only a logo, the background stays dark.
 
-The standard layout shows the logo on the right, with the thumbnail as
-a fallback. The classic layout places a small logo beside the station
+The cover view shows the logo on the right, with the thumbnail as
+a fallback. The key pad view places a small logo beside the station
 name when it fits. Long names keep the full text width. Dark logos get
 a light backing. Programme changes use the existing playback refresh.
 
-## Remote layouts
+## Cover or key pad
 
-Press **Tab** on the remote or select the first item in **menu 8** to switch
-layouts, even offline. Standard is the default. The choice is saved for all
-Kodi connections. Lists, menus, text entry and settings keep their usual keys.
+Press **Tab** on the remote or select the first item in **menu 8** to swap
+the picture on the right between the cover and a drawing of the keys. It
+also works offline and is saved for all Kodi connections. The keys are the
+same in both views.
 
-In **classic** mode the on-screen pad takes the place of the small video cover.
-Its keys follow the physical keyboard.
-
-| Left | Centre | Right |
-| --- | --- | --- |
-| | **R** ↑ | |
-| **D** ← | **F** OK | **G** → |
-| **Z** Back | **X** ↓ | **C** Context menu |
-
-Hold a direction to repeat. In full-screen video D/G seek by the configured
-step and F opens the controls. R/X jump forward or back, or change channels
-once per press on full-screen PVR TV or radio. Use **menu 8** for Favourites, Subtitles off and
-Find subtitles. Fn arrows, Enter,
-Backspace, K and all other shortcuts still work.
-
-## Standard keys
+## Remote keys
 
 | Key | Action |
 | --- | --- |
-| Tab | Switch remote layout |
+| R X D G | Up, down, left, right |
+| F or Enter / Z or Backspace | Select / back |
+| C or K | Context menu |
+| Tab | Show the cover or the key pad |
 | 1 / 2 / 3 | TV and power / TV on and select Kodi / wake offline Kodi |
-| F X Z C, with or without Fn | Up, down, left, right |
-| Enter / Backspace | Select / back |
-| H / K / I / O | Home / context menu / info / on-screen controls |
+| H / I / O | Home / info / on-screen controls |
 | Space / S | Play or pause / stop |
 | J / L | Seek back / forward |
 | V / B / M | Volume down / up / mute |
-| N / D / A | Next subtitle / subtitles off / next audio track |
+| N / A | Next subtitle / next audio track |
 | Y / U | Decrease / increase subtitle delay during video |
-| G | Open Kodi subtitle search during video |
 | E / Q | Browse add-ons / search YouTube |
-| R | Search favourites |
+| 0 | Favourites |
 | T | Type text |
 | W / P | Switch Kodi / manage connections and seek step |
 | 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
 | 7 held for 0.7 s | Stop |
-| 8 | App menu, including Kodi log, volume, mute, TV controls and the app version |
+| 8 | App menu, including subtitle search, subtitles off, Kodi log, volume, mute, TV controls and the app version |
 | 9 | TV or radio by number or name, Tab switches lists |
 | Fn+H / hold Esc for 3 seconds | Help / close |
 
@@ -266,11 +267,11 @@ volume. **MUTED** means sound is off even if the level is above zero.
 The app reads the level and mute state once per connection, then follows
 Kodi notifications, including changes from other remotes.
 
-In full-screen video, Z/C seek by the configured step. F/X change channels
-on TV or jump by Kodi's big step in other videos. Enter opens the controls.
-Arrows navigate again in dialogs and overlays. Hold arrows, J/L, V/B or
+In full-screen video, D/G seek by the configured step. R/X change channels
+on TV or jump by Kodi's big step in other videos. F opens the controls.
+The letters navigate again in dialogs and overlays. Hold a direction, J/L, V/B or
 Y/U to repeat. Channel changes never repeat.
-Choose a download in Kodi’s subtitle search using the arrows and Enter.
+Choose a download in Kodi’s subtitle search using the same keys.
 A Kodi subtitle service add-on must be configured for downloads.
 
 Kodi input requests open the editor automatically, also when Kodi's
@@ -298,5 +299,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.8.4_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.9.0_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

@@ -4,7 +4,8 @@
 
 use crate::command::{Command, Commands, Hit, Kind, Step};
 use crate::hit::{HitMap, Target};
-use gh0st_core::keys::{Key as RawKey, Nav, State, code};
+use crate::key;
+use gh0st_core::keys::{Key as RawKey, Nav, State};
 use gh0st_ui::marquee::Marquee;
 use gh0st_ui::widgets::{self, Trailing};
 use gh0st_ui::{Canvas, Rect, Theme};
@@ -183,7 +184,7 @@ impl Menu {
         if k.state == State::Release {
             return Out::Nothing;
         }
-        let nav = (!k.ctrl && !k.alt).then(|| k.nav(true)).flatten();
+        let nav = key::nav(k, true);
         if let Some(nav) = nav {
             let n = self.rows.len();
             match nav {
@@ -217,14 +218,15 @@ impl Menu {
         if k.state == State::Repeat {
             return Out::Nothing;
         }
-        match k.code {
-            code::ESC if self.armed => {
+        if key::is_back(k) {
+            if self.armed {
                 self.armed = false;
                 return Out::Nothing;
             }
-            code::ESC => return Out::Close,
-            code::ENTER => return self.pick(Step::Run),
-            _ => {}
+            return Out::Close;
+        }
+        if key::is_ok(k) {
+            return self.pick(Step::Run);
         }
         match self.cmds.accelerator(k) {
             Some(hit) => self.accelerate(hit),
@@ -538,12 +540,12 @@ impl Sheet {
         }
         let page = self.visible.get().saturating_sub(1).max(1);
         let last = self.lines.len().saturating_sub(self.visible.get());
-        match (!k.ctrl && !k.alt).then(|| k.nav(true)).flatten() {
+        match key::nav(k, true) {
             Some(Nav::Up) => self.first = self.first.saturating_sub(1),
             Some(Nav::Down) => self.first = (self.first + 1).min(last),
             Some(Nav::Left) => self.first = self.first.saturating_sub(page),
             Some(Nav::Right) => self.first = (self.first + page).min(last),
-            None if k.state == State::Press && matches!(k.code, code::ESC | code::ENTER) => {
+            None if k.state == State::Press && (key::is_back(k) || key::is_ok(k)) => {
                 return SheetOut::Back;
             }
             None if k.state == State::Press && k.ch == Some('8') => return SheetOut::Menu,
@@ -594,6 +596,7 @@ impl Sheet {
 mod tests {
     use super::*;
     use gh0st_core::keys::Keyboard;
+    use gh0st_core::keys::code;
 
     fn press(c: u16) -> RawKey {
         Keyboard::new(Vec::new()).event(c, 1, 0).unwrap()
@@ -603,7 +606,7 @@ mod tests {
         let mut cs = Commands::new();
         cs.group("View");
         cs.add(Command::action(1, "Scroll mode"));
-        cs.add(Command::choice(2, "Text size", "8x14").keys("r t"));
+        cs.add(Command::choice(2, "Text size", "8x14").keys("q t"));
         cs.add(Command::toggle(3, "Top bar", true).keys("b"));
         cs.add(Command::action(4, "Scroll up").keys("f").keys_only());
         Menu::new(0, cs, None, true, false)
@@ -622,7 +625,7 @@ mod tests {
     fn choices_step_in_place_and_actions_close() {
         let mut m = menu();
         assert_eq!(
-            m.key(&press(19)),
+            m.key(&press(16)),
             Out::Run {
                 id: 2,
                 step: Step::Prev,
@@ -647,6 +650,18 @@ mod tests {
                 close: true
             }
         );
+    }
+
+    #[test]
+    fn letters_around_f_move_and_f_picks() {
+        let mut m = menu();
+        for (c, id) in [('x', 2), ('r', 1)] {
+            let code = gh0st_core::keys::code_for_char(c).unwrap();
+            assert_eq!(m.key(&press(code)), Out::Nothing);
+            assert_eq!(m.selected_id(), Some(id));
+        }
+        assert!(matches!(m.key(&press(code::F)), Out::Run { id: 1, .. }));
+        assert_eq!(m.key(&press(code::Z)), Out::Close);
     }
 
     #[test]

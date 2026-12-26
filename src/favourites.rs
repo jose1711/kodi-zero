@@ -268,6 +268,20 @@ impl Catalogue {
         self.list.select(selected);
     }
 
+    pub fn clear_filter(&mut self) {
+        let keep = self.visible.get(self.list.selected()).copied();
+        self.search.start();
+        self.navigated = false;
+        self.filter();
+        self.follow(keep);
+    }
+
+    fn follow(&mut self, item: Option<usize>) {
+        if let Some(row) = item.and_then(|id| self.visible.iter().position(|&i| i == id)) {
+            self.list.select(row);
+        }
+    }
+
     pub fn update(&mut self, result: &Value) {
         self.loading = false;
         let Some(rows) = result["favourites"].as_array() else {
@@ -331,9 +345,7 @@ impl Catalogue {
         let keep = self.visible.get(self.list.selected()).copied();
         self.kind = kind;
         self.filter();
-        if let Some(row) = keep.and_then(|id| self.visible.iter().position(|&i| i == id)) {
-            self.list.select(row);
-        }
+        self.follow(keep);
     }
 
     pub fn kind_empty(&self) -> bool {

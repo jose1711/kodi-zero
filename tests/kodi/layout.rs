@@ -45,27 +45,24 @@ fn shared_layout_survives_switch_reload_and_offline_changes() {
 
 #[test]
 fn layout_change_cancels_held_keys_in_both_directions() {
-    for (setup, old, new) in [
-        ("tab", "Input.Select", "Input.Up"),
-        ("", "Input.Up", "Input.Select"),
-    ] {
+    for setup in ["tab", ""] {
         let (mut f, _hosts) = Hosts::start(&[""], 0);
         let mut p = f.connect();
-        f.ui.keys(setup).keys("down f");
-        p.answer(old, json!("OK"));
-        f.ui.pump(10).keys("tab").wait(660).keys("up f");
+        f.ui.keys(setup).keys("down r");
+        p.answer("Input.Up", json!("OK"));
+        f.ui.pump(10).keys("tab").wait(660).keys("up r");
         // Only the ordinary refresh after the old command is allowed.
         p.gui(10000);
         p.answer("Player.GetActivePlayers", json!([]));
         f.ui.pump(10);
         p.quiet();
-        f.ui.keys("f");
-        p.answer(new, json!("OK"));
+        f.ui.keys("r");
+        p.answer("Input.Up", json!("OK"));
     }
 }
 
 #[test]
-fn failed_layout_save_keeps_standard_bindings() {
+fn failed_layout_save_keeps_the_cover() {
     let (mut f, hosts) = Hosts::start(&[""], 0);
     let mut p = f.connect();
     let tmp = hosts.file.with_extension("tmp");
@@ -74,7 +71,7 @@ fn failed_layout_save_keeps_standard_bindings() {
     fs::remove_dir(tmp).unwrap();
     assert_eq!(f.ui.toast(), Some("Could not save settings"));
     assert!(!pad(&mut f.ui));
-    f.ui.keys("c");
+    f.ui.keys("g");
     p.answer("Input.Right", json!("OK"));
 }
 
@@ -194,7 +191,7 @@ fn menu_switches_layout_and_keeps_displaced_commands() {
     p.answer("Favourites.GetFavourites", json!({"favourites":[]}));
     f.ui.pump(20).keys("esc\n8\nenter");
     assert_eq!(hosts.saved()["classic"], false);
-    f.ui.keys("8\nr");
+    f.ui.keys("8\n0");
     p.answer("Favourites.GetFavourites", json!({"favourites":[]}));
 
     for (position, method, field, value) in [
@@ -217,14 +214,14 @@ fn classic_letters_and_tab_stay_local_in_editors_lists_and_panels() {
     assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "rdfgxzc");
     f.ui.keys("p\ntab\nenter\ntab\ntab\ntype RDFGXZC\nenter\nesc");
     assert_eq!(hosts.saved()["instances"][0]["name"], "RDFGXZC");
-    f.ui.keys("1\ntab\nx\nf\nesc\nq\ntype rdfgxzc\ntab\nesc");
+    f.ui.keys("1\ntab\nx\nr\nz\nq\ntype rdfgxzc\ntab\nesc");
     p.answer("System.GetProperties", json!({}));
     f.ui.keys("e");
     p.video_addons(json!({"addons":[
         {"addonid":"plugin.video.other","name":"Other","enabled":true},
         {"addonid":"plugin.video.match","name":"RDFGXZC","enabled":true}
     ]}));
-    f.ui.pump(20).keys("tab\ntab\ntab\ntype rdfgxzc");
+    f.ui.pump(20).keys("tab\ntab\ntab\nt\ntype rdfgxzc");
     assert!(f
         .ui
         .hits()
@@ -235,7 +232,7 @@ fn classic_letters_and_tab_stay_local_in_editors_lists_and_panels() {
         .hits()
         .iter()
         .any(|(_, t)| matches!(t, Target::Row { i: 1, .. })));
-    f.ui.keys("esc\nf");
+    f.ui.keys("esc\nesc\nf");
     p.answer("Input.Select", json!("OK"));
     assert_eq!(hosts.saved()["classic"], true);
 }

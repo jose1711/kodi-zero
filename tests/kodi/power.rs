@@ -137,9 +137,9 @@ fn two_named_alarms_are_replaced_and_cancelled_together() {
 #[test]
 fn system_confirmation_cancel_then_confirm_and_expected_disconnect() {
     for (keys, method) in [
-        ("f\nf\nf", "System.Suspend"),
-        ("f\nf", "System.Shutdown"),
-        ("f", "System.Reboot"),
+        ("r\nr\nr", "System.Suspend"),
+        ("r\nr", "System.Shutdown"),
+        ("r", "System.Reboot"),
     ] {
         let mut f = Fake::new();
         let mut p = f.connect();
@@ -151,14 +151,14 @@ fn system_confirmation_cancel_then_confirm_and_expected_disconnect() {
         if method == "System.Shutdown" {
             screen(&mut f.ui, "power-options");
         }
-        f.ui.keys("enter");
+        f.ui.keys("f");
         assert!(f.ui.dialog().is_some());
         if method == "System.Shutdown" {
             screen(&mut f.ui, "shutdown-confirm");
         }
-        f.ui.keys("esc");
+        f.ui.keys("z");
         p.quiet();
-        f.ui.keys("enter\nenter");
+        f.ui.keys("f\nf");
         assert_eq!(p.recv(method)["params"], json!({}));
         f.ui.keys("h");
         p.recv("Input.Home");

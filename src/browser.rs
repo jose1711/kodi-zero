@@ -76,6 +76,14 @@ impl Browser {
         })
     }
 
+    pub fn clear_filter(&mut self) {
+        if self.loading.is_some() {
+            self.filter.start();
+        } else if let Some(level) = self.stack.last_mut() {
+            level.list.clear_filter();
+        }
+    }
+
     fn next_kind(&mut self) {
         self.kind = match self.kind {
             None => Some(Kind::Audio),

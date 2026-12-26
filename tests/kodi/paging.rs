@@ -21,7 +21,7 @@ pub(super) fn page(ui: &mut Driver, expected: usize) -> usize {
 fn favourites_page_by_visible_rows_repeat_and_stop_at_edges() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("r");
+    f.ui.keys("0");
     let rows: Vec<_> = (0..43).map(|i| json!({"title":format!("Film {i}"),"type":"media","path":format!("plugin://demo/{i}")})).collect();
     p.answer("Favourites.GetFavourites", json!({"favourites":rows}));
     f.ui.pump(20);
@@ -41,7 +41,7 @@ fn favourites_page_by_visible_rows_repeat_and_stop_at_edges() {
 fn filter_appends_and_erases_at_end_even_while_loading_or_empty() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("e\ntype zc\nfn+z\na");
+    f.ui.keys("e\nt\ntype zc\nfn+z\na");
     p.video_addons(json!({"addons":[
         {"addonid":"plugin.video.one","name":"Zca","enabled":true},
         {"addonid":"plugin.video.two","name":"Zcab","enabled":true},
@@ -70,9 +70,9 @@ fn setup_and_switch_use_their_own_page_size_and_plain_letters() {
     for open in ["p", "w"] {
         let n = page(f.ui.keys(open), 0);
         assert!(n > 1 && n < 11);
-        page(f.ui.keys("c"), n);
+        page(f.ui.keys("g"), n);
         page(f.ui.keys("right\nright\nright"), 11);
-        page(f.ui.keys("z"), 11 - n);
+        page(f.ui.keys("d"), 11 - n);
         page(f.ui.keys("fn+z\nleft\nleft"), 0);
         f.ui.keys("esc");
     }
@@ -90,13 +90,13 @@ fn power_and_timer_page_without_running_actions() {
     );
     f.ui.pump(15);
     let n = page(&mut f.ui, 0);
-    page(f.ui.keys("c"), n);
+    page(f.ui.keys("g"), n);
     page(f.ui.keys("fn+c"), 6);
-    page(f.ui.keys("z\nz"), 0);
-    f.ui.keys("x\nx\nx\nenter");
+    page(f.ui.keys("d\nd"), 0);
+    f.ui.keys("x\nx\nx\nf");
     assert_eq!(f.ui.title(), "Sleep timer");
     page(&mut f.ui, 0);
-    page(f.ui.keys("right\nc"), 4);
+    page(f.ui.keys("right\ng"), 4);
     page(f.ui.keys("fn+z"), 0);
     p.quiet();
 }
@@ -107,12 +107,12 @@ fn menu_pages_in_both_layouts_and_remote_still_sends_directions() {
     let mut p = f.connect();
     for setup in ["8", "tab\n8"] {
         let n = page(f.ui.keys(setup), 0);
-        page(f.ui.keys("z"), 0);
-        page(f.ui.keys("c"), n);
+        page(f.ui.keys("d"), 0);
+        page(f.ui.keys("g"), n);
         page(f.ui.keys("fn+c"), 2 * n);
         page(f.ui.keys("left"), n);
         page(f.ui.keys("right"), 2 * n);
-        page(f.ui.keys("down z").wait(650).keys("up z"), 0);
+        page(f.ui.keys("down d").wait(650).keys("up d"), 0);
         f.ui.keys("esc\nfn+c");
         p.answer("Input.Right", json!("OK"));
         f.ui.pump(15);
@@ -144,7 +144,7 @@ fn sdk_value_rows_and_choice_picker_keep_their_controls() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut ui = Driver::new(OptionsPage(log.clone()));
     page(ui.keys("8\nright\nleft"), 0);
-    page(ui.keys("down\nc"), 1);
+    page(ui.keys("down\ng"), 1);
     assert_eq!(
         *log.borrow(),
         [(1, Step::Next), (1, Step::Prev), (2, Step::Next)]

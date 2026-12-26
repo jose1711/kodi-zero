@@ -464,12 +464,12 @@ pub(crate) fn printed(key: &str) -> Option<u16> {
     }
 }
 
-/// The arrow each of F, X, Z and C stands for where letters move.
+/// The arrow each of R, X, D and G stands for where letters move.
 const NAV: &[(char, keys::Nav)] = &[
-    ('f', keys::Nav::Up),
+    ('r', keys::Nav::Up),
     ('x', keys::Nav::Down),
-    ('z', keys::Nav::Left),
-    ('c', keys::Nav::Right),
+    ('d', keys::Nav::Left),
+    ('g', keys::Nav::Right),
 ];
 
 impl Chord {
@@ -557,11 +557,11 @@ impl Chord {
                     if k.shift != self.shift {
                         return None;
                     }
-                    // F, X, Z and C stand for the arrows where letters move,
-                    // so Fn+F works as well as F.
+                    // R, X, D and G stand for the arrows where letters move,
+                    // so Fn+F works as well as R.
                     let nav = NAV.iter().find(|n| n.0 == ch).filter(|_| plain);
                     if let Some(&(_, nav)) = nav {
-                        return (k.nav(true) == Some(nav)).then_some(0);
+                        return (crate::key::nav(k, true) == Some(nav)).then_some(0);
                     }
                     let base = keys::base_char(k.code)?;
                     (base == ch && k.fn_ == self.fn_).then_some(0)
@@ -686,10 +686,10 @@ mod tests {
     #[test]
     fn f_moves_up_bare_or_with_fn() {
         let mut cs = Commands::new();
-        cs.add(Command::action(1, "Up").keys("f"));
-        assert!(cs.lookup(&key(&[], code::F), false).is_some());
+        cs.add(Command::action(1, "Up").keys("r"));
+        assert!(cs.lookup(&key(&[], 19), false).is_some());
         assert!(cs.lookup(&key(&[code::FN_M5], code::UP), false).is_some());
-        assert!(cs.lookup(&key(&[], code::F), true).is_none());
+        assert!(cs.lookup(&key(&[], 19), true).is_none());
     }
 
     #[test]

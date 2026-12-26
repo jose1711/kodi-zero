@@ -34,23 +34,23 @@ const VERSION: u32 = 1004;
 
 // One definition for the keyboard, SDK Help and menu.
 const KEYS: &[(KeyAction, &str, &str)] = &[
-    (Up, "f", "Up / big jump forward"),
+    (Up, "r", "Up / big jump forward"),
     (Down, "x", "Down / big jump back"),
-    (Left, "z", "Left / seek back"),
-    (Right, "c", "Right / seek forward"),
-    (Select, "Enter", "Select / video controls"),
-    (Back, "Bksp", "Back"),
-    (Layout, "Tab", "Use classic layout"),
+    (Left, "d", "Left / seek back"),
+    (Right, "g", "Right / seek forward"),
+    (Select, "f Enter", "Select / video controls"),
+    (Back, "z Bksp", "Back"),
+    (Layout, "Tab", "Show key pad"),
     (Quieter, "v", "Volume down"),
     (Louder, "b", "Volume up"),
     (Mute, "m", "Mute or unmute"),
     (Power, "1", "TV and power"),
-    (Browse, "r", "Favourites"),
-    (SubOff, "d", "Subtitles off"),
-    (Download, "g", "Find subtitles"),
+    (Browse, "0", "Favourites"),
+    (SubOff, "", "Subtitles off"),
+    (Download, "", "Find subtitles"),
     (Channels, "9", "Channels"),
     (Home, "h", "Home"),
-    (Context, "k", "Context menu"),
+    (Context, "c k", "Context menu"),
     (Info, "i", "Info"),
     (Osd, "o", "Video controls"),
     (Play, "Space", "Play or pause"),
@@ -95,6 +95,8 @@ pub struct Remote {
     config: Config,
     file: Option<PathBuf>,
     panel: Panel,
+    // Letters type into the list's filter instead of moving.
+    filter: bool,
     client: Client,
     art: art::Art<gh0st_app::gfx::Image>,
     background: art::Art<fanart::Background>,
@@ -210,6 +212,76 @@ impl Remote {
         ) || (matches!(self.panel, Panel::Remote) && self.client.state.input.is_some())
     }
 
+    // A list whose letters move until T starts its filter.
+    fn listing(&self) -> bool {
+        match self.panel {
+            Panel::Addons => self.client.state.input.is_none(),
+            Panel::Favourites | Panel::Channels => true,
+            _ => false,
+        }
+    }
+
+    fn search(&self) -> Option<&Search> {
+        let state = &self.client.state;
+        match self.panel {
+            Panel::Addons if self.waiting_folder() => Some(&state.browser.filter),
+            Panel::Addons => state.browser.visible().map(|list| &list.search),
+            Panel::Channels => Some(&state.channels.list.search),
+            Panel::Favourites => Some(&state.favourites.search),
+            _ => None,
+        }
+    }
+
+    fn filtering(&self) -> bool {
+        self.filter && self.listing() && self.search().is_some()
+    }
+
+    fn clear_filter(&mut self) {
+        let state = &mut self.client.state;
+        match self.panel {
+            Panel::Addons => state.browser.clear_filter(),
+            Panel::Channels => state.channels.list.clear_filter(),
+            Panel::Favourites => state.favourites.clear_filter(),
+            _ => {}
+        }
+    }
+
+    /// Starts or ends the filter. True when the key did only that.
+    fn filter_key(&mut self, key: Key, cx: &mut Cx) -> bool {
+        if !self.listing() {
+            return false;
+        }
+        let on = self.filtering();
+        match key {
+            Key::Char('t' | 'T') if !on => self.filter = self.search().is_some(),
+            Key::Enter if on => self.filter = false,
+            Key::Char(c) => return !on && !c.is_ascii_digit(),
+            _ => return false,
+        }
+        // The held key must not go on in the other mode.
+        cx.reset_interaction();
+        true
+    }
+
+    fn list_bars(&self, action: &str) -> Bars {
+        let bars = Bars::top().no_menu();
+        let Some(search) = self.search() else {
+            return bars.hints([("Z", "back")]);
+        };
+        if self.filtering() {
+            return bars
+                .search(search)
+                .hints([("Esc", "clear"), ("Enter", "done")]);
+        }
+        let mut label: String = search.query().chars().take(13).collect();
+        if label.is_empty() {
+            label.push_str("filter");
+        } else if label.len() < search.query().len() {
+            label.push('…');
+        }
+        bars.hints([("Z", "back"), ("F", action), ("T", &label)])
+    }
+
     fn connect(&mut self, cx: &mut Cx) {
         self.client.start(&self.config, cx);
     }
@@ -253,11 +325,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        if self.config.classic {
-            concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 5 or E opens video and music plug-ins. Tab there shows all, music or video. 7 plays or pauses, hold it to stop. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number or station name and press Enter. In full-screen PVR TV or radio visualization, up/down change stations once per press. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP.")
-        } else {
-            concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 5 or E opens video and music plug-ins. Tab there shows all, music or video. 7 plays or pauses, hold it to stop. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number or station name and press Enter. In full-screen PVR TV or radio visualization, up/down change stations once per press. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek.")
-        }
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists, in menu 8 and in the log. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. 7 plays or pauses, hold it to stop. 0 opens favourites. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -370,7 +438,11 @@ impl Page for Remote {
     }
 
     fn typing(&self) -> bool {
-        self.editing() || self.typing_guard.is_some()
+        self.typing_guard.is_some() || (self.editing() && (!self.listing() || self.filtering()))
+    }
+
+    fn digits_type(&self) -> bool {
+        self.listing()
     }
 
     fn can_back(&self) -> bool {
@@ -381,7 +453,11 @@ impl Page for Remote {
         if !self.can_back() {
             return true;
         }
-        if matches!(self.panel, Panel::Addons) {
+        if self.filtering() {
+            self.filter = false;
+            self.clear_filter();
+            cx.reset_interaction();
+        } else if matches!(self.panel, Panel::Addons) {
             self.browser_back(cx);
         } else {
             self.close_panel(cx);
@@ -409,34 +485,21 @@ impl Page for Remote {
             return log::bars();
         }
         if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
-            return Bars::top().no_menu().hints([
-                ("Esc", "back"),
-                ("F X", "move"),
-                ("Enter", "select"),
-            ]);
+            return Bars::top()
+                .no_menu()
+                .hints([("Z", "back"), ("R X", "move"), ("F", "select")]);
         }
         if matches!(self.panel, Panel::Addons) && self.client.state.input.is_none() {
-            let bars = Bars::top().no_menu();
-            if let Some(list) = self.client.state.browser.visible() {
-                return bars.search(&list.search);
-            }
-            if self.waiting_folder() {
-                return bars.search(&self.client.state.browser.filter);
-            }
-            return bars.hints([("Esc", "back")]);
+            return self.list_bars("open");
         }
         if matches!(self.panel, Panel::Channels) {
-            Bars::top()
-                .no_menu()
-                .search(&self.client.state.channels.list.search)
+            self.list_bars("play")
         } else if matches!(self.panel, Panel::Favourites) {
-            Bars::top()
-                .no_menu()
-                .search(&self.client.state.favourites.search)
+            self.list_bars("open")
         } else if matches!(self.panel, Panel::Switch(_)) {
             Bars::top()
                 .no_menu()
-                .hints([("Esc", "cancel"), ("F X", "move"), ("Enter", "switch")])
+                .hints([("Z", "cancel"), ("R X", "move"), ("F", "switch")])
         } else if matches!(self.panel, Panel::Edit(_)) {
             if self.can_back() {
                 Bars::top().hints([("Esc", "cancel"), ("Tab", "next"), ("Enter", "save")])
@@ -460,7 +523,7 @@ impl Page for Remote {
                 );
                 c.add(
                     Command::action(REFRESH_LOG, "Refresh log")
-                        .keys("r")
+                        .keys("f Enter")
                         .keys_only(),
                 );
                 return;
@@ -481,23 +544,11 @@ impl Page for Remote {
             return;
         }
         for &(key, spec, label) in KEYS {
-            // Explicit arrow bindings come first: the SDK also treats the
-            // bare F/Z/C bindings below as aliases for those same arrows.
-            let (spec, label) = if self.config.classic {
-                match key {
-                    Up => ("r Up", label),
-                    Down => ("x Down", label),
-                    Left => ("d Left", label),
-                    Right => ("g Right", label),
-                    Select => ("Enter f", label),
-                    Back => ("Bksp z", label),
-                    Context => ("k c", label),
-                    Browse | SubOff | Download => ("", label),
-                    Layout => ("Tab", "Use standard layout"),
-                    _ => (spec, label),
-                }
+            // The pad changes the picture only. Every key stays the same.
+            let label = if key == Layout && self.config.classic {
+                "Show cover"
             } else {
-                (spec, label)
+                label
             };
             if key == Channels {
                 c.add(Command::toggle(FANART, "Fanart background", self.config.fanart).closes());
@@ -570,6 +621,7 @@ impl Page for Remote {
         let Some(&(key, _, _)) = KEYS.iter().find(|(key, _, _)| *key as u32 == id) else {
             return;
         };
+        self.filter = false;
         match key {
             Layout => {
                 let mut next = self.config.clone();
@@ -618,6 +670,7 @@ impl Page for Remote {
     fn key(&mut self, key: Key, cx: &mut Cx) {
         if self.typing_guard.is_some() {
             self.guard(cx);
+        } else if self.filter_key(key, cx) {
         } else if matches!(self.panel, Panel::Log) {
             self.client.log.scroll(key, cx.theme());
         } else if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
@@ -627,6 +680,7 @@ impl Page for Remote {
         } else if matches!(self.panel, Panel::Channels) {
             if key == Key::Tab {
                 cx.reset_interaction();
+                self.filter = false;
                 // A tune already sent may finish, but no longer owns this panel.
                 self.client.state.tune = state::Tune::Idle;
                 self.client.switch_channels(cx);
@@ -697,98 +751,56 @@ mod tests {
     }
 
     #[test]
-    fn sdk_bare_and_fn_arrows_and_reserved_keys() {
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut d = Driver::new(Probe(log.clone(), false));
-        d.keys("f\nx\nz\nc\nfn+f\nfn+x\nfn+z\nfn+c\nup\ndown\nleft\nright\ntab\n4\n5\n6\n7\n8");
-        assert!(d.menu_open());
-        let mut expected = [Up, Down, Left, Right].repeat(3);
-        expected.extend([Layout, Back, Addons, Home, Play]);
-        assert_eq!(
-            *log.borrow(),
-            expected.into_iter().map(|k| k as u32).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn displaced_menu_actions_only_show_shortcuts_in_standard_layout() {
-        let mut remote = Remote::default();
+    fn letters_mean_the_same_with_the_cover_and_with_the_pad() {
         for classic in [false, true] {
-            remote.config.classic = classic;
-            let mut commands = Commands::new();
-            remote.commands(&mut commands);
-            for (action, spec) in [(Browse, "r"), (SubOff, "d"), (Download, "g")] {
-                let cmd = commands.iter().find(|c| c.id() == action as u32).unwrap();
-                assert_eq!(cmd.keys_text(), if classic { "" } else { spec });
-            }
+            let log = Rc::new(RefCell::new(Vec::new()));
+            let mut d = Driver::new(Probe(log.clone(), classic));
+            d.keys("r\nx\nd\ng\nf\nz\nc\nfn+f\nfn+x\nfn+z\nfn+c\nup\ndown\nleft\nright");
+            d.keys("enter\nbackspace\nk\ntab\n0\n9\n4\n5\n6\n7\n8");
+            assert!(d.menu_open());
+            let mut expected = vec![Up, Down, Left, Right, Select, Back, Context];
+            expected.extend([Up, Down, Left, Right].repeat(2));
+            expected.extend([Select, Back, Context, Layout, Browse, Channels]);
+            expected.extend([Back, Addons, Home, Play]);
+            assert_eq!(
+                *log.borrow(),
+                expected.into_iter().map(|k| k as u32).collect::<Vec<_>>()
+            );
         }
     }
 
     #[test]
-    fn classic_arrows_aliases_and_repeat() {
-        for (name, action) in [
-            ("r", Up),
-            ("x", Down),
-            ("d", Left),
-            ("g", Right),
-            ("f", Select),
-            ("z", Back),
-            ("c", Context),
-            ("enter", Select),
-            ("backspace", Back),
-            ("k", Context),
-            ("up", Up),
-            ("down", Down),
-            ("left", Left),
-            ("right", Right),
-            ("fn+f", Up),
-            ("fn+x", Down),
-            ("fn+z", Left),
-            ("fn+c", Right),
-        ] {
-            let log = Rc::new(RefCell::new(Vec::new()));
-            let mut d = Driver::new(Probe(log.clone(), true));
-            if name.starts_with("fn+") {
-                d.keys(name);
-            } else {
-                d.keys(&format!("down {name}"))
-                    .wait(850)
-                    .keys(&format!("up {name}"));
-            }
-            let events = log.borrow();
-            assert!(
-                !events.is_empty() && events.iter().all(|&id| id == action as u32),
-                "{name}: {events:?}"
-            );
-            assert_eq!(
-                events.len() > 1,
-                !name.starts_with("fn+") && matches!(action, Up | Down | Left | Right),
-                "{name}"
-            );
+    fn no_key_has_two_actions() {
+        let mut seen = std::collections::HashSet::new();
+        for key in KEYS.iter().flat_map(|k| k.1.split(' ')) {
+            assert!(key.is_empty() || seen.insert(key), "{key}");
         }
+        // The chips and the menu own these.
+        assert!(["4", "5", "6", "7", "8"].iter().all(|k| !seen.contains(k)));
     }
 
     #[test]
     fn sdk_only_repeats_movement_volume_and_seek() {
         for &(key, spec, _) in KEYS {
-            let name = if key == Back {
-                "backspace".into()
-            } else {
-                spec.to_ascii_lowercase()
-            };
-            let log = Rc::new(RefCell::new(Vec::new()));
-            let mut d = Driver::new(Probe(log.clone(), false));
-            d.keys(&format!("down {name}"))
-                .wait(900)
-                .keys(&format!("up {name}"));
-            let count = log.borrow().len();
-            assert!(
-                count >= 1 && log.borrow().iter().all(|&id| id == key as u32),
-                "{name}"
-            );
-            assert_eq!(count > 1, "fxzcjlvbyu".contains(&name), "{name}");
-            d.wait(1000);
-            assert_eq!(log.borrow().len(), count);
+            for name in spec.split(' ').filter(|s| !s.is_empty()) {
+                let name = match name {
+                    "Bksp" => "backspace".into(),
+                    _ => name.to_ascii_lowercase(),
+                };
+                let log = Rc::new(RefCell::new(Vec::new()));
+                let mut d = Driver::new(Probe(log.clone(), false));
+                d.keys(&format!("down {name}"))
+                    .wait(900)
+                    .keys(&format!("up {name}"));
+                let count = log.borrow().len();
+                assert!(
+                    count >= 1 && log.borrow().iter().all(|&id| id == key as u32),
+                    "{name}"
+                );
+                assert_eq!(count > 1, "rxdgjlvbyu".contains(&name), "{name}");
+                d.wait(1000);
+                assert_eq!(log.borrow().len(), count);
+            }
         }
     }
 

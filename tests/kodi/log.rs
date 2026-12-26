@@ -72,16 +72,16 @@ fn filter_scroll_hold_refresh_returns_to_tail_and_no_polling() {
     screen(d, "log-all");
     let end = body(d);
     assert!(end.contains(&hex("#ff6b6b")));
-    assert!(end == body(d.keys("x\nc")));
-    let prev = body(d.keys("f"));
+    assert!(end == body(d.keys("x\ng")));
+    let prev = body(d.keys("r"));
     assert!(prev != end);
     assert!(end == body(d.keys("down")));
     assert!(prev == body(d.keys("up")));
     let page = body(d.keys("left"));
     assert!(prev != page);
-    assert!(prev == body(d.keys("c")));
-    assert!(page == body(d.keys("z")));
-    d.keys("down z").wait(1000).keys("up z");
+    assert!(prev == body(d.keys("g")));
+    assert!(page == body(d.keys("d")));
+    d.keys("down d").wait(1000).keys("up d");
     let first = body(d);
     assert!(page != first);
     assert!(body(d.keys("left\nup")) == first);
@@ -90,7 +90,7 @@ fn filter_scroll_hold_refresh_returns_to_tail_and_no_polling() {
     let issues = body(d);
     assert!(issues.contains(&hex("#f0b84a")) && issues.contains(&hex("#ff6b6b")));
     assert!(end == body(d.keys("e")));
-    d.keys("z\nr\nr");
+    d.keys("d\nf\nenter");
     assert!(loading == body(d));
     tail(get(&web, CORE), demo().as_bytes());
     wait_change(d, &loading);
@@ -111,7 +111,7 @@ fn paths_cache_only_in_instance_and_late_reply_is_ignored() {
     let loading = body(&mut f.ui);
     tail(get(&web, OSMC), demo().as_bytes());
     wait_change(&mut f.ui, &loading);
-    f.ui.keys("r");
+    f.ui.keys("f");
     let mut stale = get(&web, OSMC);
     f.ui.keys("esc\nw");
     let _next = hosts.connect(&mut f, 1);
@@ -139,18 +139,18 @@ fn missing_denied_closed_and_ignored_range_are_distinct() {
     wait_change(d, &loading);
     screen(d, "log-missing");
     let missing = body(d);
-    d.keys("r");
+    d.keys("f");
     status(get(&web, CORE), 403);
     wait_change(d, &loading);
     screen(d, "log-denied");
     let denied = body(d);
     assert!(denied != missing);
-    d.keys("r");
+    d.keys("f");
     drop(get(&web, CORE));
     wait_change(d, &loading);
     let closed = body(d);
     assert!(closed != denied && closed != missing);
-    d.keys("r");
+    d.keys("f");
     let mut ignored = get(&web, CORE);
     ignored
         .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8000000\r\n\r\n")
@@ -171,7 +171,7 @@ fn empty_filter_long_line_and_invalid_utf8() {
         .unwrap();
     wait_change(d, &loading);
     screen(d, "log-empty");
-    d.keys("r");
+    d.keys("f");
     let mut data = entry(5, "info", &format!("{} end", "Bratislava123".repeat(90))).into_bytes();
     data.extend_from_slice(b"Bad byte: \xff\n");
     tail(get(&web, CORE), &data);
@@ -186,7 +186,7 @@ fn offline_does_not_fetch() {
     let (mut f, p, web) = start();
     let mut pending = get(&web, CORE);
     drop(p);
-    f.ui.pump(40).keys("r");
+    f.ui.pump(40).keys("f");
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
     screen(&mut f.ui, "log-offline");
     let _ = pending.write_all(b"HTTP/1.1 404 Missing\r\n\r\n");

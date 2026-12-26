@@ -5,8 +5,9 @@
 //! the choice's command id, as a key from a range would.
 
 use crate::hit::{HitMap, Target};
+use crate::key;
 use crate::menu::Menu;
-use gh0st_core::keys::{Key as RawKey, Nav, State, code};
+use gh0st_core::keys::{Key as RawKey, Nav, State};
 use gh0st_ui::marquee::Marquee;
 use gh0st_ui::widgets;
 use gh0st_ui::{Canvas, Rect, Theme};
@@ -78,14 +79,14 @@ impl Picker {
         if n == 0 {
             return Out::Back;
         }
-        match (!k.ctrl && !k.alt).then(|| k.nav(true)).flatten() {
+        match key::nav(k, true) {
             Some(Nav::Up) => self.sel = (self.sel + n - 1) % n,
             Some(Nav::Down) => self.sel = (self.sel + 1) % n,
             Some(Nav::Left | Nav::Right) => {}
             None if k.state == State::Repeat => {}
             None => match (k.code, k.ch) {
-                (code::ESC, _) => return Out::Back,
-                (code::ENTER, _) => return Out::Picked(self.sel),
+                _ if key::is_back(k) => return Out::Back,
+                _ if key::is_ok(k) => return Out::Picked(self.sel),
                 // 8 is the menu's key: it goes back, as it closes the menu.
                 (_, Some('8')) if !k.ctrl && !k.alt && !k.fn_ => return Out::Back,
                 // 1 to 7 pick by place, as the rows read.
@@ -136,6 +137,7 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gh0st_core::keys::code;
 
     fn key(code: u16, ch: Option<char>) -> RawKey {
         RawKey {

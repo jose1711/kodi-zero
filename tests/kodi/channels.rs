@@ -87,7 +87,7 @@ fn names_prefix_order_pages_and_empty_filter() {
     p.quiet();
 
     let (mut f, _peer, web) = start();
-    f.ui.keys("9\ntype ct24");
+    f.ui.keys("9\nt\ntype ct24\nenter");
     loaded(&mut f, &web);
     screen(&mut f.ui, "channels-name");
     assert_eq!(page(&mut f.ui, 0), 1);
@@ -233,7 +233,7 @@ fn esc_during_open_does_not_close_reopened_panel_or_replay() {
     f.ui.keys("enter\nesc\nh");
     let (req, s) = web.post(OPEN);
     p.recv("Input.Home");
-    f.ui.keys("9\ntype ct24");
+    f.ui.keys("9\nt\ntype ct24");
     loaded(&mut f, &web);
     respond(
         s,
@@ -291,7 +291,7 @@ fn fullscreen(classic: bool, kind: &str, live: bool) -> (Fake, Peer) {
 #[test]
 fn channel_up_down_do_not_repeat_and_fn_arrows_work_in_both_layouts() {
     for classic in [false, true] {
-        let up = if classic { "r" } else { "f" };
+        let up = "r";
         for (key, action) in [(up, "channelup"), ("x", "channeldown")] {
             let (mut f, mut p) = fullscreen(classic, "channel", true);
             assert!(hint(&mut f.ui, 10)); // Linux key 9
@@ -332,7 +332,7 @@ fn channel_up_down_do_not_repeat_and_fn_arrows_work_in_both_layouts() {
 #[test]
 fn live_addon_and_movie_still_seek_and_overlay_navigates() {
     for classic in [false, true] {
-        let up = if classic { "r" } else { "f" };
+        let up = "r";
         for (kind, live) in [("movie", false), ("unknown", true)] {
             let (mut f, mut p) = fullscreen(classic, kind, live);
             f.ui.keys(up);
@@ -421,7 +421,7 @@ fn tab_clears_input_and_late_tv_cannot_replace_radio() {
     assert_eq!(f.ui.title(), "Radio");
     assert_eq!(page(&mut f.ui, 3), 4);
     assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
-    f.ui.pump(20).keys("type hudobna");
+    f.ui.pump(20).keys("t\ntype hudobna");
     assert_eq!(page(&mut f.ui, 0), 1);
     f.ui.keys("tab\n4");
     loaded(&mut f, &web);
@@ -433,14 +433,14 @@ fn radio_names_numbers_empty_and_return_to_tv() {
     let (mut f, _p, web) = start();
     f.ui.keys("9");
     loaded(&mut f, &web);
-    f.ui.keys("type ct24\ntab");
+    f.ui.keys("t\ntype ct24\ntab");
     assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
     f.ui.pump(20);
     assert_eq!(page(&mut f.ui, 0), 4);
     screen(&mut f.ui, "radio");
-    f.ui.keys("type radio 4");
+    f.ui.keys("t\ntype radio 4");
     assert_eq!(page(&mut f.ui, 0), 1);
-    f.ui.keys("esc\n9");
+    f.ui.keys("esc\nesc\n9");
     assert_eq!(
         web.answer(GET, json!({"channels":[]}))["channelgroupid"],
         "allradio"
@@ -521,7 +521,7 @@ fn radio_player(classic: bool, pvr: bool, window: i64, minutes: u32) -> (Fake, P
 #[test]
 fn radio_visualisation_changes_stations_once_and_targets_player_zero() {
     for classic in [false, true] {
-        let up = if classic { "r" } else { "f" };
+        let up = "r";
         let (mut f, mut p) = radio_player(classic, true, 12006, 45);
         screen(
             &mut f.ui,
@@ -644,7 +644,7 @@ fn current_programme_uses_strip_and_only_channel_names_are_searchable() {
     screen(&mut f.ui, "now-long");
     page(f.ui.keys("down"), 6);
     screen(&mut f.ui, "now-missing");
-    assert_eq!(page(f.ui.keys("type sport"), 0), 2);
+    assert_eq!(page(f.ui.keys("t\ntype sport"), 0), 2);
     screen(&mut f.ui, "now-filter");
     f.ui.keys("backspace\nbackspace\nbackspace\nbackspace\nbackspace\ntype hokej\nenter");
     assert!(!f
@@ -679,7 +679,7 @@ fn radio_programme_and_damaged_entries_do_not_change_tuning() {
 fn programme_end_refreshes_once_without_losing_filter_or_selection() {
     use super::features::body;
     let (mut f, mut peer, web) = timed();
-    f.ui.keys("9\ntype sport\ndown");
+    f.ui.keys("9\nt\ntype sport\nenter\ndown");
     web.answer(GET, on_air());
     f.ui.pump(30).keys("down");
     assert_eq!(page(&mut f.ui, 1), 2);

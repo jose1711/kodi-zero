@@ -43,7 +43,7 @@ the newly selected Kodi. The patch is included in this copy.
 [fn-keys.patch](fn-keys.patch) makes named command keys use the SDK's
 `keys::layered` mapping. The keyboard driver sends an arrow code directly,
 while simulator scripts send Fn plus a letter. Both now match the explicit
-arrow commands before the classic layout's bare F, Z and C bindings.
+arrow commands before the remote's bare F, Z and C bindings.
 The one-line patch is included here and applies with `patch -p1` in this directory.
 
 ## Menu paging
@@ -62,4 +62,15 @@ key for 0.7 s runs a second command. A shorter press runs the chip's own
 command on release, so only one of them runs. A menu, dialog or text field
 opened meanwhile drops both, and a held key does not type into it. The patch
 is included, applies with `patch -p1` in this directory and does not change
-chips without a second command. Apply all patches in the order given here.
+chips without a second command.
+
+## Letters that move
+
+[cross-keys.patch](cross-keys.patch) replaces the SDK's bare F/X/Z/C arrows
+with R/X/D/G, F for Enter and Z for Esc. It covers pages, menus, Help,
+pickers and dialogs without a text field, so the SDK's own screens match
+the remote. Fn+F/X/Z/C stay arrows as printed on the keys. A letter that
+acted does not type into what it opened. `Page::digits_type` lets a page
+take digits, including 4, while letters move. The SDK's unit tests in the
+patched files are updated. They run in a full checkout with these patches.
+Apply all patches in the order given here.

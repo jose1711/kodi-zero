@@ -89,7 +89,7 @@ fn nested_back_restores_filter_selection_and_launch_resumes() {
     f.ui.pump(20);
     assert_eq!(f.ui.title(), "YouTube");
     screen(&mut f.ui, "youtube-menu");
-    f.ui.keys("type videa\nfn+x");
+    f.ui.keys("t\ntype videa\nenter\nx");
     let parent = list_frame(&mut f.ui);
     f.ui.keys("enter");
     assert_eq!(
@@ -105,9 +105,9 @@ fn nested_back_restores_filter_selection_and_launch_resumes() {
         web.answer(DIR, results())["directory"],
         format!("{YT}liked/")
     );
-    f.ui.pump(20).keys("type ples");
+    f.ui.pump(20).keys("t\ntype ples\nenter");
     let selected = list_frame(&mut f.ui);
-    f.ui.keys("enter");
+    f.ui.keys("f");
     assert_eq!(f.ui.title(), "Kodi Zero");
     assert_eq!(
         web.post("Player.Open").0["params"],
@@ -118,7 +118,7 @@ fn nested_back_restores_filter_selection_and_launch_resumes() {
     assert!(list_frame(&mut f.ui) == selected);
     f.ui.keys("enter");
     assert_eq!(f.ui.toast(), Some("Already opening an item"));
-    f.ui.keys("esc\nesc\nesc\nh");
+    f.ui.keys("z\nesc\nz\nh");
     p.recv("Input.Home");
     assert_eq!(f.ui.title(), "Kodi Zero");
 }
@@ -156,7 +156,7 @@ fn slow_directory_allows_remote_and_only_one_request() {
     f.ui.keys("enter");
     let req = web.post(DIR);
     p.keep_alive(&mut f.ui, 31);
-    f.ui.keys("enter\ntype nove videa").wait(1000);
+    f.ui.keys("enter\nt\ntype nove videa").wait(1000);
     assert_eq!(f.ui.status().as_deref(), Some("Online"));
     p.gui(10000);
     p.answer("Player.GetActivePlayers", json!([]));
@@ -164,7 +164,7 @@ fn slow_directory_allows_remote_and_only_one_request() {
     assert!(web.0.accept().is_err());
     screen(&mut f.ui, "addon-loading");
     reply(req, menu());
-    f.ui.pump(20).keys("enter");
+    f.ui.pump(20).keys("enter\nenter");
     assert_eq!(web.post(DIR).0["params"]["directory"], format!("{YT}new/"));
 }
 
@@ -225,7 +225,7 @@ fn disabled_youtube_and_non_video_plugins_are_excluded() {
         web.post(DIR).0["params"]["directory"],
         "plugin://plugin.video.cinema/"
     );
-    f.ui.keys("esc\ntype disabled\nenter\nesc\nh");
+    f.ui.keys("esc\nt\ntype disabled\nenter\nenter\nesc\nh");
     p.recv("Input.Home");
 }
 
@@ -298,7 +298,7 @@ fn thousand_files_filter_and_launch_last_match() {
     }
     let page = super::paging::page(&mut f.ui, 0);
     super::paging::page(f.ui.keys("right"), page);
-    f.ui.keys("type 999 pribeh\nenter");
+    f.ui.keys("t\ntype 999 pribeh\nenter\nenter");
     assert_eq!(
         web.post("Player.Open").0["params"]["item"]["file"],
         "plugin://plugin.video.cinema/play/999"
@@ -394,7 +394,7 @@ fn keyboard_notification_racing_cancel_closes_once_without_interrupting_a_new_fo
 #[test]
 fn old_filtered_root_does_not_hide_youtube_from_quick_search() {
     let (mut f, _p, web) = root();
-    f.ui.keys("type kino\nenter");
+    f.ui.keys("t\ntype kino\nenter\nenter");
     web.answer(DIR,json!({"files":[{"filetype":"file","label":"Track","file":"plugin://plugin.video.cinema/play/1"}]}));
     f.ui.pump(20).keys("enter");
     web.answer("Player.Open", json!("OK"));
@@ -540,7 +540,7 @@ fn disconnect_and_pause_reject_stale_http_results() {
 }
 
 fn plugin_favourite(f: &mut Fake, p: &mut Peer) {
-    f.ui.keys("r");
+    f.ui.keys("0");
     p.answer(
         "Favourites.GetFavourites",
         json!({"favourites":[
@@ -691,9 +691,9 @@ fn shared_tcp_dispatcher_stays_free_during_http_directory() {
 #[test]
 fn typing_ahead_filters_the_new_level_without_sending_stop_or_space() {
     let (mut f, mut peer, web) = root();
-    f.ui.keys("down\ndown\nenter\ntype simpsons\nspace\ntype 42");
+    f.ui.keys("down\ndown\nenter\nt\ntype simpsons\nspace\ntype 42");
     let held = web.post(DIR);
-    peer.quiet();
+    peer.no_command();
     reply(
         held,
         json!({"files":[
@@ -701,19 +701,18 @@ fn typing_ahead_filters_the_new_level_without_sending_stop_or_space() {
             {"filetype":"file","label":"42 Simpsons","file":"plugin://demo/42"}
         ]}),
     );
-    f.ui.pump(20).keys("enter");
+    f.ui.pump(20).keys("enter\nenter");
     assert_eq!(
         web.post("Player.Open").0["params"]["item"]["file"],
         "plugin://demo/42"
     );
-    peer.gui(10000); // Periodic read after typing.
-    peer.quiet();
+    peer.no_command();
 }
 
 #[test]
 fn early_query_filter_survives_addon_preflight_and_is_not_in_the_url() {
     let (mut f, mut peer, web) = start();
-    f.ui.keys("q\ntype trip\nenter\ntype strbske");
+    f.ui.keys("q\ntype trip\nenter\nt\ntype strbske");
     peer.video_addons(addons(true));
     f.ui.pump(20).keys("space\ntype pleso");
     let held = web.post(DIR);
@@ -723,7 +722,7 @@ fn early_query_filter_survives_addon_preflight_and_is_not_in_the_url() {
     );
     peer.gui(10000);
     reply(held, results());
-    f.ui.pump(20).keys("enter");
+    f.ui.pump(20).keys("enter\nenter");
     assert_eq!(
         web.post("Player.Open").0["params"]["item"]["file"],
         format!("{YT}play/?video_id=second")
@@ -824,10 +823,10 @@ fn either_addon_query_can_fail_independently() {
 fn audio_search_folder_sends_text_or_cancels_the_same_request() {
     for cancel in [false, true] {
         let (mut f, mut p, web) = start();
-        f.ui.keys("e\ntype radia");
+        f.ui.keys("e\nt\ntype radia");
         p.answer(ADDONS, addons(true));
         p.answer(ADDONS, music());
-        f.ui.pump(20).keys("enter");
+        f.ui.pump(20).keys("enter\nenter");
         let path = format!("{RADIO}search/");
         web.answer(
             DIR,

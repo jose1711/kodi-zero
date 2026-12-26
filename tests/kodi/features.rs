@@ -22,7 +22,7 @@ pub(super) fn body(ui: &mut Driver) -> Vec<u16> {
 fn large_split_favourites_type_while_loading_and_slow_launch() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("r\ntype fox");
+    f.ui.keys("0\nt\ntype fox");
     assert_eq!(f.ui.title(), "Favourites");
     let req = p.recv(GET);
     assert_eq!(
@@ -38,7 +38,7 @@ fn large_split_favourites_type_while_loading_and_slow_launch() {
         p.write(chunk);
         f.ui.pump(4);
     }
-    f.ui.pump(30).keys("enter");
+    f.ui.pump(30).keys("enter\nenter");
     assert_eq!(f.ui.title(), "Kodi Zero");
     let open = p.recv("Player.Open");
     assert_eq!(
@@ -49,7 +49,7 @@ fn large_split_favourites_type_while_loading_and_slow_launch() {
     f.ui.keys("h");
     assert_eq!(f.ui.status().as_deref(), Some("Online"));
     p.answer("Input.Home", json!("OK"));
-    f.ui.pump(20).keys("r\nenter");
+    f.ui.pump(20).keys("0\nenter");
     p.recv(GET);
     assert_eq!(f.ui.toast(), Some("Already opening a favourite"));
     p.quiet();
@@ -67,9 +67,9 @@ fn cached_selection_survives_reorder_and_window_failure_is_private() {
     let mut p = f.connect();
     let mut items = sample();
     items["favourites"][0]["thumbnail"] = Value::Null;
-    f.ui.keys("r");
+    f.ui.keys("0");
     p.answer(GET, items.clone());
-    f.ui.pump(20).keys("fn+x\nesc\nr");
+    f.ui.pump(20).keys("fn+x\nesc\n0");
     let before = body(&mut f.ui);
     items["favourites"].as_array_mut().unwrap().reverse();
     p.answer(GET, items);
@@ -94,14 +94,14 @@ fn cached_selection_survives_reorder_and_window_failure_is_private() {
 fn switch_during_refresh_drops_old_cache_and_pending_reply() {
     let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
     let mut first = f.connect();
-    f.ui.keys("r");
+    f.ui.keys("0");
     first.answer(GET, sample());
-    f.ui.pump(10).keys("esc\nr");
+    f.ui.pump(10).keys("esc\n0");
     first.recv(GET);
     f.ui.keys("esc\nw");
     first.closed_without_more_requests();
     let mut second = hosts.connect(&mut f, 1);
-    f.ui.keys("r\nenter");
+    f.ui.keys("0\nenter");
     second.recv(GET);
     second.quiet();
     assert_eq!(f.ui.title(), STUDY);
@@ -111,7 +111,7 @@ fn switch_during_refresh_drops_old_cache_and_pending_reply() {
 fn empty_loading_and_offline_favourites() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("r");
+    f.ui.keys("0");
     screen(&mut f.ui, "favourites-loading");
     p.answer(GET, json!({"favourites":[]}));
     f.ui.pump(20);
@@ -151,7 +151,7 @@ fn video(f: &mut Fake, p: &mut Peer, art: Value) {
 fn subtitle_shortcuts_require_video_and_throttle_delay() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("g\ny\nu");
+    f.ui.keys("y\nu");
     assert_eq!(f.ui.toast(), Some("Play a video first"));
     p.quiet();
     video(&mut f, &mut p, json!({}));
@@ -161,7 +161,7 @@ fn subtitle_shortcuts_require_video_and_throttle_delay() {
         "subtitledelayminus"
     );
     p.quiet();
-    f.ui.keys("g");
+    f.ui.keys("8").keys(&"down\n".repeat(7)).keys("f");
     assert_eq!(
         p.recv("GUI.ActivateWindow")["params"],
         json!({"window":"subtitlesearch"})
@@ -281,7 +281,7 @@ fn youtube_query_edits_at_cursor_then_results_page_to_only_the_final_preview() {
         params["directory"],
         "plugin://plugin.video.youtube/kodion/search/query/?q=abcd"
     );
-    f.ui.pump(20).keys("type hory").wait(170);
+    f.ui.pump(20).keys("t\ntype hory\nenter").wait(170);
     let before = body(&mut f.ui);
     respond(web.request("film0%2F HTTP"), WIDE);
     wait_change(&mut f.ui, &before);
@@ -302,7 +302,7 @@ fn youtube_query_edits_at_cursor_then_results_page_to_only_the_final_preview() {
 #[test]
 fn favourites_preview_search_and_latest_only() {
     let (mut f, _hosts, mut p, web) = Web::new();
-    f.ui.keys("r");
+    f.ui.keys("0");
     p.answer(GET, sample());
     f.ui.pump(20).wait(170);
     let first = web.request("sunset.jpg");
@@ -317,7 +317,7 @@ fn favourites_preview_search_and_latest_only() {
     respond(web.request("ridge%2F HTTP"), WIDE);
     wait_change(&mut f.ui, &before);
     screen(&mut f.ui, "favourites-preview");
-    f.ui.keys("type cervene");
+    f.ui.keys("t\ntype cervene");
     screen(&mut f.ui, "favourites-filter");
     f.ui.keys("type xxx");
     screen(&mut f.ui, "favourites-no-match");
@@ -326,13 +326,13 @@ fn favourites_preview_search_and_latest_only() {
 #[test]
 fn switch_during_download_rejects_late_image_even_for_same_url() {
     let (mut f, hosts, mut p, web) = Web::new();
-    f.ui.keys("r");
+    f.ui.keys("0");
     p.answer(GET, sample());
     f.ui.pump(20).wait(170);
     let first = web.request("sunset.jpg");
     f.ui.keys("esc\nw");
     let mut next = hosts.connect(&mut f, 1);
-    f.ui.keys("r");
+    f.ui.keys("0");
     next.answer(GET, sample());
     f.ui.pump(20).wait(170);
     let before = body(&mut f.ui);
@@ -429,7 +429,7 @@ fn audio_is_not_a_video_even_if_player_id_is_one() {
     f.ui.pump(20);
     p.answer("Player.GetProperties", json!({"speed":1}));
     p.answer("Player.GetItem", json!({"item":{"title":"Song"}}));
-    f.ui.pump(20).keys("y\nu\ng");
+    f.ui.pump(20).keys("y\nu");
     assert_eq!(f.ui.toast(), Some("Play a video first"));
     p.quiet();
 }
@@ -437,7 +437,7 @@ fn audio_is_not_a_video_even_if_player_id_is_one() {
 #[test]
 fn cached_image_reappears_without_a_second_http_request() {
     let (mut f, _hosts, mut p, web) = Web::new();
-    f.ui.keys("r");
+    f.ui.keys("0");
     p.answer(GET, sample());
     f.ui.pump(20).wait(170);
     let before = body(&mut f.ui);
@@ -545,7 +545,7 @@ const PNG: &[u8] = include_bytes!("../../icon.png");
 
 fn preview() -> (Fake, Hosts, Peer, Web, TcpStream) {
     let (mut f, hosts, mut p, web) = Web::new();
-    f.ui.keys("r");
+    f.ui.keys("0");
     p.answer(GET, sample());
     f.ui.pump(20).wait(170);
     let original = web.request("sunset.jpg%2F HTTP");

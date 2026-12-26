@@ -1683,9 +1683,13 @@ impl Runtime {
         }
         let chips = self.chips_of(top, &bars);
         let live = chips.each_ref().map(|c| c.is_some());
-        let Some(k) = key::map(raw, typing, live) else {
+        let Some(k) = key::map(raw, typing, self.stack[top].digits_type(), live) else {
             return;
         };
+        if !typing && (key::bare(raw, keys_code::F) || key::bare(raw, keys_code::Z)) {
+            // A letter that acted must not type into what it opened.
+            self.take(raw.code);
+        }
         match k {
             Key::Back => self.back(top, raw.code, now),
             Key::Soft(n) => {
@@ -2075,7 +2079,7 @@ impl Runtime {
         match &mut self.overlay {
             Overlay::None | Overlay::Dialog { .. } => {}
             Overlay::Pick(p) => {
-                let moved = raw.state != State::Release && raw.nav(true).is_some();
+                let moved = raw.state != State::Release && key::nav(raw, true).is_some();
                 let (owner, id) = (p.owner, p.id);
                 match p.key(raw) {
                     PickOut::Nothing if moved => self.sound(Sound::Move),
@@ -2128,7 +2132,7 @@ impl Runtime {
                     }
                     return;
                 }
-                let moved = raw.state != State::Release && raw.nav(true).is_some();
+                let moved = raw.state != State::Release && key::nav(raw, true).is_some();
                 match m.key(raw) {
                     Out::Nothing if moved => self.sound(Sound::Move),
                     Out::Nothing => {}

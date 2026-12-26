@@ -181,7 +181,6 @@ impl Remote {
         );
         c.add(
             Command::action(DELETE, "Delete Kodi")
-                .keys("d")
                 .opens()
                 .chip(7, "trash-2", "Delete"),
         );
@@ -288,6 +287,7 @@ impl Remote {
 
     pub(crate) fn close_panel(&mut self, cx: &mut Cx) {
         cx.reset_interaction();
+        self.filter = false;
         self.panel = match &self.panel {
             Panel::Timer(_) => {
                 let mut list = List::new();

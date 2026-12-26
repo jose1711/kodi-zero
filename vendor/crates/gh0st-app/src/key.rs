@@ -11,21 +11,55 @@ pub(crate) fn digit_code(n: u8) -> u16 {
     }
 }
 
+/// Movement a press means: the arrow codes and Fn+F/X/Z/C always, and the
+/// letters around F where `letters` move. R is up, X down, D left, G right.
+pub(crate) fn nav(k: &keys::Key, letters: bool) -> Option<keys::Nav> {
+    if let Some(nav) = k.nav(false) {
+        return Some(nav);
+    }
+    if !letters || k.ctrl || k.alt {
+        return None;
+    }
+    match keys::base_char(k.code)? {
+        'r' => Some(keys::Nav::Up),
+        'x' => Some(keys::Nav::Down),
+        'd' => Some(keys::Nav::Left),
+        'g' => Some(keys::Nav::Right),
+        _ => None,
+    }
+}
+
+/// Enter, or F in the middle of the letters that move.
+pub(crate) fn is_ok(k: &keys::Key) -> bool {
+    k.code == code::ENTER || bare(k, code::F)
+}
+
+/// Esc, or Z beside the letters that move.
+pub(crate) fn is_back(k: &keys::Key) -> bool {
+    k.code == code::ESC || bare(k, code::Z)
+}
+
+/// The letter `c` without Fn, Ctrl or Alt.
+pub(crate) fn bare(k: &keys::Key, c: u16) -> bool {
+    k.code == c && !k.fn_ && !k.ctrl && !k.alt
+}
+
 /// One key press. Held keys repeat as more presses of the same key; the SDK
 /// sends releases to no one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Key {
-    /// Fn+F, or F when the page is not typing.
+    /// Fn+F, or R when the page is not typing.
     Up,
     /// Fn+X, or X when the page is not typing.
     Down,
-    /// Fn+Z, or Z when the page is not typing.
+    /// Fn+Z, or D when the page is not typing.
     Left,
-    /// Fn+C, or C when the page is not typing.
+    /// Fn+C, or G when the page is not typing.
     Right,
+    /// Enter, or F when the page is not typing.
     Enter,
-    /// Esc, or 4 when not typing, as template apps have it. The SDK goes
+    /// Esc, or Z or 4 when not typing, as template apps have it. The SDK goes
     /// back a page on it unless [`Page::back`] says no. It never closes the
     /// first page: Esc held 3 s, the shell closes the app.
     ///
@@ -52,9 +86,9 @@ pub enum Key {
 pub use gh0st_core::keys::code as codes;
 
 /// Maps a raw key to what the page sees. `typing` keeps letters and digits as
-/// characters; `chips` says which of keys 4 to 7 have a chip. Without one,
-/// 4 is Back, as in the template.
-pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key> {
+/// characters; `digits` keeps only the digits. `chips` says which of keys 4 to
+/// 7 have a chip. Without one, 4 is Back, as in the template.
+pub(crate) fn map(raw: &keys::Key, typing: bool, digits: bool, chips: [bool; 4]) -> Option<Key> {
     if raw.state == State::Release {
         return None;
     }
@@ -66,13 +100,19 @@ pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key
         return None;
     }
     let repeat = raw.state == State::Repeat;
-    if let Some(nav) = raw.nav(!typing && !raw.ctrl && !raw.alt) {
+    if let Some(nav) = nav(raw, !typing) {
         return Some(match nav {
             keys::Nav::Up => Key::Up,
             keys::Nav::Down => Key::Down,
             keys::Nav::Left => Key::Left,
             keys::Nav::Right => Key::Right,
         });
+    }
+    if !typing && bare(raw, code::F) {
+        return (!repeat).then_some(Key::Enter);
+    }
+    if !typing && bare(raw, code::Z) {
+        return (!repeat).then_some(Key::Back);
     }
     // A key script's Fn and a letter stand for the driver's key.
     let key = match keys::layered(raw) {
@@ -88,7 +128,7 @@ pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key
             Some(d @ '4'..='7') if !typing && chips[(d as u8 - b'4') as usize] => {
                 Key::Soft(d as u8 - b'0')
             }
-            Some('4') if !typing => Key::Back,
+            Some('4') if !typing && !digits => Key::Back,
             Some(ch) => Key::Char(ch),
             None => Key::Other(c),
         },
@@ -126,10 +166,13 @@ mod tests {
     fn alt_alone_reaches_a_typing_page_only() {
         let mut kb = Keyboard::new(Vec::new());
         let alt = press(&mut kb, code::LEFTALT);
-        assert_eq!(map(&alt, true, [false; 4]), Some(Key::Other(code::LEFTALT)));
-        assert_eq!(map(&alt, false, [false; 4]), None);
+        assert_eq!(
+            map(&alt, true, false, [false; 4]),
+            Some(Key::Other(code::LEFTALT))
+        );
+        assert_eq!(map(&alt, false, false, [false; 4]), None);
         let x = press(&mut kb, code::X);
-        assert_eq!(map(&x, true, [false; 4]), Some(Key::Alt('x')));
+        assert_eq!(map(&x, true, false, [false; 4]), Some(Key::Alt('x')));
     }
 
     #[test]
@@ -137,23 +180,63 @@ mod tests {
         let mut kb = Keyboard::new(Vec::new());
         kb.event(code::FN, 1, 0);
         let n = press(&mut kb, 49);
-        assert_eq!(map(&n, true, [false; 4]), Some(Key::Other(code::END)));
+        assert_eq!(
+            map(&n, true, false, [false; 4]),
+            Some(Key::Other(code::END))
+        );
         let bksp = press(&mut kb, code::BACKSPACE);
-        assert_eq!(map(&bksp, true, [false; 4]), Some(Key::Delete));
+        assert_eq!(map(&bksp, true, false, [false; 4]), Some(Key::Delete));
         let z = press(&mut kb, code::Z);
-        assert_eq!(map(&z, true, [false; 4]), Some(Key::Left));
+        assert_eq!(map(&z, true, false, [false; 4]), Some(Key::Left));
         // The device's own Fn+K: Home, with Fn still down.
         let home = press(&mut kb, code::HOME);
-        assert_eq!(map(&home, true, [false; 4]), Some(Key::Other(code::HOME)));
-        assert_eq!(map(&home, false, [false; 4]), Some(Key::Other(code::HOME)));
+        assert_eq!(
+            map(&home, true, false, [false; 4]),
+            Some(Key::Other(code::HOME))
+        );
+        assert_eq!(
+            map(&home, false, false, [false; 4]),
+            Some(Key::Other(code::HOME))
+        );
     }
 
     #[test]
     fn letters_move_unless_typing() {
         let mut kb = Keyboard::new(Vec::new());
-        let x = press(&mut kb, code::X);
-        assert_eq!(map(&x, false, [false; 4]), Some(Key::Down));
-        assert_eq!(map(&x, true, [false; 4]), Some(Key::Char('x')));
+        for (c, want) in [
+            ('r', Key::Up),
+            ('x', Key::Down),
+            ('d', Key::Left),
+            ('g', Key::Right),
+            ('f', Key::Enter),
+            ('z', Key::Back),
+            ('c', Key::Char('c')),
+        ] {
+            let k = press(&mut kb, keys::code_for_char(c).unwrap());
+            assert_eq!(map(&k, false, false, [false; 4]), Some(want), "{c}");
+            assert_eq!(map(&k, true, false, [false; 4]), Some(Key::Char(c)));
+        }
+    }
+
+    #[test]
+    fn printed_fn_arrows_stay_arrows() {
+        let mut kb = Keyboard::new(Vec::new());
+        kb.event(code::FN, 1, 0);
+        for (c, want) in [('f', Key::Up), ('z', Key::Left)] {
+            let k = press(&mut kb, keys::code_for_char(c).unwrap());
+            assert_eq!(map(&k, false, false, [false; 4]), Some(want));
+        }
+    }
+
+    #[test]
+    fn a_held_ok_or_back_letter_acts_once() {
+        let mut kb = Keyboard::new(Vec::new());
+        for c in ['f', 'z'] {
+            press(&mut kb, keys::code_for_char(c).unwrap());
+            let again = kb.repeat_due(1000).unwrap();
+            assert_eq!(map(&again, false, false, [false; 4]), None);
+            assert!(map(&again, true, false, [false; 4]).is_some());
+        }
     }
 
     #[test]
@@ -161,16 +244,17 @@ mod tests {
         let mut kb = Keyboard::new(Vec::new());
         let six = press(&mut kb, 7);
         let chips = [false, false, true, false];
-        assert_eq!(map(&six, false, chips), Some(Key::Soft(6)));
-        assert_eq!(map(&six, true, chips), Some(Key::Char('6')));
+        assert_eq!(map(&six, false, false, chips), Some(Key::Soft(6)));
+        assert_eq!(map(&six, true, false, chips), Some(Key::Char('6')));
         let five = press(&mut kb, 6);
-        assert_eq!(map(&five, false, chips), Some(Key::Char('5')));
+        assert_eq!(map(&five, false, false, chips), Some(Key::Char('5')));
         let four = press(&mut kb, 5);
-        assert_eq!(map(&four, false, chips), Some(Key::Back));
-        assert_eq!(map(&four, true, chips), Some(Key::Char('4')));
+        assert_eq!(map(&four, false, false, chips), Some(Key::Back));
+        assert_eq!(map(&four, true, false, chips), Some(Key::Char('4')));
+        assert_eq!(map(&four, false, true, chips), Some(Key::Char('4')));
         // A page with a chip on 4 takes the key; Esc stays Back.
         let chips = [true, false, true, false];
-        assert_eq!(map(&four, false, chips), Some(Key::Soft(4)));
+        assert_eq!(map(&four, false, false, chips), Some(Key::Soft(4)));
     }
 
     #[test]
@@ -178,8 +262,8 @@ mod tests {
         let mut kb = Keyboard::new(Vec::new());
         press(&mut kb, code::LEFTCTRL);
         let s = press(&mut kb, 31);
-        assert_eq!(map(&s, false, [false; 4]), Some(Key::Ctrl('s')));
+        assert_eq!(map(&s, false, false, [false; 4]), Some(Key::Ctrl('s')));
         let esc = press(&mut kb, code::ESC);
-        assert_eq!(map(&esc, false, [false; 4]), Some(Key::Back));
+        assert_eq!(map(&esc, false, false, [false; 4]), Some(Key::Back));
     }
 }

@@ -123,7 +123,7 @@ pub struct Viewer {
 pub fn bars() -> Bars {
     Bars::top()
         .no_menu()
-        .hints([("Esc", "back"), ("E", "filter"), ("R", "refresh")])
+        .hints([("Z", "back"), ("E", "filter"), ("F", "refresh")])
 }
 
 fn page(t: &Theme) -> usize {
@@ -136,7 +136,7 @@ impl Viewer {
             cx.unwatch(job.watch);
         }
         *self = Self::default();
-        self.error = Some("Press R to load the log");
+        self.error = Some("Press F to load the log");
     }
 
     pub fn load(
@@ -217,7 +217,7 @@ impl Viewer {
         let font = t.f.small;
         let top = ui.area().y;
         let y = top + (t.m.note_h + font.cap()) / 2;
-        let hint = "F/X line  Z/C page";
+        let hint = "R/X line  D/G page";
         let mode = if self.issues {
             "Errors + warnings"
         } else {

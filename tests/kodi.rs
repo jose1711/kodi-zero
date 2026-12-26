@@ -164,6 +164,29 @@ impl Peer {
         );
     }
 
+    /// Nothing but periodic state reads has arrived: no command was sent.
+    fn no_command(&mut self) {
+        loop {
+            self.0.get_ref().set_nonblocking(true).unwrap();
+            let more = self.0.fill_buf().is_ok_and(|b| !b.is_empty());
+            self.0.get_ref().set_nonblocking(false).unwrap();
+            if !more {
+                return;
+            }
+            let v = serde_json::Deserializer::from_reader(&mut self.0)
+                .into_iter::<Value>()
+                .next()
+                .unwrap()
+                .unwrap();
+            let result = match v["method"].as_str() {
+                Some("GUI.GetProperties") => json!({"currentwindow":{"id":10000}}),
+                Some("Player.GetActivePlayers") => json!([]),
+                _ => panic!("unexpected {v}"),
+            };
+            self.write(json!({"id":v["id"],"result":result}).to_string().as_bytes());
+        }
+    }
+
     fn quiet(&mut self) {
         self.0.get_ref().set_nonblocking(true).unwrap();
         assert_eq!(
@@ -297,7 +320,7 @@ fn remote_chips_run_once_even_when_held() {
 fn four_types_in_fields_and_keeps_local_navigation_outside_the_remote() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("p\nd\n4");
+    f.ui.keys("p\n7\n4");
     assert!(f.ui.dialog().is_some());
     f.ui.keys("esc\n4");
     assert_eq!(f.ui.title(), "Kodi Zero");
@@ -383,7 +406,7 @@ fn any_received_bytes_restart_the_silence_timeout() {
 fn slow_remote_cannot_accumulate_held_keys() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    f.ui.keys("down f").wait(850).keys("up f");
+    f.ui.keys("down r").wait(850).keys("up r");
     p.answer("Input.Up", json!("OK"));
     f.ui.pump(20);
     p.quiet();
@@ -425,9 +448,9 @@ fn remote_screens_routing_and_player_updates() {
     d.pump(20);
     screen(d, "video");
     assert_eq!(chip_slots(d), [4, 5, 6, 7, 8]);
-    assert!(hint(d, codes::SPACE) && hint(d, codes::C) && hint(d, codes::ENTER));
-    assert!(!hint(d, codes::F));
-    d.keys("c");
+    assert!(hint(d, codes::SPACE) && hint(d, 32) && hint(d, codes::F));
+    assert!(!hint(d, codes::ENTER));
+    d.keys("g");
     assert_eq!(
         p.answer("Player.Seek", json!({})),
         json!({"playerid":1,"value":{"seconds":20}})
@@ -451,16 +474,12 @@ fn remote_screens_routing_and_player_updates() {
     );
     d.pump(20);
     screen(d, "music");
-    d.keys("c");
+    d.keys("g");
     p.answer("Input.Right", json!("OK"));
-    d.keys("n\nd\na");
+    d.keys("n\na");
     assert_eq!(
         p.answer("Player.SetSubtitle", json!("OK")),
         json!({"playerid":0,"subtitle":"next","enable":true})
-    );
-    assert_eq!(
-        p.answer("Player.SetSubtitle", json!("OK"))["subtitle"],
-        "off"
     );
     assert_eq!(
         p.answer("Player.SetAudioStream", json!("OK"))["stream"],
@@ -876,7 +895,7 @@ fn osd_and_music_menu_prioritize_selection_and_keep_playback() {
             before[selection_area.clone()] != d.frame().pixels()[selection_area],
             "selection should change the top of the screen"
         );
-        assert!(hint(d, codes::F) && hint(d, codes::BACKSPACE) && hint(d, codes::ENTER));
+        assert!(hint(d, 19) && hint(d, codes::F) && hint(d, codes::Z));
         d.keys("7");
         assert_eq!(
             p.answer("Player.PlayPause", json!({"speed":0}))["playerid"],
@@ -1017,7 +1036,7 @@ fn two_hosts_drop_pending_and_offline_commands_and_restore_last_target() {
     let mut old = f.connect();
     assert_eq!(f.ui.title(), LIVING);
     screen(&mut f.ui, "named-remote");
-    f.ui.keys("down f");
+    f.ui.keys("down r");
     old.recv("Input.Up"); // deliberately leave the command unacknowledged
     f.ui.keys("w\ns");
     assert_eq!(f.ui.title(), STUDY);
@@ -1025,9 +1044,9 @@ fn two_hosts_drop_pending_and_offline_commands_and_restore_last_target() {
     assert_eq!(f.ui.toast(), Some("Offline. Command dropped"));
     old.closed_without_more_requests();
     let mut new = hosts.connect(&mut f, 1);
-    f.ui.wait(650).keys("up f");
+    f.ui.wait(650).keys("up r");
     new.quiet();
-    f.ui.keys("c");
+    f.ui.keys("g");
     new.answer("Input.Right", json!("OK"));
     f.ui.pump(10).pause().wait(3000).resume();
     new.closed_without_more_requests();
@@ -1056,7 +1075,7 @@ fn manage_screens_fit_long_names_and_dialogs() {
     f.ui.keys("esc\nesc\np");
     f.ui.keys("enter");
     screen(&mut f.ui, "edit");
-    f.ui.keys("esc\nd");
+    f.ui.keys("esc\n7");
     screen(&mut f.ui, "delete");
     f.ui.keys("esc\nesc");
     assert_eq!(f.ui.title(), LONG);
@@ -1072,7 +1091,7 @@ fn three_hosts_select_with_arrows_and_stop_list_repeat_before_routing() {
     f.ui.keys("4");
     assert_eq!(chip_slots(&mut f.ui), [4, 5, 6, 7, 8]);
     old.quiet();
-    f.ui.keys("w\nup\nx\nf\ndown x\nenter\nup x");
+    f.ui.keys("w\nup\nx\nr\ndown x\nf\nup x");
     assert_eq!(hosts.saved()["active"], 1);
     f.ui.keys("w\ndown x\nenter");
     assert_eq!(f.ui.title(), STUDY);
@@ -1080,7 +1099,7 @@ fn three_hosts_select_with_arrows_and_stop_list_repeat_before_routing() {
     let mut new = hosts.connect(&mut f, 2);
     f.ui.wait(750).keys("up x");
     new.quiet();
-    f.ui.keys("f");
+    f.ui.keys("r");
     new.answer("Input.Up", json!("OK"));
 }
 
@@ -1136,19 +1155,19 @@ fn switching_from_editor_drops_draft_and_cancelling_picker_keeps_it() {
 fn delete_inactive_then_active_then_last_with_confirmation() {
     let (mut f, hosts) = Hosts::start(&[LIVING, STUDY, LONG], 1);
     let mut p = f.connect();
-    f.ui.keys("p\nf\n7");
+    f.ui.keys("p\nr\n7");
     assert!(f.ui.dialog().is_some());
     f.ui.keys("esc");
     assert_eq!(hosts.saved()["instances"].as_array().unwrap().len(), 3);
-    f.ui.keys("d\nenter\nesc\nh");
+    f.ui.keys("7\nf\nz\nh");
     assert_eq!(hosts.saved()["active"], 0);
     assert_eq!(f.ui.title(), STUDY);
     p.recv("Input.Home");
-    f.ui.keys("p\nd\nenter");
+    f.ui.keys("p\n7\nf");
     p.closed_without_more_requests();
     let mut last = hosts.connect(&mut f, 2);
     assert_eq!(hosts.saved()["instances"][0]["name"], LONG);
-    f.ui.keys("d\nenter");
+    f.ui.keys("7\nenter");
     last.closed_without_more_requests();
     assert_eq!(hosts.saved()["instances"], json!([]));
     assert_eq!(f.ui.title(), "Kodi setup");
@@ -1245,7 +1264,7 @@ fn switch_clears_fullscreen_window_player_and_volume_feedback() {
     new.volume(42, false);
     f.ui.pump(20);
     assert!(sound_row(&mut f.ui) != unknown);
-    f.ui.keys("c");
+    f.ui.keys("g");
     new.answer("Input.Right", json!("OK"));
 }
 
@@ -1277,6 +1296,9 @@ mod kinds;
 
 #[path = "kodi/power.rs"]
 mod power;
+
+#[path = "kodi/keys.rs"]
+mod keys;
 
 #[path = "kodi/layout.rs"]
 mod layout;

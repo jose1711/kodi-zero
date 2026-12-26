@@ -2,6 +2,7 @@
 //! `Cx::ask` opens one; `Page::answer` hears how it ended.
 
 use crate::hit::{HitMap, Target};
+use crate::key;
 use gh0st_core::keys::{Key as RawKey, State, code};
 use gh0st_core::line::{LineEdit, Outcome};
 use gh0st_ui::widgets::{self, Hint};
@@ -200,12 +201,14 @@ impl Dialog {
 
     /// The bar while a field has focus. The runtime draws it; mockups may.
     pub fn hints(&self) -> Vec<(&str, &str)> {
-        let mut h = vec![("Esc", self.no.as_str())];
+        let no = if self.field.is_some() { "Esc" } else { "z" };
+        let mut h = vec![(no, self.no.as_str())];
         if let Some(f) = self.field.as_ref().filter(|f| f.secret) {
             h.push(("Alt", if f.masked { "show" } else { "hide" }));
         }
         if !self.hold {
-            h.push(("Enter", self.yes.as_str()));
+            let ok = if self.field.is_some() { "Enter" } else { "f" };
+            h.push((ok, self.yes.as_str()));
         }
         h
     }
@@ -230,7 +233,12 @@ impl Dialog {
             _ => {}
         }
         let Some(f) = self.field.as_mut() else {
-            return Out::Nothing;
+            // No field to type into: F is Enter and Z is Esc.
+            return match k.state {
+                State::Press if key::is_back(k) => Out::No,
+                State::Press if key::is_ok(k) && !self.hold => Out::Yes,
+                _ => Out::Nothing,
+            };
         };
         match k.code {
             code::LEFTALT | code::RIGHTALT if f.secret && k.state == State::Press && !k.ctrl => {
@@ -327,12 +335,12 @@ impl Dialog {
         if self.field.is_none() {
             let y = body.bottom() - t.m.pill_h;
             let mut hints = vec![Hint {
-                key: "Esc",
+                key: "z",
                 label: &self.no,
             }];
             if !self.hold {
                 hints.push(Hint {
-                    key: "Enter",
+                    key: "f",
                     label: &self.yes,
                 });
             }
@@ -344,7 +352,7 @@ impl Dialog {
                 crate::ui::mark_key(hits, t, r, area, h.key);
                 x += w + widgets::KEY_ROW_GAP;
             }
-            // With Enter in the row there is no room, and the red chip on 7
+            // With F in the row there is no room, and the red chip on 7
             // names the held answer.
             if let Some(word) = self.held_word().filter(|_| self.hold) {
                 let say = format!("hold 7 to {word}");
@@ -385,6 +393,24 @@ mod tests {
         assert_eq!(d.error.as_deref(), Some("No spaces"));
         d.key(&typed('x'));
         assert_eq!(d.error, None);
+    }
+
+    #[test]
+    fn f_and_z_answer_a_question_but_type_into_a_field() {
+        let letter = |code, ch| RawKey { code, ..typed(ch) };
+        let (f, z) = (letter(code::F, 'f'), letter(code::Z, 'z'));
+        let mut ask = Dialog::confirm("Delete?", "");
+        assert_eq!(ask.key(&f), Out::Yes);
+        assert_eq!(ask.key(&z), Out::No);
+        let held = RawKey {
+            state: State::Repeat,
+            ..f
+        };
+        assert_eq!(ask.key(&held), Out::Nothing);
+        let mut text = Dialog::text("Name", "");
+        assert_eq!(text.key(&f), Out::Nothing);
+        assert_eq!(text.key(&z), Out::Nothing);
+        assert_eq!(text.take_text(), "fz");
     }
 
     #[test]

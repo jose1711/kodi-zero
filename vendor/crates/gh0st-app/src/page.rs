@@ -129,6 +129,12 @@ pub trait Page {
         false
     }
 
+    /// True where digits type while letters move, as a list that takes a
+    /// number. 4 is then the digit and not Back. Chips keep their keys.
+    fn digits_type(&self) -> bool {
+        false
+    }
+
     /// A dialog from [`Cx::ask`] closed: Yes with its field's text, or No.
     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
         let _ = (id, answer, cx);

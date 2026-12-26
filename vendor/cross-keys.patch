@@ -1,0 +1,573 @@
+diff --git a/crates/gh0st-app/src/command.rs b/crates/gh0st-app/src/command.rs
+index fff9f9c..88a7eed 100644
+--- a/crates/gh0st-app/src/command.rs
++++ b/crates/gh0st-app/src/command.rs
+@@ -464,12 +464,12 @@ pub(crate) fn printed(key: &str) -> Option<u16> {
+     }
+ }
+ 
+-/// The arrow each of F, X, Z and C stands for where letters move.
++/// The arrow each of R, X, D and G stands for where letters move.
+ const NAV: &[(char, keys::Nav)] = &[
+-    ('f', keys::Nav::Up),
++    ('r', keys::Nav::Up),
+     ('x', keys::Nav::Down),
+-    ('z', keys::Nav::Left),
+-    ('c', keys::Nav::Right),
++    ('d', keys::Nav::Left),
++    ('g', keys::Nav::Right),
+ ];
+ 
+ impl Chord {
+@@ -557,11 +557,11 @@ impl Chord {
+                     if k.shift != self.shift {
+                         return None;
+                     }
+-                    // F, X, Z and C stand for the arrows where letters move,
+-                    // so Fn+F works as well as F.
++                    // R, X, D and G stand for the arrows where letters move,
++                    // so Fn+F works as well as R.
+                     let nav = NAV.iter().find(|n| n.0 == ch).filter(|_| plain);
+                     if let Some(&(_, nav)) = nav {
+-                        return (k.nav(true) == Some(nav)).then_some(0);
++                        return (crate::key::nav(k, true) == Some(nav)).then_some(0);
+                     }
+                     let base = keys::base_char(k.code)?;
+                     (base == ch && k.fn_ == self.fn_).then_some(0)
+@@ -686,10 +686,10 @@ mod tests {
+     #[test]
+     fn f_moves_up_bare_or_with_fn() {
+         let mut cs = Commands::new();
+-        cs.add(Command::action(1, "Up").keys("f"));
+-        assert!(cs.lookup(&key(&[], code::F), false).is_some());
++        cs.add(Command::action(1, "Up").keys("r"));
++        assert!(cs.lookup(&key(&[], 19), false).is_some());
+         assert!(cs.lookup(&key(&[code::FN_M5], code::UP), false).is_some());
+-        assert!(cs.lookup(&key(&[], code::F), true).is_none());
++        assert!(cs.lookup(&key(&[], 19), true).is_none());
+     }
+ 
+     #[test]
+diff --git a/crates/gh0st-app/src/dialog.rs b/crates/gh0st-app/src/dialog.rs
+index b971323..c95535a 100644
+--- a/crates/gh0st-app/src/dialog.rs
++++ b/crates/gh0st-app/src/dialog.rs
+@@ -2,6 +2,7 @@
+ //! `Cx::ask` opens one; `Page::answer` hears how it ended.
+ 
+ use crate::hit::{HitMap, Target};
++use crate::key;
+ use gh0st_core::keys::{Key as RawKey, State, code};
+ use gh0st_core::line::{LineEdit, Outcome};
+ use gh0st_ui::widgets::{self, Hint};
+@@ -200,12 +201,14 @@ impl Dialog {
+ 
+     /// The bar while a field has focus. The runtime draws it; mockups may.
+     pub fn hints(&self) -> Vec<(&str, &str)> {
+-        let mut h = vec![("Esc", self.no.as_str())];
++        let no = if self.field.is_some() { "Esc" } else { "z" };
++        let mut h = vec![(no, self.no.as_str())];
+         if let Some(f) = self.field.as_ref().filter(|f| f.secret) {
+             h.push(("Alt", if f.masked { "show" } else { "hide" }));
+         }
+         if !self.hold {
+-            h.push(("Enter", self.yes.as_str()));
++            let ok = if self.field.is_some() { "Enter" } else { "f" };
++            h.push((ok, self.yes.as_str()));
+         }
+         h
+     }
+@@ -230,7 +233,12 @@ impl Dialog {
+             _ => {}
+         }
+         let Some(f) = self.field.as_mut() else {
+-            return Out::Nothing;
++            // No field to type into: F is Enter and Z is Esc.
++            return match k.state {
++                State::Press if key::is_back(k) => Out::No,
++                State::Press if key::is_ok(k) && !self.hold => Out::Yes,
++                _ => Out::Nothing,
++            };
+         };
+         match k.code {
+             code::LEFTALT | code::RIGHTALT if f.secret && k.state == State::Press && !k.ctrl => {
+@@ -327,12 +335,12 @@ impl Dialog {
+         if self.field.is_none() {
+             let y = body.bottom() - t.m.pill_h;
+             let mut hints = vec![Hint {
+-                key: "Esc",
++                key: "z",
+                 label: &self.no,
+             }];
+             if !self.hold {
+                 hints.push(Hint {
+-                    key: "Enter",
++                    key: "f",
+                     label: &self.yes,
+                 });
+             }
+@@ -344,7 +352,7 @@ impl Dialog {
+                 crate::ui::mark_key(hits, t, r, area, h.key);
+                 x += w + widgets::KEY_ROW_GAP;
+             }
+-            // With Enter in the row there is no room, and the red chip on 7
++            // With F in the row there is no room, and the red chip on 7
+             // names the held answer.
+             if let Some(word) = self.held_word().filter(|_| self.hold) {
+                 let say = format!("hold 7 to {word}");
+@@ -387,6 +395,24 @@ mod tests {
+         assert_eq!(d.error, None);
+     }
+ 
++    #[test]
++    fn f_and_z_answer_a_question_but_type_into_a_field() {
++        let letter = |code, ch| RawKey { code, ..typed(ch) };
++        let (f, z) = (letter(code::F, 'f'), letter(code::Z, 'z'));
++        let mut ask = Dialog::confirm("Delete?", "");
++        assert_eq!(ask.key(&f), Out::Yes);
++        assert_eq!(ask.key(&z), Out::No);
++        let held = RawKey {
++            state: State::Repeat,
++            ..f
++        };
++        assert_eq!(ask.key(&held), Out::Nothing);
++        let mut text = Dialog::text("Name", "");
++        assert_eq!(text.key(&f), Out::Nothing);
++        assert_eq!(text.key(&z), Out::Nothing);
++        assert_eq!(text.take_text(), "fz");
++    }
++
+     #[test]
+     fn alt_shows_and_hides_a_password_and_tab_does_not() {
+         let mut d = Dialog::password("Password");
+diff --git a/crates/gh0st-app/src/key.rs b/crates/gh0st-app/src/key.rs
+index 8ee33d2..2544095 100644
+--- a/crates/gh0st-app/src/key.rs
++++ b/crates/gh0st-app/src/key.rs
+@@ -11,21 +11,55 @@ pub(crate) fn digit_code(n: u8) -> u16 {
+     }
+ }
+ 
++/// Movement a press means: the arrow codes and Fn+F/X/Z/C always, and the
++/// letters around F where `letters` move. R is up, X down, D left, G right.
++pub(crate) fn nav(k: &keys::Key, letters: bool) -> Option<keys::Nav> {
++    if let Some(nav) = k.nav(false) {
++        return Some(nav);
++    }
++    if !letters || k.ctrl || k.alt {
++        return None;
++    }
++    match keys::base_char(k.code)? {
++        'r' => Some(keys::Nav::Up),
++        'x' => Some(keys::Nav::Down),
++        'd' => Some(keys::Nav::Left),
++        'g' => Some(keys::Nav::Right),
++        _ => None,
++    }
++}
++
++/// Enter, or F in the middle of the letters that move.
++pub(crate) fn is_ok(k: &keys::Key) -> bool {
++    k.code == code::ENTER || bare(k, code::F)
++}
++
++/// Esc, or Z beside the letters that move.
++pub(crate) fn is_back(k: &keys::Key) -> bool {
++    k.code == code::ESC || bare(k, code::Z)
++}
++
++/// The letter `c` without Fn, Ctrl or Alt.
++pub(crate) fn bare(k: &keys::Key, c: u16) -> bool {
++    k.code == c && !k.fn_ && !k.ctrl && !k.alt
++}
++
+ /// One key press. Held keys repeat as more presses of the same key; the SDK
+ /// sends releases to no one.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ #[non_exhaustive]
+ pub enum Key {
+-    /// Fn+F, or F when the page is not typing.
++    /// Fn+F, or R when the page is not typing.
+     Up,
+     /// Fn+X, or X when the page is not typing.
+     Down,
+-    /// Fn+Z, or Z when the page is not typing.
++    /// Fn+Z, or D when the page is not typing.
+     Left,
+-    /// Fn+C, or C when the page is not typing.
++    /// Fn+C, or G when the page is not typing.
+     Right,
++    /// Enter, or F when the page is not typing.
+     Enter,
+-    /// Esc, or 4 when not typing, as template apps have it. The SDK goes
++    /// Esc, or Z or 4 when not typing, as template apps have it. The SDK goes
+     /// back a page on it unless [`Page::back`] says no. It never closes the
+     /// first page: Esc held 3 s, the shell closes the app.
+     ///
+@@ -52,9 +86,9 @@ pub enum Key {
+ pub use gh0st_core::keys::code as codes;
+ 
+ /// Maps a raw key to what the page sees. `typing` keeps letters and digits as
+-/// characters; `chips` says which of keys 4 to 7 have a chip. Without one,
+-/// 4 is Back, as in the template.
+-pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key> {
++/// characters; `digits` keeps only the digits. `chips` says which of keys 4 to
++/// 7 have a chip. Without one, 4 is Back, as in the template.
++pub(crate) fn map(raw: &keys::Key, typing: bool, digits: bool, chips: [bool; 4]) -> Option<Key> {
+     if raw.state == State::Release {
+         return None;
+     }
+@@ -66,7 +100,7 @@ pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key
+         return None;
+     }
+     let repeat = raw.state == State::Repeat;
+-    if let Some(nav) = raw.nav(!typing && !raw.ctrl && !raw.alt) {
++    if let Some(nav) = nav(raw, !typing) {
+         return Some(match nav {
+             keys::Nav::Up => Key::Up,
+             keys::Nav::Down => Key::Down,
+@@ -74,6 +108,12 @@ pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key
+             keys::Nav::Right => Key::Right,
+         });
+     }
++    if !typing && bare(raw, code::F) {
++        return (!repeat).then_some(Key::Enter);
++    }
++    if !typing && bare(raw, code::Z) {
++        return (!repeat).then_some(Key::Back);
++    }
+     // A key script's Fn and a letter stand for the driver's key.
+     let key = match keys::layered(raw) {
+         code::ESC => Key::Back,
+@@ -88,7 +128,7 @@ pub(crate) fn map(raw: &keys::Key, typing: bool, chips: [bool; 4]) -> Option<Key
+             Some(d @ '4'..='7') if !typing && chips[(d as u8 - b'4') as usize] => {
+                 Key::Soft(d as u8 - b'0')
+             }
+-            Some('4') if !typing => Key::Back,
++            Some('4') if !typing && !digits => Key::Back,
+             Some(ch) => Key::Char(ch),
+             None => Key::Other(c),
+         },
+@@ -126,10 +166,13 @@ mod tests {
+     fn alt_alone_reaches_a_typing_page_only() {
+         let mut kb = Keyboard::new(Vec::new());
+         let alt = press(&mut kb, code::LEFTALT);
+-        assert_eq!(map(&alt, true, [false; 4]), Some(Key::Other(code::LEFTALT)));
+-        assert_eq!(map(&alt, false, [false; 4]), None);
++        assert_eq!(
++            map(&alt, true, false, [false; 4]),
++            Some(Key::Other(code::LEFTALT))
++        );
++        assert_eq!(map(&alt, false, false, [false; 4]), None);
+         let x = press(&mut kb, code::X);
+-        assert_eq!(map(&x, true, [false; 4]), Some(Key::Alt('x')));
++        assert_eq!(map(&x, true, false, [false; 4]), Some(Key::Alt('x')));
+     }
+ 
+     #[test]
+@@ -137,23 +180,63 @@ mod tests {
+         let mut kb = Keyboard::new(Vec::new());
+         kb.event(code::FN, 1, 0);
+         let n = press(&mut kb, 49);
+-        assert_eq!(map(&n, true, [false; 4]), Some(Key::Other(code::END)));
++        assert_eq!(
++            map(&n, true, false, [false; 4]),
++            Some(Key::Other(code::END))
++        );
+         let bksp = press(&mut kb, code::BACKSPACE);
+-        assert_eq!(map(&bksp, true, [false; 4]), Some(Key::Delete));
++        assert_eq!(map(&bksp, true, false, [false; 4]), Some(Key::Delete));
+         let z = press(&mut kb, code::Z);
+-        assert_eq!(map(&z, true, [false; 4]), Some(Key::Left));
++        assert_eq!(map(&z, true, false, [false; 4]), Some(Key::Left));
+         // The device's own Fn+K: Home, with Fn still down.
+         let home = press(&mut kb, code::HOME);
+-        assert_eq!(map(&home, true, [false; 4]), Some(Key::Other(code::HOME)));
+-        assert_eq!(map(&home, false, [false; 4]), Some(Key::Other(code::HOME)));
++        assert_eq!(
++            map(&home, true, false, [false; 4]),
++            Some(Key::Other(code::HOME))
++        );
++        assert_eq!(
++            map(&home, false, false, [false; 4]),
++            Some(Key::Other(code::HOME))
++        );
+     }
+ 
+     #[test]
+     fn letters_move_unless_typing() {
+         let mut kb = Keyboard::new(Vec::new());
+-        let x = press(&mut kb, code::X);
+-        assert_eq!(map(&x, false, [false; 4]), Some(Key::Down));
+-        assert_eq!(map(&x, true, [false; 4]), Some(Key::Char('x')));
++        for (c, want) in [
++            ('r', Key::Up),
++            ('x', Key::Down),
++            ('d', Key::Left),
++            ('g', Key::Right),
++            ('f', Key::Enter),
++            ('z', Key::Back),
++            ('c', Key::Char('c')),
++        ] {
++            let k = press(&mut kb, keys::code_for_char(c).unwrap());
++            assert_eq!(map(&k, false, false, [false; 4]), Some(want), "{c}");
++            assert_eq!(map(&k, true, false, [false; 4]), Some(Key::Char(c)));
++        }
++    }
++
++    #[test]
++    fn printed_fn_arrows_stay_arrows() {
++        let mut kb = Keyboard::new(Vec::new());
++        kb.event(code::FN, 1, 0);
++        for (c, want) in [('f', Key::Up), ('z', Key::Left)] {
++            let k = press(&mut kb, keys::code_for_char(c).unwrap());
++            assert_eq!(map(&k, false, false, [false; 4]), Some(want));
++        }
++    }
++
++    #[test]
++    fn a_held_ok_or_back_letter_acts_once() {
++        let mut kb = Keyboard::new(Vec::new());
++        for c in ['f', 'z'] {
++            press(&mut kb, keys::code_for_char(c).unwrap());
++            let again = kb.repeat_due(1000).unwrap();
++            assert_eq!(map(&again, false, false, [false; 4]), None);
++            assert!(map(&again, true, false, [false; 4]).is_some());
++        }
+     }
+ 
+     #[test]
+@@ -161,16 +244,17 @@ mod tests {
+         let mut kb = Keyboard::new(Vec::new());
+         let six = press(&mut kb, 7);
+         let chips = [false, false, true, false];
+-        assert_eq!(map(&six, false, chips), Some(Key::Soft(6)));
+-        assert_eq!(map(&six, true, chips), Some(Key::Char('6')));
++        assert_eq!(map(&six, false, false, chips), Some(Key::Soft(6)));
++        assert_eq!(map(&six, true, false, chips), Some(Key::Char('6')));
+         let five = press(&mut kb, 6);
+-        assert_eq!(map(&five, false, chips), Some(Key::Char('5')));
++        assert_eq!(map(&five, false, false, chips), Some(Key::Char('5')));
+         let four = press(&mut kb, 5);
+-        assert_eq!(map(&four, false, chips), Some(Key::Back));
+-        assert_eq!(map(&four, true, chips), Some(Key::Char('4')));
++        assert_eq!(map(&four, false, false, chips), Some(Key::Back));
++        assert_eq!(map(&four, true, false, chips), Some(Key::Char('4')));
++        assert_eq!(map(&four, false, true, chips), Some(Key::Char('4')));
+         // A page with a chip on 4 takes the key; Esc stays Back.
+         let chips = [true, false, true, false];
+-        assert_eq!(map(&four, false, chips), Some(Key::Soft(4)));
++        assert_eq!(map(&four, false, false, chips), Some(Key::Soft(4)));
+     }
+ 
+     #[test]
+@@ -178,8 +262,8 @@ mod tests {
+         let mut kb = Keyboard::new(Vec::new());
+         press(&mut kb, code::LEFTCTRL);
+         let s = press(&mut kb, 31);
+-        assert_eq!(map(&s, false, [false; 4]), Some(Key::Ctrl('s')));
++        assert_eq!(map(&s, false, false, [false; 4]), Some(Key::Ctrl('s')));
+         let esc = press(&mut kb, code::ESC);
+-        assert_eq!(map(&esc, false, [false; 4]), Some(Key::Back));
++        assert_eq!(map(&esc, false, false, [false; 4]), Some(Key::Back));
+     }
+ }
+diff --git a/crates/gh0st-app/src/menu.rs b/crates/gh0st-app/src/menu.rs
+index 50134d1..c0f2dc7 100644
+--- a/crates/gh0st-app/src/menu.rs
++++ b/crates/gh0st-app/src/menu.rs
+@@ -4,7 +4,8 @@
+ 
+ use crate::command::{Command, Commands, Hit, Kind, Step};
+ use crate::hit::{HitMap, Target};
+-use gh0st_core::keys::{Key as RawKey, Nav, State, code};
++use crate::key;
++use gh0st_core::keys::{Key as RawKey, Nav, State};
+ use gh0st_ui::marquee::Marquee;
+ use gh0st_ui::widgets::{self, Trailing};
+ use gh0st_ui::{Canvas, Rect, Theme};
+@@ -183,7 +184,7 @@ impl Menu {
+         if k.state == State::Release {
+             return Out::Nothing;
+         }
+-        let nav = (!k.ctrl && !k.alt).then(|| k.nav(true)).flatten();
++        let nav = key::nav(k, true);
+         if let Some(nav) = nav {
+             let n = self.rows.len();
+             match nav {
+@@ -217,14 +218,15 @@ impl Menu {
+         if k.state == State::Repeat {
+             return Out::Nothing;
+         }
+-        match k.code {
+-            code::ESC if self.armed => {
++        if key::is_back(k) {
++            if self.armed {
+                 self.armed = false;
+                 return Out::Nothing;
+             }
+-            code::ESC => return Out::Close,
+-            code::ENTER => return self.pick(Step::Run),
+-            _ => {}
++            return Out::Close;
++        }
++        if key::is_ok(k) {
++            return self.pick(Step::Run);
+         }
+         match self.cmds.accelerator(k) {
+             Some(hit) => self.accelerate(hit),
+@@ -538,12 +540,12 @@ impl Sheet {
+         }
+         let page = self.visible.get().saturating_sub(1).max(1);
+         let last = self.lines.len().saturating_sub(self.visible.get());
+-        match (!k.ctrl && !k.alt).then(|| k.nav(true)).flatten() {
++        match key::nav(k, true) {
+             Some(Nav::Up) => self.first = self.first.saturating_sub(1),
+             Some(Nav::Down) => self.first = (self.first + 1).min(last),
+             Some(Nav::Left) => self.first = self.first.saturating_sub(page),
+             Some(Nav::Right) => self.first = (self.first + page).min(last),
+-            None if k.state == State::Press && matches!(k.code, code::ESC | code::ENTER) => {
++            None if k.state == State::Press && (key::is_back(k) || key::is_ok(k)) => {
+                 return SheetOut::Back;
+             }
+             None if k.state == State::Press && k.ch == Some('8') => return SheetOut::Menu,
+@@ -594,6 +596,7 @@ impl Sheet {
+ mod tests {
+     use super::*;
+     use gh0st_core::keys::Keyboard;
++    use gh0st_core::keys::code;
+ 
+     fn press(c: u16) -> RawKey {
+         Keyboard::new(Vec::new()).event(c, 1, 0).unwrap()
+@@ -603,7 +606,7 @@ mod tests {
+         let mut cs = Commands::new();
+         cs.group("View");
+         cs.add(Command::action(1, "Scroll mode"));
+-        cs.add(Command::choice(2, "Text size", "8x14").keys("r t"));
++        cs.add(Command::choice(2, "Text size", "8x14").keys("q t"));
+         cs.add(Command::toggle(3, "Top bar", true).keys("b"));
+         cs.add(Command::action(4, "Scroll up").keys("f").keys_only());
+         Menu::new(0, cs, None, true, false)
+@@ -622,7 +625,7 @@ mod tests {
+     fn choices_step_in_place_and_actions_close() {
+         let mut m = menu();
+         assert_eq!(
+-            m.key(&press(19)),
++            m.key(&press(16)),
+             Out::Run {
+                 id: 2,
+                 step: Step::Prev,
+@@ -649,6 +652,18 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn letters_around_f_move_and_f_picks() {
++        let mut m = menu();
++        for (c, id) in [('x', 2), ('r', 1)] {
++            let code = gh0st_core::keys::code_for_char(c).unwrap();
++            assert_eq!(m.key(&press(code)), Out::Nothing);
++            assert_eq!(m.selected_id(), Some(id));
++        }
++        assert!(matches!(m.key(&press(code::F)), Out::Run { id: 1, .. }));
++        assert_eq!(m.key(&press(code::Z)), Out::Close);
++    }
++
+     #[test]
+     fn close_app_asks_first() {
+         let mut m = menu();
+diff --git a/crates/gh0st-app/src/page.rs b/crates/gh0st-app/src/page.rs
+index 02744b2..1a029e1 100644
+--- a/crates/gh0st-app/src/page.rs
++++ b/crates/gh0st-app/src/page.rs
+@@ -129,6 +129,12 @@ pub trait Page {
+         false
+     }
+ 
++    /// True where digits type while letters move, as a list that takes a
++    /// number. 4 is then the digit and not Back. Chips keep their keys.
++    fn digits_type(&self) -> bool {
++        false
++    }
++
+     /// A dialog from [`Cx::ask`] closed: Yes with its field's text, or No.
+     fn answer(&mut self, id: u32, answer: Answer, cx: &mut Cx) {
+         let _ = (id, answer, cx);
+diff --git a/crates/gh0st-app/src/picker.rs b/crates/gh0st-app/src/picker.rs
+index 792b779..648e119 100644
+--- a/crates/gh0st-app/src/picker.rs
++++ b/crates/gh0st-app/src/picker.rs
+@@ -5,8 +5,9 @@
+ //! the choice's command id, as a key from a range would.
+ 
+ use crate::hit::{HitMap, Target};
++use crate::key;
+ use crate::menu::Menu;
+-use gh0st_core::keys::{Key as RawKey, Nav, State, code};
++use gh0st_core::keys::{Key as RawKey, Nav, State};
+ use gh0st_ui::marquee::Marquee;
+ use gh0st_ui::widgets;
+ use gh0st_ui::{Canvas, Rect, Theme};
+@@ -78,14 +79,14 @@ impl Picker {
+         if n == 0 {
+             return Out::Back;
+         }
+-        match (!k.ctrl && !k.alt).then(|| k.nav(true)).flatten() {
++        match key::nav(k, true) {
+             Some(Nav::Up) => self.sel = (self.sel + n - 1) % n,
+             Some(Nav::Down) => self.sel = (self.sel + 1) % n,
+             Some(Nav::Left | Nav::Right) => {}
+             None if k.state == State::Repeat => {}
+             None => match (k.code, k.ch) {
+-                (code::ESC, _) => return Out::Back,
+-                (code::ENTER, _) => return Out::Picked(self.sel),
++                _ if key::is_back(k) => return Out::Back,
++                _ if key::is_ok(k) => return Out::Picked(self.sel),
+                 // 8 is the menu's key: it goes back, as it closes the menu.
+                 (_, Some('8')) if !k.ctrl && !k.alt && !k.fn_ => return Out::Back,
+                 // 1 to 7 pick by place, as the rows read.
+@@ -136,6 +137,7 @@ impl Picker {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use gh0st_core::keys::code;
+ 
+     fn key(code: u16, ch: Option<char>) -> RawKey {
+         RawKey {
+diff --git a/crates/gh0st-app/src/runtime.rs b/crates/gh0st-app/src/runtime.rs
+index 02bd684..8136c97 100644
+--- a/crates/gh0st-app/src/runtime.rs
++++ b/crates/gh0st-app/src/runtime.rs
+@@ -1683,9 +1683,13 @@ impl Runtime {
+         }
+         let chips = self.chips_of(top, &bars);
+         let live = chips.each_ref().map(|c| c.is_some());
+-        let Some(k) = key::map(raw, typing, live) else {
++        let Some(k) = key::map(raw, typing, self.stack[top].digits_type(), live) else {
+             return;
+         };
++        if !typing && (key::bare(raw, keys_code::F) || key::bare(raw, keys_code::Z)) {
++            // A letter that acted must not type into what it opened.
++            self.take(raw.code);
++        }
+         match k {
+             Key::Back => self.back(top, raw.code, now),
+             Key::Soft(n) => {
+@@ -2075,7 +2079,7 @@ impl Runtime {
+         match &mut self.overlay {
+             Overlay::None | Overlay::Dialog { .. } => {}
+             Overlay::Pick(p) => {
+-                let moved = raw.state != State::Release && raw.nav(true).is_some();
++                let moved = raw.state != State::Release && key::nav(raw, true).is_some();
+                 let (owner, id) = (p.owner, p.id);
+                 match p.key(raw) {
+                     PickOut::Nothing if moved => self.sound(Sound::Move),
+@@ -2128,7 +2132,7 @@ impl Runtime {
+                     }
+                     return;
+                 }
+-                let moved = raw.state != State::Release && raw.nav(true).is_some();
++                let moved = raw.state != State::Release && key::nav(raw, true).is_some();
+                 match m.key(raw) {
+                     Out::Nothing if moved => self.sound(Sound::Move),
+                     Out::Nothing => {}

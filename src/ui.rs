@@ -288,8 +288,8 @@ fn channels(app: &Remote, ui: &mut Ui) {
     ui.note(match (app.config.instances.len() > 1, radio) {
         (true, true) => "Radio    Tab to TV",
         (true, false) => "TV channels    Tab to Radio",
-        (false, true) => "Tab to TV    Enter to play",
-        (false, false) => "Tab to Radio    Enter to play",
+        (false, true) => "Tab to TV    F to play",
+        (false, false) => "Tab to Radio    F to play",
     });
     if !state.online {
         ui.heading("Offline");
@@ -358,9 +358,9 @@ fn programme_strip(
             x,
             y,
             if radio {
-                "Radio   Enter to play"
+                "Radio   F to play"
             } else {
-                "TV   Enter to play"
+                "TV   F to play"
             },
             t.c.muted,
         );
@@ -483,7 +483,7 @@ fn addons(app: &Remote, ui: &mut Ui) {
             line(ui, t.f.title, t.m.head_h, t.c.fg, browser.title());
             ui.space(t.m.gap);
             ui.progress("Loading…", None, browser.phase);
-            ui.note("Type to filter while loading");
+            ui.note("T to filter while loading");
         } else if let Some(list) = browser.visible() {
             if list.selected().is_some() {
                 return catalogue(app, ui, list, browser.current().map(|l| l.youtube));
@@ -550,7 +550,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
                     }
                 })
                 .collect();
-            ui.note(&format!("Enter to edit   ·   Seek step {} s", cfg.step));
+            ui.note(&format!("F to edit   ·   Seek step {} s", cfg.step));
             return ui.list(list, &rows);
         }
         Panel::Remote | Panel::Addons => {}
@@ -627,7 +627,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             playing(player, ui, false, logo);
             if state.full_channel() {
                 ui.keys(&[KeyHint::new(
-                    if cfg.classic { "r x" } else { "f x" },
+                    "r x",
                     if player.radio() {
                         "station +/-"
                     } else {
@@ -661,34 +661,22 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     });
     ui.space((ui.rest().h - hints_h).max(0));
     if full {
-        ui.keys(&[
-            space,
-            KeyHint::new(if cfg.classic { "d g" } else { "z c" }, "seek"),
-            KeyHint::new(if cfg.classic { "f" } else { "Enter" }, "OSD"),
-        ]);
+        ui.keys(&[space, KeyHint::new("d g", "seek"), KeyHint::new("f", "OSD")]);
     } else if media.is_some_and(Playback::radio) {
-        ui.keys(&[
-            space,
-            KeyHint::new("s", "stop"),
-            KeyHint::new("Enter", "OK"),
-        ]);
+        ui.keys(&[space, KeyHint::new("s", "stop"), KeyHint::new("f", "OK")]);
     } else if media.is_some() {
-        ui.keys(&[
-            space,
-            KeyHint::new("j l", "seek"),
-            KeyHint::new("Enter", "OK"),
-        ]);
+        ui.keys(&[space, KeyHint::new("j l", "seek"), KeyHint::new("f", "OK")]);
     } else if cfg.classic {
         ui.keys(&[
-            KeyHint::new("z", "back"),
-            KeyHint::new("c", "menu"),
-            KeyHint::new("Tab", "layout"),
+            KeyHint::new("0", "favourites"),
+            KeyHint::new("Tab", "cover"),
         ]);
     } else {
         ui.keys(&[
-            KeyHint::new("f x z c", "move"),
-            KeyHint::new("Enter", "OK"),
-            KeyHint::new("Bksp", "back"),
+            KeyHint::new("r x d g", "move"),
+            KeyHint::new("f", "OK"),
+            KeyHint::new("z", "back"),
+            KeyHint::new("0", "fav"),
         ]);
     }
     let volume = state.volume.map(|n| format!("volume {n}%"));
