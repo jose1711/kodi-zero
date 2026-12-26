@@ -130,6 +130,7 @@ impl Remote {
         {
             self.art.clear(cx);
             self.logo.clear(cx);
+            self.poster.clear(cx);
             self.background.clear(cx);
             if let Some(k) = next.current() {
                 self.client.http_port_changed(k.http_port, cx);

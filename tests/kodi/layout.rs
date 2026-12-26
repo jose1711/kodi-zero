@@ -99,6 +99,44 @@ fn video() -> (Fake, Hosts, Peer) {
 }
 
 #[test]
+fn seven_taps_play_or_pause_and_holds_to_stop_never_both() {
+    let (mut f, _hosts, mut p) = video();
+    for down in [100, 500] {
+        f.ui.keys("down 7").wait(down);
+        p.quiet();
+        f.ui.keys("up 7");
+        assert_eq!(p.recv("Player.PlayPause")["params"]["playerid"], 1);
+        p.quiet();
+    }
+    f.ui.keys("down 7").wait(500);
+    screen(&mut f.ui, "hold-to-stop");
+    f.ui.wait(250);
+    assert_eq!(p.recv("Player.Stop")["params"]["playerid"], 1);
+    f.ui.wait(700).keys("up 7").wait(100);
+    p.quiet();
+    // Space still reacts at once and has no second function.
+    f.ui.keys("down space");
+    p.recv("Player.PlayPause");
+    f.ui.wait(900).keys("up space");
+    p.quiet();
+}
+
+#[test]
+fn holding_seven_is_dropped_by_the_menu_and_by_a_kodi_input() {
+    let (mut f, _hosts, mut p) = video();
+    for held in [100, 900] {
+        f.ui.keys("down 7\n8").wait(held).keys("up 7\nesc");
+    }
+    f.ui.keys("h");
+    p.recv("Input.Home"); // Fails on any player command before it.
+    f.ui.keys("down 7");
+    p.notify("Input.OnInputRequested", json!({"title":"Search"}));
+    f.ui.pump(20).wait(900).keys("up 7\nenter");
+    assert_eq!(p.recv("Input.SendText")["params"]["text"], "");
+    p.quiet();
+}
+
+#[test]
 fn classic_video_routes_pad_to_seek_and_osd() {
     let (mut f, _hosts, mut p) = video();
     assert!(pad(&mut f.ui));
@@ -186,7 +224,7 @@ fn classic_letters_and_tab_stay_local_in_editors_lists_and_panels() {
         {"addonid":"plugin.video.other","name":"Other","enabled":true},
         {"addonid":"plugin.video.match","name":"RDFGXZC","enabled":true}
     ]}));
-    f.ui.pump(20).keys("tab\ntype rdfgxzc");
+    f.ui.pump(20).keys("tab\ntab\ntab\ntype rdfgxzc");
     assert!(f
         .ui
         .hits()

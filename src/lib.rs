@@ -11,6 +11,7 @@ mod log;
 mod logo;
 mod palette;
 mod power;
+mod programme;
 mod protocol;
 mod redact;
 mod settings;
@@ -29,6 +30,7 @@ const FANART: u32 = 1000;
 const LOG: u32 = 1001;
 const FILTER_LOG: u32 = 1002;
 const REFRESH_LOG: u32 = 1003;
+const VERSION: u32 = 1004;
 
 // One definition for the keyboard, SDK Help and menu.
 const KEYS: &[(KeyAction, &str, &str)] = &[
@@ -97,6 +99,7 @@ pub struct Remote {
     art: art::Art<gh0st_app::gfx::Image>,
     background: art::Art<fanart::Background>,
     logo: art::Art<logo::Logo>,
+    poster: art::Art<logo::Mini>,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
 }
@@ -115,7 +118,14 @@ impl Remote {
     pub fn with_image_helper(mut self, binary: PathBuf) -> Self {
         self.background.helper = Some(binary.clone());
         self.logo.helper = Some(binary.clone());
+        self.poster.helper = Some(binary.clone());
         self.art.helper = Some(binary);
+        self
+    }
+
+    /// Provide a repeatable wall clock for SDK simulator runs.
+    pub fn with_clock(mut self, clock: fn() -> i64) -> Self {
+        self.client.clock = Some(clock);
         self
     }
 
@@ -140,7 +150,8 @@ impl Remote {
                 .channels
                 .list
                 .selected()
-                .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
+                .and_then(|item| item.picture(self.client.now()))
+                .map_or(&[], std::slice::from_ref),
             Panel::Favourites => state
                 .favourites
                 .selected()
@@ -165,7 +176,12 @@ impl Remote {
                 None
             };
         self.logo.want(addr, logos, cx);
-        if matches!(self.panel, Panel::Remote) && !logos.is_empty() && !self.logo.failed() {
+        let channels = matches!(self.panel, Panel::Channels);
+        self.poster
+            .want(addr, if channels { urls } else { &[] }, cx);
+        if channels
+            || (matches!(self.panel, Panel::Remote) && !logos.is_empty() && !self.logo.failed())
+        {
             self.art.want(None, &[], cx);
         } else {
             self.art.want(addr, urls, cx);
@@ -238,9 +254,9 @@ impl Page for Remote {
 
     fn about(&self) -> &str {
         if self.config.classic {
-            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 5 or E opens video and music plug-ins. 9 opens channels via HTTP. Tab switches TV and radio. Type a number or name and press Enter. In full-screen PVR TV or radio visualization, up/down change stations once per press. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP."
+            concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 5 or E opens video and music plug-ins. Tab there shows all, music or video. 7 plays or pauses, hold it to stop. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number or station name and press Enter. In full-screen PVR TV or radio visualization, up/down change stations once per press. Toggle the fanart background in menu 8. Use a trusted network. Keys and text go over plain TCP.")
         } else {
-            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 5 or E opens video and music plug-ins. 9 opens channels via HTTP. Tab switches TV and radio. Type a number or name and press Enter. In full-screen PVR TV or radio visualization, up/down change stations once per press. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+            concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. Menu 8 opens Kodi log. E filters errors and warnings, R refreshes. F/X scroll and Z/C page. Esc returns. 1 opens TV and power. 5 or E opens video and music plug-ins. Tab there shows all, music or video. 7 plays or pauses, hold it to stop. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number or station name and press Enter. In full-screen PVR TV or radio visualization, up/down change stations once per press. Menu 8 also has volume, TV controls and a fanart background switch. 4 or Bksp goes back in Kodi. T opens text entry. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek.")
         }
     }
 
@@ -269,6 +285,7 @@ impl Page for Remote {
     fn stop(&mut self, cx: &mut Cx) {
         self.art.clear(cx);
         self.logo.clear(cx);
+        self.poster.clear(cx);
         self.background.clear(cx);
         self.client.end_wake(cx);
         self.client.stop(cx);
@@ -286,6 +303,7 @@ impl Page for Remote {
             }
             self.art.clear(cx);
             self.logo.clear(cx);
+            self.poster.clear(cx);
             self.background.clear(cx);
             self.client.end_wake(cx);
             self.client.stop(cx);
@@ -298,7 +316,7 @@ impl Page for Remote {
             self.update_art(cx);
             return;
         }
-        if self.art.ready(w, cx) || self.background.ready(w, cx) {
+        if self.art.ready(w, cx) || self.poster.ready(w, cx) || self.background.ready(w, cx) {
             return;
         }
         if let Some(k) = self.config.instances.get_mut(self.config.active) {
@@ -341,10 +359,12 @@ impl Page for Remote {
         if self.typing_guard == Some(t) {
             self.typing_guard = None;
         } else {
-            self.client.timer(t, &self.config, cx);
+            self.client
+                .timer(t, &self.config, matches!(self.panel, Panel::Channels), cx);
             self.update_art(cx);
             self.art.timer(t, cx);
             self.logo.timer(t, cx);
+            self.poster.timer(t, cx);
             self.background.timer(t, cx);
         }
     }
@@ -383,7 +403,7 @@ impl Page for Remote {
                 .chip(4, Chip::new("arrow-left", "Back").runs(Back as u32))
                 .chip(5, Chip::new("layout-grid", "Addons").runs(Addons as u32))
                 .chip(6, Chip::new("house", "Home").runs(Home as u32))
-                .chip(7, play.runs(Play as u32));
+                .chip(7, play.runs(Play as u32).hold_runs(Stop as u32));
         }
         if matches!(self.panel, Panel::Log) {
             return log::bars();
@@ -509,6 +529,11 @@ impl Page for Remote {
                 _ => cmd.keys_only(),
             });
         }
+        // Information only, so the row is dimmed and Enter does nothing.
+        c.add(
+            Command::action(VERSION, concat!("Kodi Zero ", env!("CARGO_PKG_VERSION")))
+                .enabled(false),
+        );
     }
 
     fn command(&mut self, id: u32, _: Step, cx: &mut Cx) {
@@ -764,6 +789,20 @@ mod tests {
             assert_eq!(count > 1, "fxzcjlvbyu".contains(&name), "{name}");
             d.wait(1000);
             assert_eq!(log.borrow().len(), count);
+        }
+    }
+
+    #[test]
+    fn about_and_package_carry_the_crate_version() {
+        let version = env!("CARGO_PKG_VERSION");
+        let control = include_str!("../DEBIAN/control");
+        assert!(control.lines().any(|l| l == format!("Version: {version}")));
+        let mut remote = Remote::default();
+        for classic in [false, true] {
+            remote.config.classic = classic;
+            assert!(remote
+                .about()
+                .starts_with(&format!("Kodi Zero {version}. ")));
         }
     }
 

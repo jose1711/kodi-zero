@@ -92,9 +92,6 @@ impl Media {
     pub fn from(item: &Value) -> Self {
         let mut title = label(&item["title"]);
         let fallback = label(&item["label"]);
-        if title.is_empty() {
-            title.clone_from(&fallback);
-        }
         let channel = label(&item["channel"]);
         if !channel.is_empty() || item["type"] == "channel" {
             let name = if channel.is_empty() {
@@ -102,13 +99,20 @@ impl Media {
             } else {
                 channel
             };
-            if !name.is_empty() {
-                let detail = if name == title { String::new() } else { title };
+            if name.is_empty() {
                 return Self {
-                    title: name,
-                    detail,
+                    title,
+                    detail: String::new(),
                 };
             }
+            let detail = if name == title { String::new() } else { title };
+            return Self {
+                title: name,
+                detail,
+            };
+        }
+        if title.is_empty() {
+            title = fallback;
         }
         let show = label(&item["showtitle"]);
         let mut detail = String::new();
@@ -205,6 +209,9 @@ impl Playback {
     }
 }
 
+const KEYBOARD: i64 = 10103;
+const NUMBER_PAD: i64 = 10109;
+
 pub struct Input {
     pub title: String,
     pub field: TextField,
@@ -213,7 +220,22 @@ pub struct Input {
 
 impl Input {
     pub fn active(&self, gui: &Gui) -> bool {
-        self.requested || matches!(gui.id, Some(10103 | 10109))
+        self.requested || matches!(gui.id, Some(KEYBOARD | NUMBER_PAD))
+    }
+
+    /// Kodi announces an input once, when it opens. After a reconnect only
+    /// the active window tells. Its type is unknown, so hide what may be a PIN.
+    pub fn found(gui: &Gui) -> Option<Self> {
+        let (title, field) = match gui.id? {
+            KEYBOARD => ("Kodi input", TextField::new()),
+            NUMBER_PAD => ("Kodi number pad", TextField::masked()),
+            _ => return None,
+        };
+        Some(Self {
+            title: title.into(),
+            field,
+            requested: true,
+        })
     }
 
     pub fn manual() -> Self {
@@ -304,6 +326,8 @@ pub struct State {
     pub gui: Gui,
     pub player: Option<Playback>,
     pub input: Option<Input>,
+    // The open Kodi input was already offered. Esc must not bring it back.
+    pub offered: bool,
 }
 
 impl State {
@@ -387,6 +411,16 @@ mod tests {
             "TV"
         );
         assert!(Media::from(&Value::Null).title.is_empty());
+    }
+    #[test]
+    fn channel_detail_only_uses_a_distinct_programme_title() {
+        for (title, detail) in [("", ""), ("Rádio", ""), ("Ľudové piesne", "Ľudové piesne")] {
+            let m = Media::from(
+                &json!({"type":"channel","channel":"Rádio","label":"Other","title":title}),
+            );
+            assert_eq!(m.title, "Rádio");
+            assert_eq!(m.detail, detail);
+        }
     }
     #[test]
     fn both_password_types_are_masked() {

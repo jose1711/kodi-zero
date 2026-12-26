@@ -1309,6 +1309,8 @@ impl Runtime {
     /// cancel, as for a mouse pulled out. The drag stays.
     fn cancel_click(&mut self, x: i32, y: i32, now: u64) {
         if let Some((_, Some(code))) = self.pointer_down.take() {
+            // No click, so no tap either.
+            self.hold = None;
             self.raw_key(code, 0, now);
         }
         let Some(top) = self.stack.len().checked_sub(1) else {
@@ -1362,6 +1364,8 @@ impl Runtime {
     /// hears it, to drop a drag.
     fn cancel_press(&mut self, x: i32, y: i32, now: u64) {
         if let Some((_, Some(code))) = self.pointer_down.take() {
+            // No click, so no tap either.
+            self.hold = None;
             self.raw_key(code, 0, now);
         }
         // A scroll's page heard its cancel when it began.
@@ -1767,7 +1771,11 @@ impl Runtime {
         self.pressed = Some((code, n));
         self.dirty = true;
         self.sound(Sound::Select);
-        if chip.hold {
+        if chip.hold_command.is_some() {
+            // Its repeats must not type into a field that opens meanwhile.
+            self.spent = Some(code);
+        }
+        if chip.hold || chip.hold_command.is_some() {
             self.hold = Some(Hold {
                 code,
                 what: Held::Chip(n),
@@ -1901,8 +1909,16 @@ impl Runtime {
         if let Held::Chip(n) = h.what {
             let top = self.stack.len().saturating_sub(1);
             let bars = self.top_bars();
-            let word = self.chips_of(top, &bars)[(n - 4) as usize]
-                .as_ref()
+            let chip = self.chips_of(top, &bars)[(n - 4) as usize].clone();
+            if let Some(c) = chip.as_ref().filter(|c| c.hold_command.is_some()) {
+                // A tap. What opened over the page meanwhile has the keys.
+                self.dirty = true;
+                if matches!(self.overlay, Overlay::None) {
+                    self.run_chip(top, n, c.command, now);
+                }
+                return;
+            }
+            let word = chip
                 .map(|c| c.word.to_lowercase())
                 .unwrap_or_default();
             self.show_toast(format!("Hold to {word}"), Tone::Info, now);
@@ -1953,6 +1969,9 @@ impl Runtime {
                     if word.is_empty() {
                         word = c.label.to_string();
                     }
+                }
+                if let Some(c) = chip.hold_command.and_then(|id| cmds.iter().find(|c| c.id == id)) {
+                    word = format!("{word}, hold {} for {}", k + 4, c.label.to_lowercase());
                 }
                 under.push((keys, word));
             }
@@ -2502,10 +2521,14 @@ impl Runtime {
             Held::Chip(n) => {
                 let top = self.stack.len().saturating_sub(1);
                 let bars = self.top_bars();
-                let command = self.chips_of(top, &bars)[(n - 4) as usize]
-                    .as_ref()
-                    .and_then(|c| c.command);
-                self.run_chip(top, n, command, now);
+                let chip = self.chips_of(top, &bars)[(n - 4) as usize].clone();
+                if let Some(id) = chip.as_ref().and_then(|c| c.hold_command) {
+                    if matches!(self.overlay, Overlay::None) {
+                        self.run_chip(top, n, Some(id), now);
+                    }
+                    return;
+                }
+                self.run_chip(top, n, chip.and_then(|c| c.command), now);
             }
         }
     }
@@ -2768,7 +2791,13 @@ impl Runtime {
                     };
                     let n = k as u8 + 4;
                     let look = match &self.hold {
-                        Some(h) if h.what == Held::Chip(n) => Look::Hold(h.pc),
+                        // A tap with a second command stays a plain press.
+                        Some(h)
+                            if h.what == Held::Chip(n)
+                                && (c.hold_command.is_none() || h.pc >= 30) =>
+                        {
+                            Look::Hold(h.pc)
+                        }
                         // A red chip stays red while its key is down.
                         _ if self.pressed.is_some_and(|p| p.1 == n)
                             && !matches!(c.look, Look::Danger | Look::DangerMain) =>

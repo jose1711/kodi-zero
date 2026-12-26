@@ -19,6 +19,10 @@ impl Fake {
     }
 
     fn with_http(http: u16) -> Self {
+        Self::configured(http, |app| app)
+    }
+
+    fn configured(http: u16, configure: impl FnOnce(Remote) -> Remote) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
@@ -33,7 +37,7 @@ impl Fake {
                 .to_string(),
         )
         .unwrap();
-        let ui = Driver::new(Remote::with_file(path.clone()));
+        let ui = Driver::new(configure(Remote::with_file(path.clone())));
         fs::remove_file(path).unwrap();
         Self { listener, ui }
     }
@@ -272,7 +276,6 @@ fn remote_chips_run_once_even_when_held() {
             json!({"type":"xbmc.addon.video","properties":["name","enabled","thumbnail"]}),
         ),
         (6, "Input.Home", json!({})),
-        (7, "Input.ExecuteAction", json!({"action":"playpause"})),
     ] {
         let mut f = Fake::new();
         let mut p = f.connect();
@@ -684,6 +687,50 @@ fn requested_draft_survives_disconnect_failed_enter_and_pause() {
     p.quiet();
     f.ui.keys("enter");
     assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "123sf");
+}
+
+#[test]
+fn input_opened_while_away_is_offered_once_after_each_reconnect() {
+    for (id, name) in [(10103, "found-keyboard"), (10109, "found-number-pad")] {
+        let mut f = Fake::new();
+        let p = f.connect();
+        f.ui.pause();
+        drop(p); // Kodi announces the input to nobody.
+        f.ui.wait(5000).resume();
+        let mut p = f.accept();
+        p.answer("JSONRPC.SetConfiguration", json!({}));
+        p.gui(id);
+        p.answer("Player.GetActivePlayers", json!([]));
+        p.volume(83, false);
+        f.ui.pump(20);
+        assert_eq!(f.ui.title(), "Kodi text");
+        f.ui.keys("type 12");
+        screen(&mut f.ui, name);
+        // Esc wins over later polls of the same open dialog.
+        f.ui.keys("esc").wait(1000);
+        p.gui(id);
+        f.ui.pump(20);
+        assert_eq!(f.ui.title(), "Kodi Zero");
+        f.ui.keys("t\ntype 4321\nenter");
+        assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "4321");
+        assert_ne!(f.ui.toast(), Some("Text needs an open Kodi input field"));
+        // The next one is announced as usual.
+        p.notify("Input.OnInputFinished", Value::Null);
+        p.notify("Input.OnInputRequested", json!({"title":"Next"}));
+        f.ui.pump(20);
+        assert_eq!(f.ui.title(), "Kodi text");
+    }
+}
+
+#[test]
+fn escaped_announced_input_is_not_reopened_by_the_next_poll() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    p.notify("Input.OnInputRequested", json!({"title":"PIN"}));
+    f.ui.pump(20).keys("esc").wait(1000);
+    p.gui(10109);
+    f.ui.pump(20);
+    assert_eq!(f.ui.title(), "Kodi Zero");
 }
 
 #[test]
@@ -1224,6 +1271,9 @@ mod features;
 
 #[path = "kodi/browser.rs"]
 mod browser;
+
+#[path = "kodi/kinds.rs"]
+mod kinds;
 
 #[path = "kodi/power.rs"]
 mod power;

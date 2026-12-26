@@ -285,7 +285,17 @@ fn thousand_files_filter_and_launch_last_match() {
         stream.write_all(piece).unwrap();
         f.ui.pump(3);
     }
-    f.ui.pump(20);
+    // The worker parses 1000 rows on its own time. Wait for them.
+    let end = Instant::now() + Duration::from_secs(5);
+    while !f
+        .ui
+        .hits()
+        .iter()
+        .any(|(_, t)| matches!(t, Target::Row { .. }))
+    {
+        assert!(Instant::now() < end, "folder did not load");
+        f.ui.pump(10);
+    }
     let page = super::paging::page(&mut f.ui, 0);
     super::paging::page(f.ui.keys("right"), page);
     f.ui.keys("type 999 pribeh\nenter");
@@ -796,7 +806,13 @@ fn either_addon_query_can_fail_independently() {
                 p.answer(ADDONS, rows);
             }
         }
-        f.ui.pump(20).keys("enter");
+        f.ui.pump(20);
+        let missing = if video_fails { "video" } else { "music" };
+        assert_eq!(
+            f.ui.toast(),
+            Some(format!("Cannot load {missing} add-ons").as_str())
+        );
+        f.ui.keys("enter");
         assert_eq!(
             web.post(DIR).0["params"]["media"],
             if video_fails { "music" } else { "video" }

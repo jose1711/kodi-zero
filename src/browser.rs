@@ -42,6 +42,8 @@ pub struct Browser {
     pub error: Option<&'static str>,
     pub phase: u8,
     pub filter: Search,
+    // Lasts for the run, including across folders and reloads of the root.
+    pub kind: Option<Kind>,
 }
 
 impl Browser {
@@ -58,6 +60,32 @@ impl Browser {
             return None;
         }
         self.current().map(|l| &l.list)
+    }
+
+    /// What the root shows and where Tab leads. None wherever Tab is idle.
+    pub fn tab(&self) -> Option<(&'static str, &'static str)> {
+        let root = match &self.loading {
+            Some(Load::Root { query, .. }) => query.is_none(),
+            Some(Load::Folder { .. }) => false,
+            None => self.error.is_none() && self.at_root(),
+        };
+        root.then_some(match self.kind {
+            None => ("All add-ons", "Tab to Music"),
+            Some(Kind::Audio) => ("Music add-ons", "Tab to Video"),
+            Some(Kind::Video) => ("Video add-ons", "Tab to All"),
+        })
+    }
+
+    fn next_kind(&mut self) {
+        self.kind = match self.kind {
+            None => Some(Kind::Audio),
+            Some(Kind::Audio) => Some(Kind::Video),
+            Some(Kind::Video) => None,
+        };
+        // While the root loads, its reply applies the kind.
+        if let (None, [root]) = (&self.loading, self.stack.as_mut_slice()) {
+            root.list.set_kind(self.kind);
+        }
     }
 
     pub fn title(&self) -> &str {
@@ -115,6 +143,7 @@ impl Browser {
     // directly to a second request.
     pub fn reply(&mut self, v: &Value) -> Option<Value> {
         let load = self.loading.take()?;
+        let root = matches!(load, Load::Root { .. });
         let (title, youtube, items, query) = match load {
             Load::Root { query, first } => {
                 let rows = v["addons"].as_array();
@@ -150,6 +179,9 @@ impl Browser {
         if query.is_none() {
             list.apply_filter(std::mem::take(&mut self.filter));
         }
+        if root {
+            list.set_kind(self.kind);
+        }
         let used: usize = self.stack.iter().map(|level| level.list.bytes()).sum();
         if used + list.bytes() > MAX_BYTES {
             self.fail("List too large. Go back first");
@@ -181,9 +213,12 @@ impl Remote {
             browser.start(Load::Root { query, first: None });
             self.client.load_addons(cx);
         } else if let Some(q) = query {
+            // Each search adds a level. Start again from the root rather than
+            // refuse a search because of the ones before it.
             if browser.stack.len() >= MAX_LEVELS {
-                browser.fail(DEEP);
-            } else if let Some(req) = browser.query(&q) {
+                browser.stack.truncate(1);
+            }
+            if let Some(req) = browser.query(&q) {
                 self.client.load_folder(req, cx);
             }
         }
@@ -218,6 +253,11 @@ impl Remote {
         if let Some(input) = &mut state.input {
             if crate::edit(&mut input.field, key) {
                 self.client.submit(cx);
+            }
+        } else if key == Key::Tab {
+            if state.browser.tab().is_some() {
+                cx.reset_interaction();
+                state.browser.next_kind();
             }
         } else if state.browser.loading.is_some() {
             edit_filter(&mut state.browser.filter, key);

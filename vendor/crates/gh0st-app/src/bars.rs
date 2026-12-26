@@ -16,6 +16,8 @@ pub struct Chip {
     pub(crate) command: Option<u32>,
     /// It runs only after its key is held, filling red: for loss of data.
     pub(crate) hold: bool,
+    /// A second command for a held key. A tap then runs on release.
+    pub(crate) hold_command: Option<u32>,
 }
 
 impl Chip {
@@ -28,6 +30,7 @@ impl Chip {
             look: Look::Normal,
             command: None,
             hold: false,
+            hold_command: None,
         }
     }
 
@@ -48,6 +51,13 @@ impl Chip {
     pub fn hold(mut self) -> Chip {
         self.look = Look::Danger;
         self.hold = true;
+        self
+    }
+
+    /// Runs the command `id` once its key is held 0.7 s. A shorter press runs
+    /// the chip itself when the key comes up, so only one of the two runs.
+    pub fn hold_runs(mut self, id: u32) -> Chip {
+        self.hold_command = Some(id);
         self
     }
 

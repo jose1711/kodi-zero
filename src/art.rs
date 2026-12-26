@@ -111,7 +111,7 @@ fn sources(fields: &[&Value]) -> Vec<String> {
     urls
 }
 
-fn usable(url: &str) -> bool {
+pub(crate) fn usable(url: &str) -> bool {
     !url.is_empty() && url.len() <= 4096 && !url.starts_with("image://Default")
 }
 

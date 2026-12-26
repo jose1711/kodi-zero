@@ -7,6 +7,10 @@ export TMPDIR="$PWD/target/tmp"
 mkdir -p "$TMPDIR" dist
 pkg=$(sed -n 's/^Package: //p' DEBIAN/control)
 ver=$(sed -n 's/^Version: //p' DEBIAN/control)
+grep -qx "version = \"$ver\"" Cargo.toml || {
+    echo "DEBIAN/control has $ver, Cargo.toml differs" >&2
+    exit 1
+}
 arch=$(sed -n 's/^Architecture: //p' DEBIAN/control)
 target=aarch64-unknown-linux-musl
 cargo build --offline --locked --release --target "$target"

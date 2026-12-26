@@ -280,7 +280,7 @@ impl Call {
             ),
             Self::Channels(kind) => rpc(
                 "PVR.GetChannels",
-                json!({"channelgroupid":if kind == Kind::Audio {"allradio"} else {"alltv"},"properties":["channelnumber","subchannelnumber","thumbnail","hidden"]}),
+                json!({"channelgroupid":if kind == Kind::Audio {"allradio"} else {"alltv"},"properties":["channelnumber","subchannelnumber","thumbnail","hidden","broadcastnow"]}),
             ),
             Self::Favourites => rpc(
                 "Favourites.GetFavourites",

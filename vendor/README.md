@@ -54,3 +54,12 @@ It counts the rows drawn, excluding section headings. A held key continues
 paging across value rows. A fresh press on a toggle or choice keeps the
 SDK's value controls. The patch is included and applies with `patch -p1`
 in this directory.
+
+## Tap and hold on one chip
+
+[hold-command.patch](hold-command.patch) adds `Chip::hold_runs`. Holding the
+key for 0.7 s runs a second command. A shorter press runs the chip's own
+command on release, so only one of them runs. A menu, dialog or text field
+opened meanwhile drops both, and a held key does not type into it. The patch
+is included, applies with `patch -p1` in this directory and does not change
+chips without a second command. Apply all patches in the order given here.

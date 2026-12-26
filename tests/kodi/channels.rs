@@ -33,7 +33,7 @@ fn start() -> (Fake, Peer, Web) {
 fn loaded(f: &mut Fake, web: &Web) {
     assert_eq!(
         web.answer(GET, sample()),
-        json!({"channelgroupid":"alltv","properties":["channelnumber","subchannelnumber","thumbnail","hidden"]})
+        json!({"channelgroupid":"alltv","properties":["channelnumber","subchannelnumber","thumbnail","hidden","broadcastnow"]})
     );
     f.ui.pump(30);
 }
@@ -587,4 +587,164 @@ fn tab_while_tuning_detaches_the_old_success() {
     assert_eq!(f.ui.title(), "Radio");
     f.ui.keys("enter");
     assert_eq!(web.answer(OPEN, json!("OK"))["item"]["channelid"], 802);
+}
+
+const NOW: i64 = 1_798_272_900; // 2026-12-26 08:15 UTC
+thread_local! { static CLOCK: std::cell::Cell<i64> = const {std::cell::Cell::new(NOW)}; }
+
+fn timed() -> (Fake, Peer, Web) {
+    CLOCK.set(NOW);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut f = Fake::configured(listener.local_addr().unwrap().port(), |app| {
+        app.with_clock(|| CLOCK.get())
+            .with_image_helper(env!("CARGO_BIN_EXE_kodi-zero").into())
+    });
+    let p = f.connect();
+    (f, p, Web(listener))
+}
+
+fn show(title: &str) -> Value {
+    json!({"title":title,"starttime":"2026-12-26 07:45:00","endtime":"2026-12-26 09:10:00","progresspercentage":95})
+}
+
+fn on_air() -> Value {
+    json!({"channels":[
+        {"channelnumber":1,"channelid":601,"label":"Jednotka","broadcastnow":show("Čarovné Vianoce")},
+        {"channelnumber":2,"channelid":602,"label":"Dvojka","broadcastnow":show("Zimné príbehy z horských dolín")},
+        {"channelnumber":3,"channelid":603,"label":"Šport","broadcastnow":show("Hokej – finále")},
+        {"channelnumber":4,"channelid":604,"label":"Regióny","broadcastnow":show("Ráno doma")},
+        {"channelnumber":5,"channelid":605,"label":"Šport Extra","broadcastnow":show("Lyžovanie")},
+        {"channelnumber":6,"channelid":606,"label":"Dokumentárny kanál s mimoriadne dlhým názvom","broadcastnow":show("Život na Zemi – Čo skrývajú najhlbšie jaskyne vo Vysokých Tatrách a ako ich skúmajú vedci")},
+        {"channelnumber":7,"channelid":607,"label":"Novinky","broadcastnow":null}
+    ]})
+}
+
+#[test]
+fn current_programme_uses_strip_and_only_channel_names_are_searchable() {
+    use super::features::{body, wait_change};
+    let (mut f, _p, web) = timed();
+    f.ui.keys("9");
+    let mut rows = on_air();
+    rows["channels"][0]["thumbnail"] = json!("channel");
+    rows["channels"][0]["broadcastnow"]["thumbnail"] = json!("programme");
+    assert_eq!(web.answer(GET, rows)["properties"][4], "broadcastnow");
+    f.ui.pump(25).wait(175);
+    let plain = body(&mut f.ui);
+    respond(
+        web.request("programme%2F HTTP"),
+        include_bytes!("../data/sunset.jpg"),
+    );
+    wait_change(&mut f.ui, &plain);
+    assert!(body(&mut f.ui)[..104 * 320] == plain[..104 * 320]);
+    assert_eq!(page(&mut f.ui, 0), 4);
+    screen(&mut f.ui, "now-tv");
+    page(f.ui.keys("right"), 4);
+    page(f.ui.keys("down"), 5);
+    screen(&mut f.ui, "now-long");
+    page(f.ui.keys("down"), 6);
+    screen(&mut f.ui, "now-missing");
+    assert_eq!(page(f.ui.keys("type sport"), 0), 2);
+    screen(&mut f.ui, "now-filter");
+    f.ui.keys("backspace\nbackspace\nbackspace\nbackspace\nbackspace\ntype hokej\nenter");
+    assert!(!f
+        .ui
+        .hits()
+        .iter()
+        .any(|(_, t)| matches!(t, Target::Row { .. })));
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn radio_programme_and_damaged_entries_do_not_change_tuning() {
+    let (mut f, _p, web) = timed();
+    f.ui.keys("9");
+    loaded(&mut f, &web);
+    f.ui.keys("tab");
+    let mut data = stations();
+    data["channels"][1]["broadcastnow"] = show("Vysílání 08:00 - 10:00");
+    data["channels"][0]["broadcastnow"] = show("Ľudové piesne");
+    data["channels"][2]["broadcastnow"] = json!({"title":"Bad","starttime":"bad","endtime":null});
+    data["channels"][3]["broadcastnow"] = show("Future");
+    data["channels"][3]["broadcastnow"]["starttime"] = json!("2026-12-26 09:00:00");
+    assert_eq!(web.answer(GET, data)["channelgroupid"], "allradio");
+    f.ui.pump(30);
+    assert_eq!(page(&mut f.ui, 0), 4);
+    screen(&mut f.ui, "now-radio");
+    f.ui.keys("3\nenter");
+    assert_eq!(web.answer(OPEN, json!("OK"))["item"]["channelid"], 803);
+}
+
+#[test]
+fn programme_end_refreshes_once_without_losing_filter_or_selection() {
+    use super::features::body;
+    let (mut f, mut peer, web) = timed();
+    f.ui.keys("9\ntype sport\ndown");
+    web.answer(GET, on_air());
+    f.ui.pump(30).keys("down");
+    assert_eq!(page(&mut f.ui, 1), 2);
+    let before = body(&mut f.ui);
+    CLOCK.set(NOW + 3300); // 09:10, both shows have ended.
+    peer.keep_alive(&mut f.ui, 56);
+    assert!(web.0.accept().is_err());
+    let expired = body(&mut f.ui);
+    assert!(expired != before);
+    assert_eq!(page(&mut f.ui, 1), 2);
+    peer.keep_alive(&mut f.ui, 8);
+    let mut fresh = on_air();
+    fresh["channels"][4]["broadcastnow"] = json!({"title":"Beh na lyžiach","starttime":"2026-12-26 09:10:00","endtime":"2026-12-26 09:11:00"});
+    fresh["channels"].as_array_mut().unwrap().reverse();
+    assert!(body(&mut f.ui) == expired);
+    assert_eq!(web.answer(GET, fresh.clone())["channelgroupid"], "alltv");
+    f.ui.pump(30);
+    assert_eq!(page(&mut f.ui, 1), 2);
+    assert!(body(&mut f.ui) != expired);
+    CLOCK.set(NOW + 3360);
+    peer.keep_alive(&mut f.ui, 48);
+    assert!(web.0.accept().is_err());
+    peer.keep_alive(&mut f.ui, 12);
+    web.answer(GET, fresh); // Stale data must not start another refresh.
+    f.ui.pump(30);
+    peer.keep_alive(&mut f.ui, 64);
+    assert!(web.0.accept().is_err());
+    assert_eq!(page(&mut f.ui, 1), 2);
+    tune(&mut f, &web, 5);
+}
+
+#[test]
+fn no_refresh_for_another_station_or_closed_panel() {
+    let (mut f, mut peer, web) = timed();
+    f.ui.keys("9\n7");
+    web.answer(GET, on_air());
+    f.ui.pump(25);
+    CLOCK.set(NOW + 3300);
+    peer.keep_alive(&mut f.ui, 64);
+    assert!(web.0.accept().is_err());
+    f.ui.keys("backspace\nesc");
+    peer.keep_alive(&mut f.ui, 4);
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn channels_at_http_limit_ignore_large_plot_fields_and_reject_oversize() {
+    let (mut f, _peer, web) = timed();
+    f.ui.keys("9");
+    let (req, s) = web.post(GET);
+    let mut channels = sample();
+    for row in channels["channels"].as_array_mut().unwrap() {
+        row["broadcastnow"] = show("Dokument");
+        row["broadcastnow"]["plot"] = json!("x".repeat(1400));
+    }
+    let mut msg = json!({"id":req["id"],"result":channels}).to_string();
+    assert!(msg.len() > 179_000);
+    msg.extend(std::iter::repeat_n(' ', 1024 * 1024 - msg.len()));
+    respond(s, msg.as_bytes());
+    f.ui.pump(110);
+    assert_eq!(page(&mut f.ui, 0), 4);
+    f.ui.keys("tab");
+    let (_, mut s) = web.post(GET);
+    s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n")
+        .unwrap();
+    f.ui.pump(30);
+    assert!(f.ui.toast().is_some_and(|s| s.contains("1 MiB")));
 }

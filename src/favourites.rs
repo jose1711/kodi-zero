@@ -43,6 +43,7 @@ enum Target {
 pub struct Entry {
     pub title: String,
     pub thumbnail: String,
+    pub programme: Option<Box<crate::programme::Programme>>,
     folded: String,
     target: Target,
 }
@@ -70,6 +71,7 @@ impl Entry {
             folded: fold(&title),
             title,
             target,
+            programme: None,
             thumbnail: v["thumbnail"].as_str().unwrap_or_default().into(),
         }
     }
@@ -86,6 +88,15 @@ impl Entry {
             return None;
         }
         let mut entry = Self::new(label(&v["label"]), v, Target::Channel { number, sub, id });
+        let now = &v["broadcastnow"];
+        entry.programme = crate::programme::Programme::parse(now).map(Box::new);
+        if entry.programme.is_some() {
+            if let Some(url) = now["thumbnail"].as_str().filter(|s| crate::art::usable(s)) {
+                entry.thumbnail = url.into();
+            }
+        } else if !now.is_null() {
+            entry.thumbnail.clear();
+        }
         // Keep only the name in the folded search text.
         entry.title = if sub == 0 {
             format!("{number}  {}", entry.title)
@@ -93,6 +104,17 @@ impl Entry {
             format!("{number}.{sub}  {}", entry.title)
         };
         Some(entry)
+    }
+
+    pub fn current(&self, now: i64) -> Option<&crate::programme::Programme> {
+        self.programme.as_deref().filter(|p| p.current(now))
+    }
+
+    pub fn picture(&self, now: i64) -> Option<&String> {
+        self.programme
+            .as_ref()
+            .is_none_or(|p| p.current(now))
+            .then_some(&self.thumbnail)
     }
 
     pub fn addon(v: &Value) -> Option<Self> {
@@ -203,6 +225,8 @@ pub fn directory(path: &str, kind: Kind) -> Value {
 pub struct Catalogue {
     items: Vec<Entry>,
     visible: Vec<usize>,
+    // Only the add-on root narrows by kind. Everywhere else it stays None.
+    kind: Option<Kind>,
     pub list: List,
     pub search: Search,
     pub loading: bool,
@@ -257,8 +281,13 @@ impl Catalogue {
     pub fn update_channels(&mut self, kind: Kind, result: &Value) {
         self.loading = false;
         let Some(rows) = result["channels"].as_array() else {
-            self.replace(Vec::new());
-            self.failed = result["limits"]["total"] != 0;
+            if result["limits"]["total"] == 0 {
+                self.replace(Vec::new());
+                self.failed = false;
+            } else {
+                // A failed refresh must not erase the still usable stations.
+                self.failed = self.empty();
+            }
             return;
         };
         self.failed = false;
@@ -297,6 +326,24 @@ impl Catalogue {
         self.filter();
     }
 
+    // Change what is shown, never what is loaded. Follow the selected item.
+    pub fn set_kind(&mut self, kind: Option<Kind>) {
+        let keep = self.visible.get(self.list.selected()).copied();
+        self.kind = kind;
+        self.filter();
+        if let Some(row) = keep.and_then(|id| self.visible.iter().position(|&i| i == id)) {
+            self.list.select(row);
+        }
+    }
+
+    pub fn kind_empty(&self) -> bool {
+        !self.items.iter().any(|item| self.shows(item))
+    }
+
+    fn shows(&self, item: &Entry) -> bool {
+        self.kind.is_none_or(|kind| item.kind() == kind)
+    }
+
     fn number_query(&self) -> bool {
         let q = self.search.query();
         !q.is_empty() && q.bytes().all(|b| b.is_ascii_digit())
@@ -310,6 +357,7 @@ impl Catalogue {
             .items
             .iter()
             .enumerate()
+            .filter(|(_, item)| self.shows(item))
             .filter(|(_, item)| {
                 if numeric && matches!(item.target, Target::Channel { .. }) {
                     item.title.starts_with(&query)

@@ -474,3 +474,24 @@ fn compact_classic_logo_yields_to_long_station_name_and_menu() {
         assert_eq!(body(&mut f.ui)[46 * 320 + 234], hex("#eef6fa"));
     }
 }
+
+#[test]
+fn playing_station_has_programme_line_below_name_in_both_layouts() {
+    let (mut f, _hosts, mut peer, web) = Web::new();
+    let mut item = station("Jednotka", "station", "");
+    item["item"]["title"] = json!("Čarovné Vianoce v starom meste");
+    start_station(&mut f, &mut peer, false, item);
+    let before = body(&mut f.ui);
+    f.ui.wait(170);
+    respond(web.request("station%2F HTTP"), DARK_MARK);
+    wait_change(&mut f.ui, &before);
+    for name in ["now-playing", "now-playing-classic"] {
+        screen(&mut f.ui, name);
+        assert!(hint(&mut f.ui, codes::X));
+        sound_row(&mut f.ui);
+        assert!(body(&mut f.ui)[55 * 320..68 * 320]
+            .chunks(320)
+            .any(|line| line[..180].contains(&hex("#8fa9b8"))));
+        f.ui.keys("tab");
+    }
+}

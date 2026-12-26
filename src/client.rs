@@ -141,8 +141,16 @@ impl Session {
                         continue;
                     };
                     let call = self.pending.swap_remove(index).call;
-                    if matches!(call, Call::Addons(_)) {
+                    if let Call::Addons(kind) = call {
                         let result = if v.get("error").is_some() {
+                            // The other kind may still load and hide the failure.
+                            cx.toast_tone(
+                                Tone::Warning,
+                                match kind {
+                                    Kind::Video => "Cannot load video add-ons",
+                                    Kind::Audio => "Cannot load music add-ons",
+                                },
+                            );
                             &Value::Null
                         } else {
                             &v["result"]
@@ -193,6 +201,7 @@ impl Session {
                             update_volume(state, &data["volume"], &data["muted"], cx);
                         }
                         Some("Input.OnInputRequested") => {
+                            state.offered = true;
                             if self
                                 .cancelled
                                 .take()
@@ -211,6 +220,7 @@ impl Session {
                         }
                         Some("Input.OnInputFinished") => {
                             self.cancelled = None;
+                            state.offered = false;
                             state.input = None;
                             cx.redraw();
                         }
@@ -317,6 +327,10 @@ impl Session {
                 }
                 state.gui = gui;
                 state.online = true;
+                if !state.offered && state.input.is_none() {
+                    state.input = Input::found(&state.gui);
+                    state.offered = state.input.is_some();
+                }
             }
             Call::Players => {
                 let player = active(v);
@@ -391,6 +405,9 @@ fn schedule(slot: &mut Option<Timer>, cx: &mut Cx) {
 #[derive(Default)]
 pub struct Client {
     pub state: State,
+    pub clock: Option<fn() -> i64>,
+    channels_requested: i64,
+    channel_cooldown: Option<Timer>,
     pub log: crate::log::Viewer,
     attempt: Option<Attempt>,
     session: Option<Session>,
@@ -405,6 +422,19 @@ pub struct Client {
 }
 
 impl Client {
+    pub fn now(&self) -> i64 {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        self.clock.map_or_else(
+            || {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64
+            },
+            |clock| clock(),
+        )
+    }
+
     pub fn waking(&self) -> bool {
         self.wake.is_some()
     }
@@ -467,9 +497,13 @@ impl Client {
         if let Some(w) = self.watch.take() {
             cx.unwatch(w);
         }
-        for t in [self.timer.take(), self.refresh.take()]
-            .into_iter()
-            .flatten()
+        for t in [
+            self.timer.take(),
+            self.refresh.take(),
+            self.channel_cooldown.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             cx.cancel(t);
         }
@@ -605,7 +639,13 @@ impl Client {
         }
     }
 
-    pub fn timer(&mut self, t: Timer, cfg: &Config, cx: &mut Cx) {
+    pub fn timer(&mut self, t: Timer, cfg: &Config, channels: bool, cx: &mut Cx) {
+        if self.channel_cooldown == Some(t) {
+            self.channel_cooldown = None;
+        }
+        if self.timer == Some(t) && channels && self.state.online && self.state.tune == Tune::Idle {
+            self.tick_channels(cx);
+        }
         if self.wake == Some(t) {
             self.wake = None;
             cx.toast_tone(Tone::Warning, "Kodi did not respond to wake");
@@ -693,12 +733,41 @@ impl Client {
         self.load_channels(cx);
     }
 
+    // Use the existing foreground tick. An end already covered by the last
+    // request cannot trigger another refresh, even if Kodi returns stale data.
+    fn tick_channels(&mut self, cx: &mut Cx) {
+        let list = &self.state.channels.list;
+        if list.failed {
+            return;
+        }
+        if list
+            .rows()
+            .skip(list.list.first())
+            .take(4)
+            .any(|e| e.programme.is_some())
+        {
+            cx.redraw();
+        }
+        if list.loading || self.channel_cooldown.is_some() {
+            return;
+        }
+        if let Some(show) = list.selected().and_then(|e| e.programme.as_deref()) {
+            if show.end > self.channels_requested && show.end <= self.now() {
+                self.load_channels(cx);
+            }
+        }
+    }
+
     pub fn load_channels(&mut self, cx: &mut Cx) {
         if self.state.online && !self.state.channels.list.loading {
             let call = Call::Channels(self.state.channels.kind);
+            self.channels_requested = self.now();
+            if let Some(t) = self.channel_cooldown.replace(cx.after(60_000)) {
+                cx.cancel(t);
+            }
             let started = self.post(call, call.query(), cx);
             self.state.channels.list.loading = started;
-            self.state.channels.list.failed = !started;
+            self.state.channels.list.failed = !started && self.state.channels.list.empty();
         }
     }
 

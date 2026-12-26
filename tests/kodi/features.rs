@@ -467,14 +467,17 @@ fn addon_logo_layout_and_fallback() {
         params["properties"],
         json!(["name", "enabled", "thumbnail"])
     );
-    f.ui.pump(20).keys("down");
+    // Four of the five rows fit, so reach the row the way the check below does.
+    f.ui.pump(20).keys("up");
+    body(&mut f.ui);
+    f.ui.keys("down\ndown");
     let plain = body(&mut f.ui);
     f.ui.keys("up\nup").wait(170);
     let before = body(&mut f.ui);
     respond(web.request("demo%252Ficon.png%2F HTTP"), PNG);
     wait_change(&mut f.ui, &before);
     let after = body(&mut f.ui);
-    // The transparent square PNG changes the right side only. All five
+    // The transparent square PNG changes the right side only. All visible
     // labels, including the selected one, must still fit in their rows.
     for (a, b) in before.chunks(320).zip(after.chunks(320)) {
         assert_eq!(&a[..200], &b[..200]);
@@ -485,7 +488,7 @@ fn addon_logo_layout_and_fallback() {
             .iter()
             .filter(|(_, t)| matches!(t, Target::Row { .. }))
             .count(),
-        5
+        4
     );
     screen(&mut f.ui, "addons-logo");
 

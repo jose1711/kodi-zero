@@ -104,6 +104,9 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool, logo: Option<&Image>) {
         let y = row.y + (height + font.cap()) / 2;
         font.draw_elided(ui.canvas(), x + inset, y, &p.media.title, w - inset, ink);
         if !compact {
+            if p.channel && !p.media.detail.is_empty() {
+                line(ui, t.f.small, t.m.note_h - 2, t.c.muted, &p.media.detail);
+            }
             ui.space(t.m.gap);
         }
         return;
@@ -241,6 +244,47 @@ fn channels(app: &Remote, ui: &mut Ui) {
     let state = &app.client.state;
     let list = &state.channels.list;
     let radio = state.channels.kind == Kind::Audio;
+    if state.online && state.tune != crate::state::Tune::Opening && !list.failed {
+        if let Some(selected) = list.selected() {
+            let now = app.client.now();
+            let t = *ui.theme();
+            let area = ui.area();
+            let h = 4 * t.m.row_h;
+            ui.region(Rect::new(area.x, area.y, area.w, h), |ui| {
+                let rows: Vec<_> = list.rows().map(|e| Row::text(&e.title)).collect();
+                ui.list(&list.list, &rows);
+                // SDK row_body with no icon places the label 9 px inside
+                // the row. Only use space left after its full measured width.
+                let first = list.list.first();
+                let right = area.right() - t.m.margin - t.m.scrollbar_w - 8;
+                for (n, item) in list.rows().skip(first).take(4).enumerate() {
+                    let Some(show) = item.current(now) else {
+                        continue;
+                    };
+                    let font = if first + n == list.list.selected() {
+                        t.f.body_bold
+                    } else {
+                        t.f.body
+                    };
+                    let x = area.x + t.m.margin + 9 + font.measure(&item.title) + 12;
+                    if right - x >= t.f.body.measure("A…") {
+                        let y = area.y + n as i32 * t.m.row_h + (t.m.row_h + t.f.body.cap()) / 2;
+                        t.f.body
+                            .draw_elided(ui.canvas(), x, y, &show.title, right - x, t.c.muted);
+                    }
+                }
+            });
+            let strip = Rect::new(area.x, area.y + h, area.w, area.h - h);
+            let image = app
+                .poster
+                .image()
+                .filter(|_| selected.picture(now).is_some());
+            ui.region(strip, |ui| {
+                programme_strip(ui, selected.current(now), now, image.map(|i| &i.0), radio)
+            });
+            return;
+        }
+    }
     ui.note(match (app.config.instances.len() > 1, radio) {
         (true, true) => "Radio    Tab to TV",
         (true, false) => "TV channels    Tab to Radio",
@@ -266,11 +310,61 @@ fn channels(app: &Remote, ui: &mut Ui) {
             "No TV channels"
         });
         ui.note("Check PVR in Kodi");
-    } else if list.selected().is_none() {
+    } else {
         ui.heading("No matching channel");
         ui.note("Try another number or name");
+    }
+}
+
+fn programme_strip(
+    ui: &mut Ui,
+    show: Option<&crate::programme::Programme>,
+    now: i64,
+    image: Option<&Image>,
+    radio: bool,
+) {
+    let t = *ui.theme();
+    let area = ui.area();
+    let mut x = area.x + t.m.margin;
+    let right = area.right() - t.m.margin;
+    let c = ui.canvas();
+    c.fill(area, t.c.surface);
+    if let Some(img) = image {
+        c.image(x, area.y + (area.h - img.h) / 2, img);
+        x += img.w + 2 * t.m.gap;
+    }
+    let tab = if radio { "Tab to TV" } else { "Tab to Radio" };
+    let f = t.f.small;
+    let tab_x = right - f.measure(tab);
+    if let Some(p) = show {
+        let y = area.bottom() - 1;
+        t.f.small_bold
+            .draw_elided(c, x, y - 14, &p.title, right - x, t.c.fg);
+        let times = p.times();
+        f.draw(c, x, y, &times, t.c.muted);
+        x += f.measure(&times) + 8;
+        let width = tab_x - 8 - x;
+        let bar = Rect::new(x, y - 6, width, 3);
+        c.fill(bar, t.c.border);
+        c.fill(
+            Rect::new(x, bar.y, p.progress(now, width), bar.h),
+            t.c.accent,
+        );
+        f.draw(c, tab_x, y, tab, t.c.accent);
     } else {
-        ui.region(ui.rest(), |ui| catalogue(app, ui, list, None));
+        let y = area.y + (area.h + f.cap()) / 2;
+        f.draw(
+            c,
+            x,
+            y,
+            if radio {
+                "Radio   Enter to play"
+            } else {
+                "TV   Enter to play"
+            },
+            t.c.muted,
+        );
+        f.draw(c, tab_x, y, tab, t.c.accent);
     }
 }
 
@@ -378,19 +472,46 @@ fn addons(app: &Remote, ui: &mut Ui) {
     if let Some(message) = browser.error {
         ui.heading("Unavailable");
         ui.note(message);
-    } else if browser.loading.is_some() {
-        line(ui, t.f.title, t.m.head_h, t.c.fg, browser.title());
-        ui.space(t.m.gap);
-        ui.progress("Loading…", None, browser.phase);
-        ui.note("Type to filter while loading");
-    } else if let Some(list) = browser.visible() {
-        if list.selected().is_some() {
-            catalogue(app, ui, list, browser.current().map(|l| l.youtube));
-        } else if !list.empty() {
-            ui.heading("No matches");
-        } else {
-            ui.heading("Empty folder");
+        return;
+    }
+    // Same split as the channel list: four rows and one line about Tab.
+    let area = ui.area();
+    let tab = browser.tab();
+    let h = tab.map_or(area.h, |_| 4 * t.m.row_h);
+    ui.region(Rect::new(area.x, area.y, area.w, h), |ui| {
+        if browser.loading.is_some() {
+            line(ui, t.f.title, t.m.head_h, t.c.fg, browser.title());
+            ui.space(t.m.gap);
+            ui.progress("Loading…", None, browser.phase);
+            ui.note("Type to filter while loading");
+        } else if let Some(list) = browser.visible() {
+            if list.selected().is_some() {
+                return catalogue(app, ui, list, browser.current().map(|l| l.youtube));
+            }
+            let kind = browser.kind.filter(|_| tab.is_some());
+            ui.heading(match kind {
+                _ if list.empty() && tab.is_some() => "No add-ons enabled",
+                _ if list.empty() => "Empty folder",
+                Some(Kind::Audio) if list.kind_empty() => "No music add-ons",
+                Some(Kind::Video) if list.kind_empty() => "No video add-ons",
+                _ => "No matches",
+            });
+            match kind {
+                Some(Kind::Audio) => ui.note("Press Tab twice for all add-ons"),
+                Some(Kind::Video) => ui.note("Press Tab for all add-ons"),
+                None => {}
+            }
         }
+    });
+    if let Some((shown, next)) = tab {
+        let strip = Rect::new(area.x, area.y + h, area.w, area.h - h);
+        let f = t.f.small;
+        let y = strip.y + (strip.h + f.cap()) / 2;
+        let c = ui.canvas();
+        c.fill(strip, t.c.surface);
+        f.draw(c, strip.x + t.m.margin, y, shown, t.c.muted);
+        let x = strip.right() - t.m.margin - f.measure(next);
+        f.draw(c, x, y, next, t.c.accent);
     }
 }
 

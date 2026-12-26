@@ -28,6 +28,24 @@ impl Artwork for Logo {
     }
 }
 
+// A channel list needs only the 28 px version. Do not retain full posters.
+pub struct Mini(pub Image);
+
+impl Artwork for Mini {
+    const HISTORY: usize = Image::HISTORY;
+    const DELAY: u64 = Image::DELAY;
+
+    fn load(
+        addr: SocketAddr,
+        url: &str,
+        exe: &Path,
+        deadline: Instant,
+        stale: &AtomicBool,
+    ) -> Option<Self> {
+        Logo::load(addr, url, exe, deadline, stale).map(|logo| Self(logo.small))
+    }
+}
+
 impl Logo {
     fn prepare(mut full: Image) -> Option<Self> {
         // Transparent pixels often contain black even in a white station mark.
