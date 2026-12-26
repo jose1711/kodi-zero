@@ -82,7 +82,8 @@ does nothing. `Player.Open` of an add-on address goes over HTTP.
 Press **P** to manage up to 12 connections. Use R/X to select
 one. F edits it, A or 5 adds one, S or 6 changes the shared seek step,
 and 7 asks before deleting. Tab moves between host, TCP port,
-optional name, HTTP port and optional wake MAC. Enter saves and Esc goes
+optional name, HTTP port, [web server login](#web-server-login) and optional
+wake MAC. Enter saves and Esc goes
 back. Names can include spaces and accents
 (up to 64 characters). A blank name shows the host.
 
@@ -92,6 +93,20 @@ Kodi. Its name appears in the top bar when several connections are saved.
 Switching discards the old draft, pending requests and held keys. While
 editing a remote text draft, W inserts a letter and Ctrl+W switches Kodi. Cancelling the picker
 keeps the draft.
+
+## Web server login
+
+If Kodi has a password under **Allow remote control via HTTP**, press **P**,
+pick the Kodi, press **F** and **Tab** past HTTP. Type the user name and the
+password from Kodi. A blank name means `kodi`, Kodi's own default. Without
+the right login add-ons, channels, pictures and the Kodi log do not load and
+the app says that Kodi wants a login. The other keys work anyway, because
+Kodi has no password for its TCP port.
+
+Each Kodi has its own login, and it goes only to that Kodi. It travels without
+encryption, so it keeps out other users of the network but not someone who
+listens on it. The settings file holds it as plain text and only your user can
+read the file.
 
 ## TV buttons over infrared
 
@@ -210,7 +225,7 @@ by the current Kodi appear. Prefer suspend if you plan to wake Kodi later.
 When Kodi is offline press **3** to wake it. The remote saves the MAC
 from the local IPv4 ARP table on the first successful connection if
 available. To set it manually, press P, select the host, press Enter and
-Tab past HTTP. Enter 12 hex digits with optional colons or hyphens.
+Tab past HTTP and the login. Enter 12 hex digits with optional colons or hyphens.
 Changing the host clears the previous MAC unless you supply a new one.
 
 Wake sends a magic packet to the LAN and limited broadcast addresses on
@@ -229,8 +244,8 @@ menu 8. Typing and Backspace edit the end of the filter.
 ## Add-ons and YouTube
 
 For add-on logos, folders and YouTube search, enable remote control via HTTP in Kodi.
-Check the HTTP port under **P → Enter → HTTP** (default 8080). The app
-requires access without HTTP authentication. Use this only on a trusted
+Check the HTTP port under **P → Enter → HTTP** (default 8080), and
+the [login](#web-server-login) if Kodi has one. Use this only on a trusted
 network. Basic remote controls work without the web server.
 
 Press **E** or **5** to browse enabled video and music plug-ins in one
@@ -330,7 +345,7 @@ TCP if the HTTP connection could not be established. Once connected, even
 a missing reply or an HTTP error never triggers a second launch.
 
 Previews, video covers and fanart use Kodi's optional HTTP server. Set its port
-under P → Enter → HTTP (default 8080). If the server requires a password
+under P → Enter → HTTP (default 8080). If the login is wrong
 or an image fails, the remote works without artwork. Only the connected
 Kodi is contacted. JPEG and PNG images are limited to 1 MiB, 4096 pixels
 per side and 4 megapixels. If an original is too large or cannot be decoded,

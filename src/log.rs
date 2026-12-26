@@ -1,7 +1,6 @@
 use crate::{http, redact};
 use gh0st_app::gfx::{widgets::scrollbar, Font, Rect, Theme};
 use gh0st_app::prelude::*;
-use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 // Directories on the Kodi server relative to its VFS root.
@@ -88,7 +87,7 @@ fn parse(data: &[u8], partial: bool, font: Font, width: i32) -> Vec<Row> {
 type Tail = Result<(&'static str, Vec<Row>), http::Error>;
 
 fn fetch(
-    addr: SocketAddr,
+    peer: &http::Peer,
     preferred: Option<&'static str>,
     font: Font,
     width: i32,
@@ -100,7 +99,7 @@ fn fetch(
         .chain(ROOTS.into_iter().filter(|p| Some(*p) != preferred));
     for root in roots {
         let file = format!("/{root}/.kodi/temp/kodi.log");
-        match http::log_tail(addr, &file, deadline, &live) {
+        match http::log_tail(peer, &file, deadline, &live) {
             Err(http::Error::Missing) => continue,
             Err(e) => return Err(e),
             Ok((data, partial)) if live() => return Ok((root, parse(&data, partial, font, width))),
@@ -142,7 +141,7 @@ impl Viewer {
     pub fn load(
         &mut self,
         jobs: &http::Jobs,
-        addr: SocketAddr,
+        peer: http::Peer,
         preferred: Option<&'static str>,
         cx: &mut Cx,
     ) {
@@ -154,7 +153,7 @@ impl Viewer {
         let font = t.f.small;
         self.error = None;
         match jobs.spawn(cx, move |live| {
-            fetch(addr, preferred, font, width, || live.strong_count() > 0)
+            fetch(&peer, preferred, font, width, || live.strong_count() > 0)
         }) {
             Ok(worker) => self.worker = Some(worker),
             Err(_) => self.error = Some("HTTP busy. Try again later"),

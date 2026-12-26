@@ -1307,6 +1307,9 @@ mod pins;
 #[path = "kodi/custom.rs"]
 mod custom;
 
+#[path = "kodi/login.rs"]
+mod login;
+
 #[path = "kodi/layout.rs"]
 mod layout;
 

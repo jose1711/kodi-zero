@@ -249,7 +249,7 @@ fn manual_mac_validation_no_mac_and_wake_timeout() {
     drop(p);
     f.ui.pump(20).keys("3");
     assert!(f.ui.toast().unwrap().contains("No MAC"));
-    f.ui.keys("p\nenter\ntab\ntab\ntab\ntab\ntype ff\nenter");
+    f.ui.keys("p\nenter\ntab\ntab\ntab\ntab\ntab\ntab\ntype ff\nenter");
     assert!(f.ui.toast().unwrap().contains("hexadecimal"));
     f.ui.keys("backspace\nbackspace\ntype 020000000022");
     f.ui.wait(3000);

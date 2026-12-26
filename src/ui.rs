@@ -1,6 +1,6 @@
 use crate::{
     protocol::{Kind, VIDEO_WINDOW, VISUALISATION},
-    settings::{Editor, Panel},
+    settings::{Editor, Panel, MAC, PASSWORD, USER},
     state::Playback,
     Remote,
 };
@@ -18,9 +18,21 @@ fn line(ui: &mut Ui, font: Font, h: i32, color: Color, text: &str) {
 
 fn settings(s: &Editor, count: usize, ui: &mut Ui) {
     let first = count == 0;
-    if s.focus == 4 {
+    if matches!(s.focus, USER | PASSWORD) {
+        ui.note("Kodi web server · User name");
+        ui.field(&s.fields[USER], "kodi", s.focus == USER);
+        ui.note("Password");
+        ui.field(
+            &s.fields[PASSWORD],
+            "Empty if Kodi has none",
+            s.focus == PASSWORD,
+        );
+        ui.note("Sent without encryption. Tab continues to wake MAC.");
+        return;
+    }
+    if s.focus == MAC {
         ui.note("Wake on LAN · MAC address");
-        ui.field(&s.fields[4], "Optional · 12 hex digits", true);
+        ui.field(&s.fields[MAC], "Optional · 12 hex digits", true);
         ui.note("Learned automatically on a local network. Tab returns to host.");
         return;
     }
@@ -56,7 +68,7 @@ fn settings(s: &Editor, count: usize, ui: &mut Ui) {
     ui.note(if first {
         "Use a trusted network. No encryption."
     } else {
-        "Tab after HTTP to edit wake MAC"
+        "Tab after HTTP: login and wake MAC"
     });
 }
 

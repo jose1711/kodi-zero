@@ -259,24 +259,24 @@ impl Remote {
             .as_ref()
             .filter(|_| self.config.fanart)
             .map_or(&[], |p| &p.fanart);
-        let addr =
+        let peer =
             if state.online && (!urls.is_empty() || !backgrounds.is_empty() || !logos.is_empty()) {
                 self.client.http_peer()
             } else {
                 None
             };
-        self.logo.want(addr, logos, cx);
+        self.logo.want(peer.clone(), logos, cx);
         let channels = matches!(self.panel, Panel::Channels);
         self.poster
-            .want(addr, if channels { urls } else { &[] }, cx);
+            .want(peer.clone(), if channels { urls } else { &[] }, cx);
         if channels
             || (matches!(self.panel, Panel::Remote) && !logos.is_empty() && !self.logo.failed())
         {
             self.art.want(None, &[], cx);
         } else {
-            self.art.want(addr, urls, cx);
+            self.art.want(peer.clone(), urls, cx);
         }
-        self.background.want(addr, backgrounds, cx);
+        self.background.want(peer, backgrounds, cx);
     }
 
     // Keep SDK text routing until even a held key has gone quiet. The SDK

@@ -487,6 +487,7 @@ pub struct Client {
     pub last_ip: Option<std::net::Ipv4Addr>,
     http: http::Jobs,
     http_port: u16,
+    http_auth: Option<Arc<str>>,
 }
 
 impl Client {
@@ -636,6 +637,7 @@ impl Client {
             return;
         };
         self.http_port = cfg.http_port;
+        self.http_auth = cfg.auth();
         match Attempt::start(cfg) {
             Ok(a) => {
                 self.watch = Some(cx.watch(a.signal.as_raw_fd()));
@@ -841,10 +843,13 @@ impl Client {
         Some((ip(socket.local_addr().ok()?), ip(socket.peer_addr().ok()?)))
     }
 
-    pub fn http_peer(&self) -> Option<std::net::SocketAddr> {
+    pub fn http_peer(&self) -> Option<http::Peer> {
         let mut addr = self.session.as_ref()?.socket.peer_addr().ok()?;
         addr.set_port(self.http_port);
-        Some(addr)
+        Some(http::Peer {
+            addr,
+            auth: self.http_auth.clone(),
+        })
     }
 
     pub fn load_favourites(&mut self, cx: &mut Cx) {
@@ -906,11 +911,12 @@ impl Client {
         }
     }
 
-    pub fn http_port_changed(&mut self, port: u16, cx: &mut Cx) {
+    pub fn http_changed(&mut self, cfg: &Instance, cx: &mut Cx) {
         self.http.clear(cx);
         self.state.channels.list.loading = false;
         self.user_action();
-        self.http_port = port;
+        self.http_port = cfg.http_port;
+        self.http_auth = cfg.auth();
     }
 
     pub fn manual_text(&mut self) {

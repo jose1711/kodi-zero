@@ -1,12 +1,13 @@
 //! Prepare both sizes in the existing artwork worker. A layout change then
 //! needs neither a network request nor scaling in the draw loop.
 use crate::art::Artwork;
+use crate::http::Peer;
 use crate::palette::KODI;
 use gh0st_app::gfx::{
     color::{blend, luminance, rgb, to_rgb8},
     Image,
 };
-use std::{net::SocketAddr, path::Path, sync::atomic::AtomicBool, time::Instant};
+use std::{path::Path, sync::atomic::AtomicBool, time::Instant};
 
 pub struct Logo {
     pub full: Image,
@@ -18,13 +19,13 @@ impl Artwork for Logo {
     const DELAY: u64 = Image::DELAY;
 
     fn load(
-        addr: SocketAddr,
+        peer: &Peer,
         url: &str,
         exe: &Path,
         deadline: Instant,
         stale: &AtomicBool,
     ) -> Option<Self> {
-        Self::prepare(Image::load(addr, url, exe, deadline, stale)?)
+        Self::prepare(Image::load(peer, url, exe, deadline, stale)?)
     }
 }
 
@@ -36,13 +37,13 @@ impl Artwork for Mini {
     const DELAY: u64 = Image::DELAY;
 
     fn load(
-        addr: SocketAddr,
+        peer: &Peer,
         url: &str,
         exe: &Path,
         deadline: Instant,
         stale: &AtomicBool,
     ) -> Option<Self> {
-        Logo::load(addr, url, exe, deadline, stale).map(|logo| Self(logo.small))
+        Logo::load(peer, url, exe, deadline, stale).map(|logo| Self(logo.small))
     }
 }
 

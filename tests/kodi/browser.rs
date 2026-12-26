@@ -580,7 +580,8 @@ fn plugin_launch_never_retries_after_post_even_if_reply_is_lost() {
         }
         drop(socket);
         f.ui.pump(30);
-        assert!(f.ui.toast().is_some_and(|s| s.contains("HTTP")));
+        let word = if auth { "login" } else { "HTTP" };
+        assert!(f.ui.toast().is_some_and(|s| s.contains(word)));
         p.quiet();
         assert!(web.0.accept().is_err());
     }

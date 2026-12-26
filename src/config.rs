@@ -1,9 +1,11 @@
 use crate::ir::Codes;
 use crate::wake::Mac;
 use serde_json::{json, Value};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::sync::Arc;
 
 pub const LIMIT: usize = 12;
 pub const HTTP_PORT: u16 = 8080;
@@ -16,6 +18,9 @@ pub struct Instance {
     pub host: String,
     pub port: u16,
     pub http_port: u16,
+    // The login of the web server. Kodi's other ports have none.
+    pub user: String,
+    pub password: String,
     pub mac: Option<Mac>,
     // Runtime-only Kodi VFS root, deliberately omitted from settings.json.
     pub log_root: Option<&'static str>,
@@ -30,6 +35,32 @@ impl Instance {
         } else {
             &self.name
         }
+    }
+
+    /// Sets the login, or says which of the two is wrong.
+    pub fn login(&mut self, user: &str, password: &str) -> Result<(), (bool, &'static str)> {
+        let bad = |s: &str| s.chars().count() > 128 || s.chars().any(char::is_control);
+        // A colon would end the name early in basic authentication.
+        if bad(user) || user.contains(':') {
+            return Err((true, "Use up to 128 characters and no colon"));
+        }
+        if bad(password) {
+            return Err((false, "Use up to 128 characters"));
+        }
+        self.user = user.into();
+        self.password = password.into();
+        Ok(())
+    }
+
+    /// The Authorization header, if a login is set.
+    pub fn auth(&self) -> Option<Arc<str>> {
+        let user = match (self.user.as_str(), self.password.as_str()) {
+            ("", "") => return None,
+            // The name that Kodi starts with.
+            ("", _) => "kodi",
+            (user, _) => user,
+        };
+        Some(crate::http::basic(user, &self.password))
     }
 
     pub fn parse(host: &str, port: &str, name: &str) -> Result<Self, Invalid> {
@@ -57,6 +88,8 @@ impl Instance {
             host: host.into(),
             port,
             http_port: HTTP_PORT,
+            user: String::new(),
+            password: String::new(),
             mac: None,
             log_root: None,
             ir: Codes::default(),
@@ -72,6 +105,9 @@ impl Instance {
         if let Some(port) = v["http_port"].as_u64().filter(|n| (1..=65535).contains(n)) {
             item.http_port = port as u16;
         }
+        let text = |key: &str| v[key].as_str().unwrap_or_default();
+        // A login that cannot be valid is left out, the rest stays.
+        let _ = item.login(text("http_user"), text("http_password"));
         item.mac = v["mac"].as_str().and_then(Mac::parse);
         item.ir = Codes::from_json(&v["ir"]);
         Some(item)
@@ -170,11 +206,18 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let tmp = path.with_extension("tmp");
-        let mut f = File::create(&tmp)?;
+        // The file can hold a password. A leftover would keep its old mode.
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.set_permissions(fs::Permissions::from_mode(0o600))?;
         let items: Vec<_> = self
             .instances
             .iter()
-            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port,"mac":k.mac.map(Mac::text),"ir":k.ir.json()}))
+            .map(|k| json!({"host":k.host,"port":k.port,"name":k.name,"http_port":k.http_port,"http_user":k.user,"http_password":k.password,"mac":k.mac.map(Mac::text),"ir":k.ir.json()}))
             .collect();
         let data = json!({
             "instances": items,
@@ -206,11 +249,27 @@ mod tests {
         }
         let mut cfg = Config::parse(" demo.invalid ", "9090", "15").unwrap();
         cfg.pins = vec!["TvOn".into(), "Log".into()];
+        cfg.instances[0].login("Jožo", " a:\"b ").unwrap();
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path), Some(cfg));
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         assert!(!path.with_extension("tmp").exists());
         fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn a_login_needs_a_name_without_a_colon_and_defaults_to_kodi() {
+        let mut k = Instance::parse("demo.invalid", "1", "").unwrap();
+        assert_eq!(k.auth(), None);
+        k.login("", "a").unwrap();
+        assert_eq!(k.auth().as_deref(), Some("Basic a29kaTph"));
+        let long = "x".repeat(129);
+        for (user, password, name) in [("a:b", "", true), (&long, "", true), ("", &long, false)] {
+            assert_eq!(k.login(user, password).unwrap_err().0, name);
+        }
+        assert_eq!(k.password, "a");
+    }
+
     #[test]
     fn no_urls_or_invalid_ranges() {
         for args in [

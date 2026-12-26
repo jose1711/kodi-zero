@@ -1,5 +1,6 @@
 //! Shared, bounded HTTP transport to the connected Kodi peer. No DNS,
-//! redirects, authentication, retries or direct requests to add-on URLs.
+//! redirects, retries or direct requests to add-on URLs. A login goes only
+//! to that peer, as basic authentication.
 use crate::protocol::Call;
 use gh0st_app::{Cx, Watch};
 use serde_json::Value;
@@ -14,6 +15,38 @@ use std::time::{Duration, Instant};
 pub const MAX_BYTES: usize = 1024 * 1024;
 const HEADER: usize = 8192;
 const MAX_WORKERS: usize = 4;
+/// The web server of the connected Kodi, with the login it asks for.
+#[derive(Clone, PartialEq)]
+pub struct Peer {
+    pub addr: SocketAddr,
+    pub auth: Option<Arc<str>>,
+}
+
+impl From<SocketAddr> for Peer {
+    fn from(addr: SocketAddr) -> Self {
+        Self { addr, auth: None }
+    }
+}
+
+/// The value of the Authorization header.
+pub fn basic(user: &str, password: &str) -> Arc<str> {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::from("Basic ");
+    for part in format!("{user}:{password}").as_bytes().chunks(3) {
+        let bits = (0..3).fold(0, |n, i| {
+            n << 8 | u32::from(part.get(i).copied().unwrap_or(0))
+        });
+        for i in 0..4 {
+            out.push(if i <= part.len() {
+                DIGITS[(bits >> (18 - 6 * i) & 63) as usize].into()
+            } else {
+                '='
+            });
+        }
+    }
+    out.into()
+}
+
 const HTTP_HELP: &str = "Enable HTTP control in Kodi and check the HTTP port";
 
 #[derive(Debug, PartialEq)]
@@ -24,6 +57,7 @@ pub enum Error {
     Oversize,
     Invalid,
     Missing,
+    Login,
     Denied,
     IgnoredRange,
     BadRange,
@@ -42,6 +76,7 @@ impl Error {
             Self::Framing => "HTTP reply needs Content-Length. Check the Kodi HTTP port",
             Self::Oversize => "Kodi HTTP reply exceeds 1 MiB",
             Self::Missing => "Kodi log not found (404)",
+            Self::Login => "Kodi wants a login. Check HTTP user and password in P",
             Self::Denied => "Log access denied",
             Self::IgnoredRange => "Kodi ignored the range request",
             Self::BadRange => "Invalid log range",
@@ -64,7 +99,8 @@ fn length(header: &[u8], tail: bool) -> Result<(usize, bool), Error> {
     let status = lines.next().and_then(|line| line.split_whitespace().nth(1));
     match (tail, status) {
         (true, Some("404")) => return Err(Error::Missing),
-        (true, Some("401" | "403")) => return Err(Error::Denied),
+        (_, Some("401")) => return Err(Error::Login),
+        (true, Some("403")) => return Err(Error::Denied),
         (true, Some("200")) => return Err(Error::IgnoredRange),
         (true, Some("206" | "416")) | (false, Some("200")) => {}
         _ => return Err(Error::Http),
@@ -121,36 +157,36 @@ fn length(header: &[u8], tail: bool) -> Result<(usize, bool), Error> {
 }
 
 pub fn get(
-    addr: SocketAddr,
+    peer: &Peer,
     path: &str,
     deadline: Instant,
     live: impl Fn() -> bool,
 ) -> Result<Vec<u8>, Error> {
-    request(addr, path, None, deadline, live)
+    request(peer, path, None, deadline, live)
 }
 
 fn request(
-    addr: SocketAddr,
+    peer: &Peer,
     path: &str,
     body: Option<&[u8]>,
     deadline: Instant,
     live: impl Fn() -> bool,
 ) -> Result<Vec<u8>, Error> {
-    transfer(addr, path, body, false, deadline, live).map(|body| body.bytes)
+    transfer(peer, path, body, false, deadline, live).map(|body| body.bytes)
 }
 
 pub fn log_tail(
-    addr: SocketAddr,
+    peer: &Peer,
     path: &str,
     deadline: Instant,
     live: impl Fn() -> bool,
 ) -> Result<(Vec<u8>, bool), Error> {
     let path = format!("/vfs/{}", crate::art::encode(path));
-    transfer(addr, &path, None, true, deadline, live).map(|b| (b.bytes, b.partial))
+    transfer(peer, &path, None, true, deadline, live).map(|b| (b.bytes, b.partial))
 }
 
 fn transfer(
-    addr: SocketAddr,
+    peer: &Peer,
     path: &str,
     body: Option<&[u8]>,
     tail: bool,
@@ -166,7 +202,7 @@ fn transfer(
         return Err(Error::Http);
     }
     // Only this step can permit a launch to use its TCP fallback.
-    let mut stream = TcpStream::connect_timeout(&addr, left()?.min(Duration::from_secs(3)))
+    let mut stream = TcpStream::connect_timeout(&peer.addr, left()?.min(Duration::from_secs(3)))
         .map_err(|_| Error::NoConnection)?;
     let start = match body {
         Some(data) => format!(
@@ -176,7 +212,10 @@ fn transfer(
         None if tail => format!("GET {path} HTTP/1.1\r\nRange: bytes=-{TAIL}\r\n"),
         None => format!("GET {path} HTTP/1.1\r\n"),
     };
-    let header = format!("{start}Host: {addr}\r\nConnection: close\r\n\r\n");
+    let auth = peer.auth.as_ref();
+    let auth = auth.map_or(String::new(), |a| format!("Authorization: {a}\r\n"));
+    let addr = peer.addr;
+    let header = format!("{start}Host: {addr}\r\n{auth}Connection: close\r\n\r\n");
     for mut bytes in [header.as_bytes(), body.unwrap_or_default()] {
         while !bytes.is_empty() {
             // A switch or Esc may have occurred during connect.
@@ -249,11 +288,11 @@ fn transfer(
     }
 }
 
-fn post(addr: SocketAddr, id: u64, mut req: Value, live: Weak<UnixStream>) -> Result<Value, Error> {
+fn post(peer: &Peer, id: u64, mut req: Value, live: Weak<UnixStream>) -> Result<Value, Error> {
     req["id"] = id.into();
     let deadline = Instant::now() + Duration::from_secs(90);
     let bytes = request(
-        addr,
+        peer,
         "/jsonrpc",
         Some(req.to_string().as_bytes()),
         deadline,
@@ -307,20 +346,14 @@ impl Jobs {
         self.active.iter().any(|j| j.call.launch())
     }
 
-    pub fn start(
-        &mut self,
-        addr: SocketAddr,
-        call: Call,
-        req: Value,
-        cx: &mut Cx,
-    ) -> io::Result<()> {
+    pub fn start(&mut self, peer: Peer, call: Call, req: Value, cx: &mut Cx) -> io::Result<()> {
         if self.active.iter().any(|j| j.call == call) {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         let fallback = matches!(call, Call::Launch | Call::OpenFile).then(|| req.clone());
         self.serial = self.serial.wrapping_add(1);
         let id = self.serial;
-        let worker = self.spawn(cx, move |live| post(addr, id, req, live))?;
+        let worker = self.spawn(cx, move |live| post(&peer, id, req, live))?;
         self.active.push(Job {
             call,
             fallback,
@@ -413,10 +446,27 @@ mod tests {
             ),
             Err(Error::BadRange)
         );
-        assert_eq!(
-            length(b"HTTP/1.1 401 Unauthorized", true),
-            Err(Error::Denied)
-        );
+        assert_eq!(length(b"HTTP/1.1 403 Forbidden", true), Err(Error::Denied));
+        for tail in [false, true] {
+            let reply = length(b"HTTP/1.1 401 Unauthorized", tail);
+            assert_eq!(reply, Err(Error::Login));
+        }
+    }
+
+    #[test]
+    fn a_login_is_encoded_as_in_rfc_7617() {
+        for (user, password, expected) in [
+            (
+                "Aladdin",
+                "open sesame",
+                "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
+            ),
+            ("test", "123\u{a3}", "Basic dGVzdDoxMjPCow=="),
+            ("kodi", "a", "Basic a29kaTph"),
+            ("kodi", "ab?~", "Basic a29kaTphYj9+"),
+        ] {
+            assert_eq!(&*basic(user, password), expected);
+        }
     }
 
     #[test]
@@ -438,7 +488,7 @@ mod tests {
             socket.read_to_end(&mut Vec::new()).unwrap();
         });
         let result = request(
-            addr,
+            &addr.into(),
             "/jsonrpc",
             Some(b"{}"),
             Instant::now() + Duration::from_millis(150),

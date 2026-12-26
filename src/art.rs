@@ -3,7 +3,6 @@ use gh0st_app::{gfx::Image, Cx, Timer, Watch};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -15,6 +14,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use crate::http::Peer;
 pub use crate::http::MAX_BYTES;
 pub const SIZE: usize = 84;
 const ART_TIMEOUT: Duration = Duration::from_secs(4);
@@ -142,7 +142,7 @@ pub trait Artwork: Sized + Send + 'static {
     const HISTORY: usize;
     const DELAY: u64;
     fn load(
-        addr: SocketAddr,
+        peer: &Peer,
         url: &str,
         exe: &Path,
         deadline: Instant,
@@ -156,7 +156,7 @@ impl Artwork for Background {
     const DELAY: u64 = 400;
 
     fn load(
-        addr: SocketAddr,
+        peer: &Peer,
         url: &str,
         exe: &Path,
         deadline: Instant,
@@ -164,7 +164,7 @@ impl Artwork for Background {
     ) -> Option<Self> {
         let live = || !stale.load(Ordering::Relaxed) && Instant::now() < deadline;
         let path = format!("{}?width={WIDTH}", image_path(url));
-        let bytes = crate::http::get(addr, &path, deadline, live).ok()?;
+        let bytes = crate::http::get(peer, &path, deadline, live).ok()?;
         if !live() {
             return None;
         }
@@ -189,7 +189,7 @@ impl Artwork for Image {
     // Ask Kodi to resize only when the original exceeds a local limit or
     // fails to decode. Every cover candidate shares the same deadline.
     fn load(
-        addr: SocketAddr,
+        peer: &Peer,
         url: &str,
         exe: &Path,
         deadline: Instant,
@@ -202,7 +202,7 @@ impl Artwork for Image {
                 let size = SIZE * 2;
                 path.push_str(&format!("?width={size}&height={size}"));
             }
-            let data = match crate::http::get(addr, &path, deadline, live) {
+            let data = match crate::http::get(peer, &path, deadline, live) {
                 Ok(data) if live() => data,
                 Err(crate::http::Error::Oversize) => continue,
                 _ => return None,
@@ -289,7 +289,7 @@ fn preview(data: Vec<u8>) -> io::Result<Image> {
 
 #[derive(Clone, PartialEq)]
 struct Request {
-    addr: SocketAddr,
+    peer: Peer,
     urls: Vec<String>,
 }
 
@@ -340,11 +340,11 @@ impl<T: Artwork> Art<T> {
         self.cache.iter().find(|(k, _)| k == target)?.1.as_ref()
     }
 
-    pub fn want(&mut self, addr: Option<SocketAddr>, urls: &[String], cx: &mut Cx) {
-        let addr = addr.filter(|_| urls.first().is_some_and(|s| usable(s)));
-        match (&self.wanted, addr) {
+    pub fn want(&mut self, peer: Option<Peer>, urls: &[String], cx: &mut Cx) {
+        let peer = peer.filter(|_| urls.first().is_some_and(|s| usable(s)));
+        match (&self.wanted, &peer) {
             (None, None) => return,
-            (Some(req), Some(addr)) if req.addr == addr && req.urls == urls => return,
+            (Some(req), Some(peer)) if req.peer == *peer && req.urls == urls => return,
             _ => {}
         }
         // A superseded worker can finish its current read, but must not
@@ -354,8 +354,8 @@ impl<T: Artwork> Art<T> {
         }
         self.cache.truncate(T::HISTORY);
         self.cache.retain(|(_, image)| image.is_some());
-        self.wanted = addr.map(|addr| Request {
-            addr,
+        self.wanted = peer.map(|peer| Request {
+            peer,
             urls: urls.to_vec(),
         });
         if let Some(t) = self.delay.take() {
@@ -397,7 +397,7 @@ impl<T: Artwork> Art<T> {
                 let image = req
                     .urls
                     .iter()
-                    .find_map(|url| T::load(req.addr, url, &exe, deadline, &cancelled));
+                    .find_map(|url| T::load(&req.peer, url, &exe, deadline, &cancelled));
                 let _ = tx.send(image);
                 drop(done);
             })
@@ -556,7 +556,7 @@ mod tests {
             }
         });
         let result = crate::http::get(
-            addr,
+            &addr.into(),
             &image_path("test"),
             Instant::now() + Duration::from_millis(150),
             || true,
@@ -590,7 +590,7 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let image = Image::load(
-            listener.local_addr().unwrap(),
+            &listener.local_addr().unwrap().into(),
             "image://test/",
             Path::new("unused"),
             Instant::now() + Duration::from_millis(150),

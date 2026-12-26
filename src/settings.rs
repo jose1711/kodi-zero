@@ -35,23 +35,35 @@ fn list(cfg: &Config, index: usize) -> List {
     list
 }
 
+pub const USER: usize = 4;
+pub const PASSWORD: usize = 5;
+pub const MAC: usize = 6;
+
 pub struct Editor {
-    pub fields: [TextField; 5],
+    pub fields: [TextField; 7],
     pub focus: usize,
     pub index: usize,
 }
 
 impl Editor {
     fn open(cfg: &Config, index: usize) -> Panel {
-        let mut fields = std::array::from_fn(|_| TextField::new());
+        let mut fields = std::array::from_fn(|i| {
+            if i == PASSWORD {
+                TextField::masked()
+            } else {
+                TextField::new()
+            }
+        });
         let item = cfg.instances.get(index);
         fields[1].set(&item.map_or(DEFAULT_PORT, |k| k.port).to_string());
         fields[3].set(&item.map_or(HTTP_PORT, |k| k.http_port).to_string());
         if let Some(k) = item {
             fields[0].set(&k.host);
             fields[2].set(&k.name);
+            fields[USER].set(&k.user);
+            fields[PASSWORD].set(&k.password);
             if let Some(mac) = k.mac {
-                fields[4].set(&mac.text());
+                fields[MAC].set(&mac.text());
             }
         } else if cfg.instances.is_empty() {
             fields[2].set(&cfg.step.to_string());
@@ -64,7 +76,7 @@ impl Editor {
     }
 
     fn candidate(&self, cfg: &Config) -> Result<Config, (usize, &'static str)> {
-        let [host, port, last, http, mac] = &self.fields;
+        let [host, port, last, http, user, password, mac] = &self.fields;
         if cfg.instances.is_empty() {
             let mut next = Config::parse(host.text(), port.text(), last.text())?;
             next.classic = cfg.classic;
@@ -81,10 +93,12 @@ impl Editor {
                 .filter(|&p| p > 0)
                 .ok_or((3, "HTTP port must be 1 to 65535"))?
         };
+        item.login(user.text(), password.text())
+            .map_err(|(name, msg)| (if name { USER } else { PASSWORD }, msg))?;
         if !mac.text().trim().is_empty() {
             item.mac = Some(
                 crate::wake::Mac::parse(mac.text())
-                    .ok_or((4, "Use 12 hexadecimal digits for MAC"))?,
+                    .ok_or((MAC, "Use 12 hexadecimal digits for MAC"))?,
             );
         }
         let mut next = cfg.clone();
@@ -129,17 +143,18 @@ impl Remote {
         fn endpoint(k: &Instance) -> (&str, u16) {
             (&k.host, k.port)
         }
+        fn web(k: &Instance) -> (u16, &str, &str) {
+            (k.http_port, &k.user, &k.password)
+        }
         let reconnect =
             switched || self.config.current().map(endpoint) != next.current().map(endpoint);
-        if reconnect
-            || self.config.current().map(|k| k.http_port) != next.current().map(|k| k.http_port)
-        {
+        if reconnect || self.config.current().map(web) != next.current().map(web) {
             self.art.clear(cx);
             self.logo.clear(cx);
             self.poster.clear(cx);
             self.background.clear(cx);
             if let Some(k) = next.current() {
-                self.client.http_port_changed(k.http_port, cx);
+                self.client.http_changed(k, cx);
             }
         }
         self.config = next;
@@ -260,7 +275,7 @@ impl Remote {
                         % if self.config.current().is_none() {
                             3
                         } else {
-                            5
+                            form.fields.len()
                         };
                 } else if edit(&mut form.fields[form.focus], key) {
                     let index = form.index;

@@ -34,8 +34,9 @@ sudo apt install ./kodi-zero_0.17.0_arm64.deb
 In Kodi, turn on these in **Settings → Services → Control**:
 
 - **Allow remote control from applications on other systems**, required
-- **Allow remote control via HTTP** without a password, for add-ons, channels,
-  pictures and the Kodi log
+- **Allow remote control via HTTP**, for add-ons, channels, pictures and the
+  Kodi log. If it has a password, enter it in the app under **P**, after the
+  HTTP port
 
 Then open Kodi Zero, type the host name or IP address of Kodi and press Enter.
 
@@ -65,8 +66,7 @@ the automated tests but have not been confirmed on real hardware yet:
 - the sleep timer and Wake on LAN
 - the shorter camera delay together with sound
 
-Known limits: a Kodi web server with a password is not supported, and for
-a moment after connecting the title can read "Unknown title".
+Known limit: for a moment after connecting the title can read "Unknown title".
 
 ## Build and test
 

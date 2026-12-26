@@ -110,7 +110,8 @@ impl Remote {
     }
 
     pub(crate) fn learn_mac(&mut self, cx: &mut Cx) {
-        let Some(std::net::IpAddr::V4(ip)) = self.client.http_peer().map(|addr| addr.ip()) else {
+        let Some(std::net::IpAddr::V4(ip)) = self.client.http_peer().map(|peer| peer.addr.ip())
+        else {
             return;
         };
         self.client.last_ip = Some(ip);
