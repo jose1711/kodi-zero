@@ -1225,3 +1225,6 @@ mod power;
 
 #[path = "kodi/layout.rs"]
 mod layout;
+
+#[path = "kodi/paging.rs"]
+mod paging;

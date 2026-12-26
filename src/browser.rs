@@ -1,6 +1,6 @@
 use crate::{
     art::encode,
-    favourites::{directory, Catalogue, Entry},
+    favourites::{directory, edit_filter, Catalogue, Entry},
     protocol::Call,
     settings::Panel,
     Remote,
@@ -188,10 +188,7 @@ impl Remote {
                 self.client.submit(cx);
             }
         } else if state.browser.loading.is_some() {
-            let filter = &mut state.browser.filter;
-            if !matches!(key, Key::Char(_)) || filter.query().len() < 128 {
-                filter.key(key);
-            }
+            edit_filter(&mut state.browser.filter, key);
         } else if state.browser.error.is_none()
             && state
                 .browser

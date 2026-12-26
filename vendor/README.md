@@ -45,3 +45,12 @@ the newly selected Kodi. The patch is included in this copy.
 while simulator scripts send Fn plus a letter. Both now match the explicit
 arrow commands before the classic layout's bare F, Z and C bindings.
 The one-line patch is included here and applies with `patch -p1` in this directory.
+
+## Menu paging
+
+[menu-pages.patch](menu-pages.patch) adds Left/Right paging on action rows
+in the SDK's menu. The menu handles keys before the page receives them.
+It counts the rows drawn, excluding section headings. A held key continues
+paging across value rows. A fresh press on a toggle or choice keeps the
+SDK's value controls. The patch is included and applies with `patch -p1`
+in this directory.

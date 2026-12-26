@@ -1,5 +1,5 @@
 use crate::{protocol::rpc, state::label};
-use gh0st_app::{Action, Edit, Key, List, Search};
+use gh0st_app::{Edit, Key, List, Search};
 use serde_json::{json, Value};
 
 fn fold(text: &str) -> String {
@@ -164,6 +164,15 @@ pub struct Catalogue {
     pub failed: bool,
 }
 
+// A list filter always edits at the end, even while the folder is loading.
+pub(crate) fn edit_filter(search: &mut Search, key: Key) -> bool {
+    match key {
+        Key::Char(_) if search.query().len() >= 128 => false,
+        Key::Char(_) | Key::Backspace | Key::Delete => search.key(key) == Some(Edit::Changed),
+        _ => false,
+    }
+}
+
 impl Catalogue {
     pub fn from_items(items: Vec<Entry>) -> Self {
         let mut result = Self {
@@ -247,13 +256,10 @@ impl Catalogue {
     }
 
     pub fn key(&mut self, key: Key) -> bool {
-        if matches!(key, Key::Char(_)) && self.search.query().len() >= 128 {
-            return false;
-        }
-        if self.search.key(key) == Some(Edit::Changed) {
+        if edit_filter(&mut self.search, key) {
             self.filter();
         }
-        matches!(self.list.key(key), Some(Action::Open(_)))
+        crate::list_key(&mut self.list, key).is_some()
     }
 }
 

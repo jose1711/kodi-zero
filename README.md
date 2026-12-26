@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.6.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.6.1_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -66,6 +66,19 @@ Wake sends a magic packet to the LAN and limited broadcast addresses on
 UDP port 9. Kodi Zero tries to reconnect more frequently for 90 seconds.
 Wake on LAN requires support in the host, firmware and network adapter.
 It may work from suspend only.
+
+## Paging through lists
+
+Press **Fn+Z** or **Left** to move up one page, **Fn+C** or **Right** to
+move down. Hold to repeat. Each step moves by the number of visible rows
+and stops at the first or last item. This works in add-ons, folders,
+YouTube results, favourites, Kodi management and switching, the TV panel,
+the sleep timer and menu 8.
+
+In lists without a filter, **Z** and **C** also page. In a filter they
+type letters. Typing and Backspace edit the end of the filter. Left and
+Right still move the cursor in settings, Kodi text and the YouTube search
+box. The remote keeps its normal navigation and seek commands.
 
 ## Video add-ons and YouTube
 
@@ -206,5 +219,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.6.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.6.1_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

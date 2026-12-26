@@ -1,0 +1,76 @@
+diff --git a/crates/gh0st-app/src/menu.rs b/crates/gh0st-app/src/menu.rs
+index bfcd07b..50134d1 100644
+--- a/crates/gh0st-app/src/menu.rs
++++ b/crates/gh0st-app/src/menu.rs
+@@ -62,6 +62,8 @@ pub(crate) struct Menu {
+     /// The last row changed in place.
+     changed: Option<u32>,
+     first: Cell<usize>,
++    visible_rows: Cell<usize>,
++    paging: bool,
+ }
+ 
+ impl Menu {
+@@ -84,6 +86,8 @@ impl Menu {
+             armed: false,
+             changed: None,
+             first: Cell::new(0),
++            visible_rows: Cell::new(1),
++            paging: false,
+         };
+         m.refresh(cmds);
+         if let Some(id) = select {
+@@ -185,8 +189,27 @@ impl Menu {
+             match nav {
+                 Nav::Up => self.sel = (self.sel + n - 1) % n,
+                 Nav::Down => self.sel = (self.sel + 1) % n,
+-                Nav::Left => return self.step(Step::Prev),
+-                Nav::Right => return self.step(Step::Next),
++                Nav::Left | Nav::Right => {
++                    // A held page key must not edit a value it lands on.
++                    if k.state == State::Press {
++                        self.paging = self
++                            .selected()
++                            .is_some_and(|c| matches!(c.kind, Kind::Action));
++                    }
++                    if !self.paging {
++                        return self.step(if nav == Nav::Left {
++                            Step::Prev
++                        } else {
++                            Step::Next
++                        });
++                    }
++                    let page = self.visible_rows.get();
++                    self.sel = if nav == Nav::Left {
++                        self.sel.saturating_sub(page)
++                    } else {
++                        (self.sel + page).min(n - 1)
++                    };
++                }
+             }
+             self.armed = false;
+             return Out::Nothing;
+@@ -332,6 +355,7 @@ impl Menu {
+         let first = self.scroll(t, h);
+         let mut y = top;
+         let mut shown = 0;
++        let mut rows = 0;
+         for line in &self.lines[first..] {
+             let lh = self.line_h(t, line);
+             if y + lh > top + h {
+@@ -341,6 +365,7 @@ impl Menu {
+             match *line {
+                 Line::Head(g) => widgets::section(c, t, Rect::new(x, y + 2, w, lh - 2), g),
+                 Line::Item(n) => {
++                    rows += 1;
+                     let cmd = &self.cmds.list[self.rows[n]];
+                     let selected = n == self.sel;
+                     let row = self.row(t, cmd, selected);
+@@ -357,6 +382,7 @@ impl Menu {
+             y += lh;
+             shown += 1;
+         }
++        self.visible_rows.set(rows.max(1));
+         let track = Rect::new(x, top, w, h);
+         widgets::scrollbar(c, t, track, first, shown, self.lines.len());
+     }

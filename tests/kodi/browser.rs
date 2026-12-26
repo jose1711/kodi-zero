@@ -284,7 +284,10 @@ fn thousand_files_filter_and_launch_last_match() {
         stream.write_all(piece).unwrap();
         f.ui.pump(3);
     }
-    f.ui.pump(20).keys("type 999 pribeh\nenter");
+    f.ui.pump(20);
+    let page = super::paging::page(&mut f.ui, 0);
+    super::paging::page(f.ui.keys("right"), page);
+    f.ui.keys("type 999 pribeh\nenter");
     assert_eq!(
         web.post("Player.Open").0["params"]["item"]["file"],
         "plugin://plugin.video.cinema/play/999"

@@ -264,6 +264,45 @@ fn wait_change(ui: &mut Driver, before: &[u16]) {
 }
 
 #[test]
+fn youtube_query_edits_at_cursor_then_results_page_to_only_the_final_preview() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("q\ntype ac\nfn+z\nb\nright\nd\nenter");
+    p.answer(
+        "Addons.GetAddons",
+        json!({"addons":[
+            {"addonid":"plugin.video.youtube","enabled":true,"name":"YouTube"}
+        ]}),
+    );
+    f.ui.pump(20);
+    let files: Vec<_> = (0..20).map(|i|json!({
+        "label": format!("Hory a doliny na Slovensku počas všetkých ročných období {i}"),
+        "filetype":"file", "file":format!("plugin://plugin.video.youtube/play/?video_id={i}"),
+        "thumbnail":format!("image://film{i}/")
+    })).collect();
+    let params = web.answer("Files.GetDirectory", json!({"files":files}));
+    assert_eq!(
+        params["directory"],
+        "plugin://plugin.video.youtube/kodion/search/query/?q=abcd"
+    );
+    f.ui.pump(20).keys("type hory").wait(170);
+    let before = body(&mut f.ui);
+    respond(web.request("film0%2F HTTP"), WIDE);
+    wait_change(&mut f.ui, &before);
+    let n = super::paging::page(&mut f.ui, 0);
+    assert!(n > 1);
+    super::paging::page(f.ui.keys("fn+c\nright"), 2 * n);
+    f.ui.wait(170);
+    respond(web.request(&format!("film{}%2F HTTP", 2 * n)), WIDE);
+    f.ui.pump(60);
+    assert!(web.0.accept().is_err());
+    f.ui.keys("enter");
+    assert_eq!(
+        web.post("Player.Open").0["params"]["item"]["file"],
+        format!("plugin://plugin.video.youtube/play/?video_id={}", 2 * n)
+    );
+}
+
+#[test]
 fn favourites_preview_search_and_latest_only() {
     let (mut f, _hosts, mut p, web) = Web::new();
     f.ui.keys("r");

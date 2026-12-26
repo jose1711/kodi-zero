@@ -179,14 +179,14 @@ impl Remote {
             Panel::Power(list) => {
                 let items = menu(&self.client.state);
                 list.set_len(items.len());
-                let Some(Action::Open(i)) = list.key(key) else {
+                let Some(i) = crate::list_key(list, key) else {
                     return;
                 };
                 items.into_iter().nth(i).map(|(_, item)| item)
             }
             Panel::Timer(list) => {
                 list.set_len(TIMERS.len());
-                let Some(Action::Open(i)) = list.key(key) else {
+                let Some(i) = crate::list_key(list, key) else {
                     return;
                 };
                 TIMERS.get(i).map(|(ev, _)| Item::Event(*ev))

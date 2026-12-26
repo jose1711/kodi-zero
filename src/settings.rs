@@ -229,13 +229,13 @@ impl Remote {
     pub(crate) fn settings_key(&mut self, key: Key, cx: &mut Cx) {
         match &mut self.panel {
             Panel::Manage(rows) => {
-                if let Some(Action::Open(i)) = rows.key(key) {
+                if let Some(i) = crate::list_key(rows, key) {
                     cx.reset_interaction();
                     self.panel = Editor::open(&self.config, i);
                 }
             }
             Panel::Switch(rows) => {
-                if let Some(Action::Open(i)) = rows.key(key) {
+                if let Some(i) = crate::list_key(rows, key) {
                     self.select(i, cx);
                 }
             }

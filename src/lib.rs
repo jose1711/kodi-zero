@@ -65,6 +65,19 @@ fn edit(field: &mut TextField, key: Key) -> bool {
     field.key(key) == Some(Edit::Submit)
 }
 
+// Ui::list records the visible row count for the SDK's page keys.
+fn list_key(list: &mut List, key: Key) -> Option<usize> {
+    let key = match key {
+        Key::Left => Key::Other(gh0st_app::codes::PAGEUP),
+        Key::Right => Key::Other(gh0st_app::codes::PAGEDOWN),
+        other => other,
+    };
+    match list.key(key) {
+        Some(Action::Open(i)) => Some(i),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub struct Remote {
     config: Config,
@@ -180,9 +193,9 @@ impl Page for Remote {
 
     fn about(&self) -> &str {
         if self.config.classic {
-            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. Lists and text entry keep their usual keys. V/B change volume, M toggles mute. 1 opens TV and power. Use a trusted network. Keys and text go over plain TCP."
+            "Classic remote. Tab switches to standard. R/X move up/down, D/G left/right. F selects, Z goes back, C opens the context menu. Fn arrows still work. In full-screen video arrows seek and F opens the controls. Use menu 8 for favourites, subtitle search and subtitles off. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. V/B change volume, M toggles mute. 1 opens TV and power. Use a trusted network. Keys and text go over plain TCP."
         } else {
-            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Find these in menu 8 too. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+            "Standard remote. Tab switches to classic. F/X move up/down, Z/C left/right. In lists and menu 8, Fn+Z/C or Left/Right page up/down. Hold to repeat. Z/C also work outside filters. Filters edit at the end. Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Find these in menu 8 too. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
         }
     }
 
