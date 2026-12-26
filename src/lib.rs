@@ -178,7 +178,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        "Keys and text go to Kodi over plain TCP. Use a trusted network. E browses video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+        "Keys and text go to Kodi over plain TCP. Use a trusted network. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -287,6 +287,20 @@ impl Page for Remote {
     }
 
     fn bars(&self) -> Bars {
+        if matches!(self.panel, Panel::Remote) && self.client.state.online && !self.typing() {
+            // Bars supports slot 4 independently of Esc. Reuse the same
+            // commands as the keyboard so Help also lists their shortcuts.
+            let play = if self.client.state.playing() {
+                Chip::new("pause", "Pause")
+            } else {
+                Chip::new("play", "Play")
+            };
+            return Bars::top()
+                .chip(4, Chip::new("arrow-left", "Back").runs(Back as u32))
+                .chip(5, Chip::new("layout-grid", "Addons").runs(Addons as u32))
+                .chip(6, Chip::new("house", "Home").runs(Home as u32))
+                .chip(7, play.runs(Play as u32));
+        }
         if matches!(self.panel, Panel::Power(_) | Panel::Timer(_)) {
             return Bars::top().no_menu().hints([
                 ("Esc", "back"),
@@ -348,12 +362,10 @@ impl Page for Remote {
                 cmd = cmd.repeats();
             }
             c.add(match key {
-                Text => cmd.opens().chip(5, "keyboard", "Text"),
-                Home => cmd.chip(6, "house", "Home"),
-                Power | Settings | Switch | Browse | Download | Addons | Youtube => cmd.opens(),
-                TvOn | Wake | Earlier | Later => cmd,
-                Play if self.client.state.playing() => cmd.chip(7, "pause", "Pause"),
-                Play => cmd.chip(7, "play", "Play"),
+                Text | Power | Settings | Switch | Browse | Download | Addons | Youtube => {
+                    cmd.opens()
+                }
+                Home | Play | TvOn | Wake | Earlier | Later => cmd,
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
                 _ => cmd.keys_only(),
             });
@@ -452,6 +464,11 @@ mod tests {
             "Keys"
         }
         fn draw(&self, _: &mut Ui) {}
+        fn bars(&self) -> Bars {
+            let mut remote = Remote::default();
+            remote.client.state.online = true;
+            remote.bars()
+        }
         fn commands(&self, c: &mut Commands) {
             Remote::default().commands(c);
         }
@@ -467,7 +484,7 @@ mod tests {
         d.keys("f\nx\nz\nc\nfn+f\nfn+x\nfn+z\nfn+c\nup\ndown\nleft\nright\ntab\n4\n5\n6\n7\n8");
         assert!(d.menu_open());
         let mut expected = [Up, Down, Left, Right].repeat(3);
-        expected.extend([Text, Home, Play]);
+        expected.extend([Back, Addons, Home, Play]);
         assert_eq!(
             *log.borrow(),
             expected.into_iter().map(|k| k as u32).collect::<Vec<_>>()

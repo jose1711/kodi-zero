@@ -213,9 +213,94 @@ fn split_utf8_joined_messages_and_text_lifecycle() {
     assert_eq!(f.ui.title(), "Kodi Zero");
     f.ui.wait(800).keys("t\ntype abc\nesc");
     assert_eq!(f.ui.title(), "Kodi Zero");
-    f.ui.keys("5\ntype abc\nenter");
+    f.ui.keys("t\ntype abc\nenter");
     assert_eq!(p.answer("Input.SendText", json!("OK"))["text"], "abc");
     assert!(f.ui.toast().unwrap().contains("open Kodi"));
+}
+
+// Check the SDK's actual hit areas, including the menu on the right.
+fn chip_slots(ui: &mut Driver) -> Vec<u8> {
+    let mut keys = Vec::new();
+    let mut right = 0;
+    for (rect, target) in ui.hits() {
+        if let Target::Chip(n) = target {
+            assert!(rect.x >= right && rect.right() <= 320, "chip {n}: {rect:?}");
+            right = rect.right();
+            keys.push(n);
+        }
+    }
+    keys
+}
+
+#[test]
+fn remote_chips_run_once_even_when_held() {
+    for (key, method, params) in [
+        (4, "Input.Back", json!({})),
+        (
+            5,
+            "Addons.GetAddons",
+            json!({"type":"xbmc.addon.video","properties":["name","enabled"]}),
+        ),
+        (6, "Input.Home", json!({})),
+        (7, "Input.ExecuteAction", json!({"action":"playpause"})),
+    ] {
+        let mut f = Fake::new();
+        let mut p = f.connect();
+        assert_eq!(chip_slots(&mut f.ui), [4, 5, 6, 7, 8]);
+        f.ui.keys(&format!("down {key}"))
+            .wait(800)
+            .keys(&format!("up {key}"));
+        assert_eq!(p.recv(method)["params"], params);
+        assert_eq!(
+            f.ui.title(),
+            if key == 5 {
+                "Video add-ons"
+            } else {
+                "Kodi Zero"
+            }
+        );
+        assert!(!f.ui.quit());
+        p.quiet();
+    }
+}
+
+#[test]
+fn four_types_in_fields_and_keeps_local_navigation_outside_the_remote() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    f.ui.keys("p\nd\n4");
+    assert!(f.ui.dialog().is_some());
+    f.ui.keys("esc\n4");
+    assert_eq!(f.ui.title(), "Kodi Zero");
+    f.ui.keys("1");
+    p.answer("System.GetProperties", json!({}));
+    f.ui.pump(15).keys("4");
+    assert_eq!(f.ui.title(), "Kodi Zero");
+    f.ui.keys("t\n4\n5\n6\n7\nenter");
+    assert_eq!(p.recv("Input.SendText")["params"]["text"], "4567");
+    f.ui.keys("backspace");
+    p.recv("Input.Back");
+    p.quiet();
+}
+
+#[test]
+fn esc_stays_with_the_shell_and_never_sends_kodi_back() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    f.ui.listen().shell_hello(&["5"]).keys("esc");
+    assert!(!f.ui.quit());
+    assert!(f.ui.heard().iter().any(|m| m == "close-hint"));
+    f.ui.keys("down esc");
+    p.keep_alive(&mut f.ui, 3);
+    assert_eq!(
+        f.ui.heard().iter().filter(|m| *m == "close-hint").count(),
+        1
+    );
+    p.quiet();
+    // The shell sends SIGTERM after the hold.
+    f.ui.terminate();
+    assert!(f.ui.quit());
+    p.closed_without_more_requests();
 }
 
 #[test]
@@ -226,6 +311,9 @@ fn disconnect_never_replays_offline_keys_and_pause_stops_traffic() {
     f.ui.pump(20);
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
     screen(&mut f.ui, "offline");
+    assert_eq!(chip_slots(&mut f.ui), [8]);
+    f.ui.keys("4\n5\n6\n7");
+    assert_eq!(f.ui.title(), "Kodi Zero");
     f.ui.keys("enter\ns\nf");
     assert_eq!(f.ui.toast(), Some("Offline. Command dropped"));
     f.ui.wait(1000);
@@ -307,6 +395,7 @@ fn remote_screens_routing_and_player_updates() {
     p.answer("Player.GetItem",json!({"item":{"showtitle":"Tajomstvá starého mesta","season":2,"episode":3,"title":"Kľúč od zamknutých dverí v podkroví"}}));
     d.pump(20);
     screen(d, "video");
+    assert_eq!(chip_slots(d), [4, 5, 6, 7, 8]);
     assert!(hint(d, codes::SPACE) && hint(d, codes::C) && hint(d, codes::ENTER));
     assert!(!hint(d, codes::F));
     d.keys("c");
@@ -634,6 +723,7 @@ fn osd_and_music_menu_prioritize_selection_and_keep_playback() {
             p.answer("Player.PlayPause", json!({"speed":0}))["playerid"],
             1
         );
+        p.quiet();
     }
 }
 
@@ -819,7 +909,11 @@ fn three_hosts_select_with_arrows_and_stop_list_repeat_before_routing() {
     let mut old = f.connect();
     f.ui.keys("w");
     screen(&mut f.ui, "switch");
-    f.ui.keys("up\nx\nf\ndown x\nenter\nup x");
+    assert!(chip_slots(&mut f.ui).is_empty());
+    f.ui.keys("4");
+    assert_eq!(chip_slots(&mut f.ui), [4, 5, 6, 7, 8]);
+    old.quiet();
+    f.ui.keys("w\nup\nx\nf\ndown x\nenter\nup x");
     assert_eq!(hosts.saved()["active"], 1);
     f.ui.keys("w\ndown x\nenter");
     assert_eq!(f.ui.title(), STUDY);
