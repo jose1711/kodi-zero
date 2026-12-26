@@ -69,8 +69,13 @@ fn length(header: &[u8]) -> Result<usize, Error> {
     }
 }
 
-pub fn get(addr: SocketAddr, path: &str, deadline: Instant) -> Result<Vec<u8>, Error> {
-    request(addr, path, None, deadline, || true)
+pub fn get(
+    addr: SocketAddr,
+    path: &str,
+    deadline: Instant,
+    live: impl Fn() -> bool,
+) -> Result<Vec<u8>, Error> {
+    request(addr, path, None, deadline, live)
 }
 
 fn request(

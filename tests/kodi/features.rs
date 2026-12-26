@@ -327,8 +327,12 @@ fn covers_use_poster_then_thumb_then_fanart_and_fail_quietly() {
     web.request("missing")
         .write_all(b"HTTP/1.1 404 Missing\r\nContent-Length: 0\r\n\r\n")
         .unwrap();
-    respond(web.request("broken"), &[255, 216, 1, 2, 255, 217]);
-    respond(web.request("wide"), WIDE);
+    respond(web.request("broken%2F HTTP"), &[255, 216, 1, 2, 255, 217]);
+    respond(
+        web.request("broken%2F?width=168&height=168 HTTP"),
+        b"broken again",
+    );
+    respond(web.request("wide%2F HTTP"), WIDE);
     wait_change(&mut f.ui, &before);
     assert_eq!(f.ui.toast(), None);
     screen(&mut f.ui, "landscape");
@@ -372,8 +376,9 @@ fn cached_image_reappears_without_a_second_http_request() {
     p.answer(GET, sample());
     f.ui.pump(20).wait(170);
     let before = body(&mut f.ui);
-    respond(web.request("sunset.jpg"), POSTER);
+    respond(web.request("sunset.jpg%2F HTTP"), POSTER);
     wait_change(&mut f.ui, &before);
+    assert!(web.0.accept().is_err());
     let painted = body(&mut f.ui);
     f.ui.keys("down\nup").wait(200).pump(20);
     assert!(body(&mut f.ui) == painted);
@@ -410,4 +415,112 @@ fn addon_list_uses_thumbnail_cache_and_preserves_selection() {
         web.post("Player.Open").0["params"]["item"]["file"],
         "plugin://plugin.video.youtube/play/?video_id=top"
     );
+}
+
+const OVERSIZE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1488912\r\n\r\n";
+const PNG: &[u8] = include_bytes!("../../icon.png");
+
+fn preview() -> (Fake, Hosts, Peer, Web, TcpStream) {
+    let (mut f, hosts, mut p, web) = Web::new();
+    f.ui.keys("r");
+    p.answer(GET, sample());
+    f.ui.pump(20).wait(170);
+    let original = web.request("sunset.jpg%2F HTTP");
+    (f, hosts, p, web, original)
+}
+
+fn resized(web: &Web) -> TcpStream {
+    web.request("https%253A%252F%252Fexample.invalid%252Fsunset.jpg%2F?width=168&height=168 HTTP")
+}
+
+#[test]
+fn oversized_header_alone_triggers_one_resized_png_and_displays_it() {
+    use std::io::Read;
+    let (mut f, _hosts, _p, web, mut original) = preview();
+    let before = body(&mut f.ui);
+    // Keep the connection open and withhold the body. The client must close first.
+    original.write_all(OVERSIZE).unwrap();
+    assert_eq!(original.read(&mut [0]).unwrap(), 0);
+    respond(resized(&web), PNG);
+    wait_change(&mut f.ui, &before);
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn forbidden_dimensions_request_a_smaller_copy_before_the_next_cover() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    video(
+        &mut f,
+        &mut p,
+        json!({"poster":"image://large/","thumb":"other"}),
+    );
+    f.ui.wait(170);
+    let before = body(&mut f.ui);
+    let mut huge = PNG.to_vec();
+    huge[16..20].copy_from_slice(&4097u32.to_be_bytes());
+    respond(web.request("large%2F HTTP"), &huge);
+    respond(web.request("large%2F?width=168&height=168 HTTP"), PNG);
+    wait_change(&mut f.ui, &before);
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn missing_and_unauthorized_images_never_request_a_resize() {
+    for status in ["404 Missing", "401 Unauthorized"] {
+        let (mut f, _hosts, _p, web, mut original) = preview();
+        let before = body(&mut f.ui);
+        write!(
+            original,
+            "HTTP/1.1 {status}\r\nContent-Length: 1488912\r\n\r\n"
+        )
+        .unwrap();
+        f.ui.pump(100);
+        assert!(body(&mut f.ui) == before);
+        assert!(web.0.accept().is_err());
+    }
+}
+
+#[test]
+fn oversized_or_corrupt_resized_copy_stops_after_one_attempt() {
+    for too_big in [true, false] {
+        let (mut f, _hosts, _p, web, mut original) = preview();
+        let before = body(&mut f.ui);
+        original.write_all(OVERSIZE).unwrap();
+        let mut smaller = resized(&web);
+        if too_big {
+            smaller.write_all(OVERSIZE).unwrap();
+        } else {
+            respond(smaller, b"not an image");
+        }
+        f.ui.pump(100);
+        assert!(body(&mut f.ui) == before);
+        assert_eq!(f.ui.toast(), None);
+        assert!(web.0.accept().is_err());
+    }
+}
+
+#[test]
+fn scrolling_before_the_header_skips_resize_for_the_old_row() {
+    let (mut f, _hosts, _p, web, mut original) = preview();
+    f.ui.keys("down\ndown").wait(170);
+    let before = body(&mut f.ui);
+    original.write_all(OVERSIZE).unwrap();
+    f.ui.pump(40);
+    respond(web.request("ridge%2F HTTP"), WIDE);
+    wait_change(&mut f.ui, &before);
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn late_resized_image_is_discarded_after_scrolling() {
+    let (mut f, _hosts, _p, web, mut original) = preview();
+    original.write_all(OVERSIZE).unwrap();
+    let smaller = resized(&web);
+    f.ui.keys("down\ndown").wait(170);
+    let before = body(&mut f.ui);
+    respond(smaller, PNG);
+    f.ui.pump(50);
+    assert!(body(&mut f.ui) == before);
+    respond(web.request("ridge%2F HTTP"), WIDE);
+    wait_change(&mut f.ui, &before);
 }

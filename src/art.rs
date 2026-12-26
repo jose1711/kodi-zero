@@ -1,7 +1,7 @@
 use gh0st_app::{gfx::Image, Cx, Timer, Watch};
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::SocketAddr;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 pub use crate::http::MAX_BYTES;
 pub const SIZE: usize = 84;
+const ART_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub fn covers(item: &Value) -> Vec<String> {
     let art = &item["art"];
@@ -62,31 +63,59 @@ fn image_path(url: &str) -> String {
     format!("/image/{image}")
 }
 
-// Only talk to the already-connected Kodi peer. No DNS, redirects or
-// direct access to a URL supplied by an add-on.
-fn fetch(addr: SocketAddr, url: &str, deadline: Instant) -> Option<Vec<u8>> {
-    crate::http::get(addr, &image_path(url), deadline).ok()
+// Ask Kodi to resize only when the original exceeds a local limit or
+// fails to decode. Every cover candidate shares the same deadline.
+fn thumbnail(
+    addr: SocketAddr,
+    url: &str,
+    exe: &Path,
+    deadline: Instant,
+    stale: &AtomicBool,
+) -> Option<Image> {
+    let live = || !stale.load(Ordering::Relaxed) && Instant::now() < deadline;
+    let mut path = image_path(url);
+    for resize in [false, true] {
+        if resize {
+            let size = SIZE * 2;
+            path.push_str(&format!("?width={size}&height={size}"));
+        }
+        let data = match crate::http::get(addr, &path, deadline, live) {
+            Ok(data) if live() => data,
+            Err(crate::http::Error::Oversize) => continue,
+            _ => return None,
+        };
+        match isolated(exe, &data, deadline) {
+            Ok(image) => return Some(image),
+            Err(e) if e.kind() == ErrorKind::InvalidData => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 // A decoder panic must not abort the remote. Use the same executable in
 // helper mode, with an anonymous socket and only the image bytes as input.
-fn isolated(exe: &Path, bytes: &[u8]) -> Option<Image> {
-    let (mut socket, peer) = UnixStream::pair().ok()?;
-    let limit = Some(Duration::from_secs(2));
-    socket.set_read_timeout(limit).ok()?;
-    socket.set_write_timeout(limit).ok()?;
+fn isolated(exe: &Path, bytes: &[u8], deadline: Instant) -> io::Result<Image> {
+    let (mut socket, peer) = UnixStream::pair()?;
+    let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(ErrorKind::TimedOut)
+    };
+    socket.set_write_timeout(Some(remaining()?))?;
     let mut child = Command::new(exe)
         .arg("--decode-art")
-        .stdin(Stdio::from(OwnedFd::from(peer.try_clone().ok()?)))
+        .stdin(Stdio::from(OwnedFd::from(peer.try_clone()?)))
         .stdout(Stdio::from(OwnedFd::from(peer)))
         .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .spawn()?;
     let mut data = Vec::new();
     let result = socket
         .write_all(bytes)
         .and_then(|_| socket.shutdown(std::net::Shutdown::Write))
         .and_then(|_| {
+            socket.set_read_timeout(Some(remaining()?))?;
             socket
                 .take((SIZE * SIZE * 3 + 3) as u64)
                 .read_to_end(&mut data)
@@ -94,12 +123,15 @@ fn isolated(exe: &Path, bytes: &[u8]) -> Option<Image> {
     if result.is_err() {
         let _ = child.kill();
     }
-    if !child.wait().ok()?.success() || data.len() < 2 {
-        return None;
+    let status = child.wait()?;
+    result?;
+    remaining()?;
+    if !status.success() || data.len() < 2 {
+        return Err(ErrorKind::InvalidData.into());
     }
     let (w, h) = (data[0] as usize, data[1] as usize);
     if w == 0 || h == 0 || w > SIZE || h > SIZE || data.len() != 2 + w * h * 3 {
-        return None;
+        return Err(ErrorKind::InvalidData.into());
     }
     let mut img = Image {
         w: w as i32,
@@ -112,7 +144,7 @@ fn isolated(exe: &Path, bytes: &[u8]) -> Option<Image> {
         img.alpha.push(pixel[2]);
     }
     img.round(4);
-    Some(img)
+    Ok(img)
 }
 
 #[derive(Clone, PartialEq)]
@@ -201,18 +233,11 @@ impl Art {
         let cancelled = stale.clone();
         if std::thread::Builder::new()
             .spawn(move || {
-                let deadline = Instant::now() + Duration::from_millis(1500);
+                let deadline = Instant::now() + ART_TIMEOUT;
                 let image = req
                     .urls
                     .iter()
-                    .take_while(|_| !cancelled.load(Ordering::Relaxed))
-                    .find_map(|url| {
-                        let data = fetch(req.addr, url, deadline)?;
-                        if cancelled.load(Ordering::Relaxed) {
-                            return None;
-                        }
-                        isolated(&exe, &data)
-                    });
+                    .find_map(|url| thumbnail(req.addr, url, &exe, deadline, &cancelled));
                 let _ = tx.send(image);
                 drop(done);
             })
@@ -285,7 +310,13 @@ mod tests {
                 }
             }
         });
-        let result = fetch(addr, "test", Instant::now() + Duration::from_millis(150));
+        let result = crate::http::get(
+            addr,
+            &image_path("test"),
+            Instant::now() + Duration::from_millis(150),
+            || true,
+        )
+        .ok();
         job.join().unwrap();
         result
     }
@@ -306,6 +337,26 @@ mod tests {
             server(b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nabc", false).unwrap(),
             b"abc"
         );
+    }
+
+    #[test]
+    fn stalled_original_never_requests_a_resize() {
+        // Leave the connection in the accept queue until the deadline.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let image = thumbnail(
+            listener.local_addr().unwrap(),
+            "image://test/",
+            Path::new("unused"),
+            Instant::now() + Duration::from_millis(150),
+            &AtomicBool::new(false),
+        );
+        assert!(image.is_none());
+        let (mut original, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        original.read_to_string(&mut request).unwrap();
+        assert!(request.starts_with("GET /image/image%3A%2F%2Ftest%2F HTTP/1.1"));
+        assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     }
 
     #[test]

@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.5.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.5.1_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -116,7 +116,10 @@ Previews and video covers use Kodi's optional HTTP server. Set its port
 under P → Enter → HTTP (default 8080). If the server requires a password
 or an image fails, the remote works without artwork. Only the connected
 Kodi is contacted. JPEG and PNG images are limited to 1 MiB, 4096 pixels
-per side and 4 megapixels. The app decodes them in an isolated copy of
+per side and 4 megapixels. If an original is too large or cannot be decoded,
+the remote asks Kodi once for a copy that fits within 168 × 168 pixels.
+All attempts for a preview share a four-second deadline.
+The app decodes images in an isolated copy of
 its own executable and holds at most eight small previews in RAM.
 
 ## Keys
@@ -170,5 +173,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.5.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.5.1_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.
