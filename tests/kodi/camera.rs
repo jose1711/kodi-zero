@@ -91,7 +91,7 @@ fn camera_opens_in_kodi_and_s_stops_both() {
     assert_eq!(f.ui.status().as_deref(), Some("Online"));
     p.item = Some(json!({"label":"Zero camera.mkv","file":url,"mediapath":url}));
     p.plays(&mut f, film(1, 1), "");
-    h.say(&mut f, "live");
+    h.say(&mut f, "live 1000");
     assert_eq!(f.ui.status().as_deref(), Some("On air"));
     screen(&mut f.ui, "camera-live");
     // Other letters do nothing here.
@@ -184,7 +184,7 @@ fn sound_is_chosen_before_the_start_and_off_every_time() {
     assert_eq!(setup["sound"], true);
     h.say(&mut f, "ready 4321");
     p.answer(&mut f, OPEN, json!("OK"));
-    h.say(&mut f, "live");
+    h.say(&mut f, "live 1000");
     screen(&mut f.ui, "camera-sound-live");
     f.ui.keys("s");
     h.off(&f);
@@ -227,7 +227,7 @@ fn camera_goes_on_without_a_microphone() {
     );
     h.say(&mut f, "ready 4321");
     p.answer(&mut f, OPEN, json!("OK"));
-    h.say(&mut f, "live");
+    h.say(&mut f, "live 1000");
     assert_eq!(f.ui.status().as_deref(), Some("On air"));
 }
 
@@ -255,7 +255,7 @@ fn a_camera_that_falls_behind_is_opened_again() {
     let url = first["item"]["file"].as_str().unwrap();
     p.item = Some(json!({"label":"Zero camera.mkv","file":url,"mediapath":url}));
     p.plays(&mut f, film(2, 1), "");
-    h.say(&mut f, "live");
+    h.say(&mut f, "live 1000");
     // Kodi's clock stands at 2 seconds while the stream goes on.
     f.ui.wait(1100);
     p.idle(&mut f);
@@ -347,7 +347,9 @@ def module(name, **kw):
 module("libcamera", Transform=dict)
 module("picamera2", Picamera2=Device)
 module("picamera2.encoders", H264Encoder=lambda **kw: kw)
-module("picamera2.outputs", PyavOutput=lambda name, **kw: name)
+class Output(str):
+    def __new__(cls, name, **kw): return str.__new__(cls, name)
+module("picamera2.outputs", PyavOutput=Output)
 "#;
 
 fn serve(kodi: &str, sound: &str) -> (Child, BufReader<std::process::ChildStdout>, u16) {
@@ -417,7 +419,7 @@ fn helper_serves_the_stream_the_way_kodi_opens_it() {
         }
     });
     out.read_line(&mut line).unwrap();
-    assert_eq!(line, "live\n");
+    assert_eq!(line, "live 1000\n");
     // The viewer left: the camera goes off by itself.
     feed.join().unwrap();
     line.clear();
@@ -465,4 +467,96 @@ fn helper_drops_a_viewer_that_takes_nothing_and_waits_for_the_next() {
     assert!(status.contains(" 200 "));
     stream.read_exact(&mut [0; 20_000]).unwrap();
     drop(stuck);
+}
+
+#[test]
+fn shorter_delay_is_a_choice_that_a_slow_network_takes_back() {
+    let (mut f, mut p, h) = Helper::new();
+    f.ui.keys("shift+c\nx\nx\nenter");
+    screen(&mut f.ui, "camera-quick");
+    // It stays chosen, unlike the sound.
+    f.ui.keys("z\nshift+c\nx\nenter\nz\nshift+c\nenter");
+    let setup: Value = serde_json::from_str(&h.wait("setup")).unwrap();
+    assert_eq!(setup["sound"], false);
+    h.say(&mut f, "ready 4321");
+    let asked = p.answer(&mut f, OPEN, json!("OK"));
+    let secret = setup["path"].as_str().unwrap();
+    let url = format!("http://127.0.0.1:4321/{secret}/quick/Zero%20camera.mkv");
+    assert_eq!(asked, json!({"item":{"file":url}}));
+    p.item = Some(json!({"label":"Zero camera.mkv","file":url,"mediapath":url}));
+    p.plays(&mut f, film(2, 1), "");
+    h.say(&mut f, "live 200");
+    std::thread::sleep(Duration::from_millis(500));
+    h.say(&mut f, "late");
+    f.ui.wait(1100);
+    let url = url.replace("/quick/", "/");
+    assert_eq!(
+        p.answer(&mut f, OPEN, json!("OK")),
+        json!({"item":{"file":url}})
+    );
+    assert_eq!(
+        f.ui.toast(),
+        Some("Camera fell behind. Going back to the normal delay")
+    );
+}
+
+/// Runs the helper's own classes with made-up frames.
+const STAMPS: &str = r#"
+class Base:
+    def __init__(self): self.seen = []; self._container = self
+    def outputframe(self, frame, keyframe=True, timestamp=None, packet=None, audio=False): self.seen.append(timestamp)
+    def mux(self, packet): self.heard.append((packet.pts, packet.loud))
+class Plane:
+    buffer_size = 1920
+    def update(self, data): assert data == bytes(1920); self.frame.loud = False
+class Frame:
+    samples, loud = 960, True
+    def __init__(self, at): self.time = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) + at; self.planes = [Plane()]; self.planes[0].frame = self
+class Track:
+    def encode(self, frame): frame.dts = frame.pts; return [frame]
+class Encoder: firsttimestamp = 5_000_000
+video = quick(Base)()
+for i in range(100): video.outputframe(b"", True, i * 40_000)
+steps = [b - a for a, b in zip(video.seen, video.seen[1:])]
+assert video.seen[0] == 0 and min(steps) > 10_000 and max(steps) == 40_000, steps
+assert video.seen[-1] == 99 * 40_000 - 800_000
+for rush in (True, False):
+    out = with_sound(Base, rush)()
+    out.heard, out.encoder, out.track = [], Encoder, Track()
+    for i in range(200): out.hear(Frame(5.01 + i * 0.02))
+    pts = [p / RATE for p, _ in out.heard]
+    # Without gaps, on the same clock as the picture, silent while it rushes.
+    assert all(abs(b - a - 0.02) < 0.004 for a, b in zip(pts, pts[1:])), pts
+    end = 0.01 + 199 * 0.02 - 0.8 * rush
+    assert abs(pts[-1] - end) < 0.025, (pts[-1], end)
+    loud = [p / RATE for p, l in out.heard if l]
+    assert abs(loud[0] - (0.4 if rush else 0.01)) < 0.03, loud[0]
+"#;
+
+#[test]
+fn helper_squeezes_the_first_moments_of_picture_and_sound_alike() {
+    let script = include_str!("../../src/camera.py");
+    let script = script.strip_suffix("\nmain()\n").unwrap();
+    let out = Command::new("python3")
+        .args(["-I", "-c", &format!("{script}\n{STAMPS}")])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn helper_tells_how_old_the_stream_is() {
+    for (path, age) in [("", "live 1000\n"), ("quick/", "live 200\n")] {
+        let (_child, mut out, port) = serve("127.0.0.1", "");
+        let (status, mut stream) = get(port, "GET", &format!("/secret/{path}Zero%20camera.mkv"));
+        assert!(status.contains(" 200 "));
+        std::thread::spawn(move || while stream.read_exact(&mut [0; 1000]).is_ok() {});
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        assert_eq!(line, age);
+    }
 }

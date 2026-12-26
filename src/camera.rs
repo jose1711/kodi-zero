@@ -50,6 +50,8 @@ struct Run {
     secret: String,
     phase: Phase,
     sound: bool,
+    // The stream that lets Kodi catch up. Little is left for gaps in the network.
+    quick: bool,
     port: u16,
     opened: Instant,
     pause: Duration,
@@ -69,9 +71,10 @@ pub struct Camera {
     /// Another helper, for a simulator run.
     pub program: Option<Vec<String>>,
     run: Option<Run>,
-    /// What to do before it starts: start, or switch the sound.
+    /// What to do before it starts: start, or switch one of these.
     list: List,
     sound: bool,
+    quick: bool,
 }
 
 fn secret() -> io::Result<String> {
@@ -81,6 +84,14 @@ fn secret() -> io::Result<String> {
 }
 
 impl Camera {
+    fn switch(&mut self, row: usize) {
+        let choice = match row {
+            1 => &mut self.sound,
+            _ => &mut self.quick,
+        };
+        *choice = !*choice;
+    }
+
     fn limits(&self) -> Limits {
         if self.program.is_some() {
             // Simulator runs do not wait that long.
@@ -127,6 +138,7 @@ impl Camera {
             secret,
             phase: Phase::Starting,
             sound: self.sound,
+            quick: self.quick,
             port: 0,
             opened: Instant::now(),
             pause: self.limits().pause,
@@ -137,7 +149,7 @@ impl Camera {
 }
 
 impl Remote {
-    /// Asks first. The sound is off every time.
+    /// Asks first. The sound is off every time, the delay stays as chosen.
     pub(crate) fn camera(&mut self, cx: &mut Cx) {
         if self.client.addresses().is_none() {
             cx.toast("Connect to Kodi first");
@@ -146,7 +158,7 @@ impl Remote {
         cx.reset_interaction();
         self.camera.sound = false;
         self.camera.list = List::new();
-        self.camera.list.set_len(2);
+        self.camera.list.set_len(3);
         self.panel = Panel::Camera;
     }
 
@@ -238,8 +250,11 @@ impl Remote {
         run.began = None;
         run.late = false;
         let url = format!(
-            "http://{}:{}/{}/Zero%20camera.mkv",
-            run.zero, run.port, run.secret
+            "http://{}:{}/{}/{}Zero%20camera.mkv",
+            run.zero,
+            run.port,
+            run.secret,
+            if run.quick { "quick/" } else { "" }
         );
         let request = rpc("Player.Open", json!({"item":{"file":url}}));
         self.history.settle();
@@ -273,7 +288,14 @@ impl Remote {
             }
         } else if since > run.pause {
             run.pause = (run.pause * 2).min(STEADY);
-            cx.toast("Camera fell behind. Opening it again");
+            // This network does not keep up with it.
+            let slower = run.quick && since < STEADY;
+            run.quick &= !slower;
+            cx.toast(if slower {
+                "Camera fell behind. Going back to the normal delay"
+            } else {
+                "Camera fell behind. Opening it again"
+            });
             if !self.camera_open(cx) {
                 if let Some(run) = &mut self.camera.run {
                     run.late = true;
@@ -294,10 +316,9 @@ impl Remote {
                     self.camera_ended(Tone::Warning, "Kodi is busy. Try again", cx);
                 }
             }
-            ("live", _) => {
+            ("live", Ok(age)) => {
                 run.phase = Phase::Live;
-                // It says so a second after the first frame.
-                run.began = Instant::now().checked_sub(Duration::from_secs(1));
+                run.began = Instant::now().checked_sub(Duration::from_millis(age.into()));
             }
             ("late", _) => run.late = true,
             ("silent", _) => {
@@ -334,11 +355,11 @@ impl Remote {
         let list = &mut self.camera.list;
         let step = matches!(key, Key::Left | Key::Right);
         match (list.selected(), step) {
-            (1, true) => self.camera.sound = !self.camera.sound,
+            (row @ 1.., true) => self.camera.switch(row),
             (_, true) => {}
             _ => match crate::list_key(list, key) {
                 Some(0) => self.camera_on(cx),
-                Some(_) => self.camera.sound = !self.camera.sound,
+                Some(row) => self.camera.switch(row),
                 None => {}
             },
         }
@@ -358,6 +379,7 @@ impl Remote {
             let rows = [
                 Row::text("Start").icon("camera"),
                 Row::toggle("Sound from the microphone", self.camera.sound).icon("mic"),
+                Row::toggle("Shorter delay (experimental)", self.camera.quick).icon("timer"),
             ];
             return ui.list(&self.camera.list, &rows);
         };

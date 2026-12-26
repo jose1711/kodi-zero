@@ -1,9 +1,10 @@
 """Send the camera to one Kodi while the app keeps standard input open.
 
 One line of JSON comes first: address to listen on, Kodi's address, the
-secret part of the path and whether to send sound. Prints "ready PORT", "live"
-and "gone", or "error WORD". "late" says that Kodi stopped taking the stream. "silent" before "ready" says that there is no
-microphone. Nothing is written to disk.
+secret part of the path and whether to send sound. Prints "ready PORT",
+"live AGE" with the milliseconds since time zero of the stream, and "gone", or
+"error WORD". "late" says that Kodi stopped taking the stream. "silent" before
+"ready" says that there is no microphone. Nothing is written to disk.
 """
 import http.server
 import json
@@ -27,6 +28,17 @@ UNCLAIMED = 30.0
 STUCK = 4.0
 RETRY = 60.0
 RATE = 48000
+# Kodi needs over a second to open the stream and stays that far behind. Under
+# the path "quick" the stamps of the first moments are closer together, so
+# Kodi plays those faster and catches up.
+RUSH = 1.2
+SKIPPED = 0.8
+
+
+def rushed(seconds):
+    if seconds < RUSH:
+        return seconds * (RUSH - SKIPPED) / RUSH
+    return seconds - SKIPPED
 
 
 def say(*words):
@@ -77,7 +89,16 @@ class Microphone:
             self.sink = sink
 
 
-def with_sound(PyavOutput):
+def quick(PyavOutput):
+    class Output(PyavOutput):
+        def outputframe(self, frame, keyframe=True, timestamp=None, *args, **kwargs):
+            timestamp = round(rushed(timestamp / 1e6) * 1e6)
+            super().outputframe(frame, keyframe, timestamp, *args, **kwargs)
+
+    return Output
+
+
+def with_sound(PyavOutput, rush):
     class Output(PyavOutput):
         """Adds a sound track on the clock of the camera."""
 
@@ -110,9 +131,18 @@ def with_sound(PyavOutput):
             if self.start_of_sound is None:
                 if heard < 0:
                     return
-                self.start_of_sound = heard
+                self.start_of_sound = rushed(heard) if rush else heard
+            hurry = rush and heard < RUSH
+            if rush:
+                heard = rushed(heard)
             # Two clocks drift apart. Follow slowly, the stamps are not even.
             error = heard - self.start_of_sound - self.samples / RATE
+            if hurry:
+                # Sound cannot be squeezed. Send less of it, and silent.
+                if error < 0:
+                    return
+                for plane in frame.planes:
+                    plane.update(bytes(plane.buffer_size))
             self.start_of_sound += error / 200
             frame.pts = self.samples
             frame.time_base = Fraction(1, RATE)
@@ -169,7 +199,7 @@ class Camera:
             self.microphone = None
             say("silent")
 
-    def start(self, fd):
+    def start(self, fd, rush):
         from picamera2.encoders import H264Encoder
         from picamera2.outputs import PyavOutput
 
@@ -177,9 +207,11 @@ class Camera:
         # stay that far behind.
         options = {"flush_packets": "1", "live": "1", "cluster_time_limit": "100"}
         if self.microphone:
-            PyavOutput = with_sound(PyavOutput)
+            PyavOutput = with_sound(PyavOutput, rush)
             # A microphone that falls silent must not hold the picture back.
             options["max_interleave_delta"] = "300000"
+        if rush:
+            PyavOutput = quick(PyavOutput)
         output = PyavOutput(f"pipe:{fd}", format="matroska", options=options)
         encoder = H264Encoder(bitrate=BITRATE, repeat=True, iperiod=FPS, framerate=FPS)
         self.device.start_encoder(encoder, output)
@@ -248,14 +280,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         reader, writer = os.pipe()
         grace = GRACE
         try:
-            server.camera.start(writer)
+            rush = self.path.split("/")[2] == "quick"
+            server.camera.start(writer, rush)
             started = time.monotonic()
             told = False
             while data := os.read(reader, 65536):
                 self.wfile.write(data)
                 if not told and time.monotonic() - started > 1:
                     told = True
-                    say("live")
+                    say("live", 1000 - round(SKIPPED * 1000) * rush)
         except TimeoutError:
             grace = RETRY
             say("late")
