@@ -152,7 +152,14 @@ pub struct Playback {
     pub percent: f64,
     start: Instant,
     offset: f64,
+    watched: Instant,
+    grown: u8,
 }
+
+// Near the end of a stream's buffer, where live viewers are.
+const EDGE: f64 = 120.;
+// Longer than one segment, after which a live buffer must have grown.
+const SETTLE: f64 = 16.;
 
 fn seconds(t: &Value) -> f64 {
     let n = |k: &str, max| t[k].as_u64().unwrap_or(0).min(max) as f64;
@@ -179,16 +186,44 @@ impl Playback {
             percent: 0.,
             start: Instant::now(),
             offset: 0.,
+            watched: Instant::now(),
+            grown: 0,
         }
     }
 
+    /// Another item in the same player.
+    pub fn restart(&mut self) {
+        self.new_item = true;
+        self.watched = Instant::now();
+        self.grown = 0;
+    }
+
     pub fn sync(&mut self, props: &Value) {
+        let (offset, total) = (seconds(&props["time"]), seconds(&props["totaltime"]));
+        // Kodi calls a channel from an add-on a plain video. Its length is
+        // only the stream's buffer, which grows by a segment at a time.
+        let growth = total - self.total;
+        if self.total > 0. && offset >= self.offset && growth > 0. && growth <= 60. {
+            // A recording may correct its estimated length once or twice.
+            let step = if total - offset < EDGE { 3 } else { 1 };
+            self.grown = self.grown.saturating_add(step);
+        }
         self.start = Instant::now();
-        self.offset = seconds(&props["time"]);
-        self.total = seconds(&props["totaltime"]);
+        self.offset = offset;
+        self.total = total;
         self.percent = props["percentage"].as_f64().unwrap_or(0.).clamp(0., 100.);
         self.speed = props["speed"].as_i64().unwrap_or(0).clamp(-64, 64) as i32;
-        self.live = props["live"].as_bool().unwrap_or(false);
+        self.live = props["live"].as_bool().unwrap_or(false) || self.grown >= 3;
+    }
+
+    /// False where time and progress would only describe a live buffer, or
+    /// might: at its edge that takes one segment to find out.
+    pub fn timed(&self) -> bool {
+        !self.live && !self.unsettled(self.watched.elapsed().as_secs_f64())
+    }
+
+    fn unsettled(&self, watched: f64) -> bool {
+        watched < SETTLE && self.offset > EDGE && self.total - self.offset < EDGE && self.total > 0.
     }
 
     pub fn radio(&self) -> bool {
@@ -396,6 +431,38 @@ mod tests {
         }
         p.sync(&Value::Null);
         assert_eq!(p.position(1.), 0.);
+    }
+    #[test]
+    fn growing_length_means_live_and_a_corrected_one_does_not() {
+        let props = |pos: u64, total: u64| {
+            json!({"speed":1,
+                "time":{"minutes":pos / 60,"seconds":pos % 60},
+                "totaltime":{"minutes":total / 60,"seconds":total % 60}})
+        };
+        let mut p = Playback::new(1, Some(Kind::Video));
+        // Kodi's own numbers for a channel opened from an add-on.
+        p.sync(&props(1987, 2020));
+        assert!(!p.live && p.unsettled(5.) && !p.unsettled(20.));
+        p.sync(&props(1991, 2030));
+        assert!(p.live && !p.timed());
+        p.sync(&props(1995, 2030)); // no new segment, still live
+        assert!(p.live);
+        p.restart();
+        p.sync(&props(3, 2700));
+        assert!(!p.live && p.timed());
+        for total in [2705, 2708] {
+            p.sync(&props(10, total));
+            assert!(p.timed());
+        }
+        // Paused far behind the edge the buffer still gives it away.
+        p.sync(&props(10, 2718));
+        assert!(p.live);
+        // The end of a film stays timed once its length has held.
+        let mut p = Playback::new(1, Some(Kind::Video));
+        for pos in [20, 24, 28] {
+            p.sync(&json!({"speed":1,"time":{"hours":1,"minutes":28,"seconds":pos},"totaltime":{"hours":1,"minutes":30}}));
+        }
+        assert!(!p.live && !p.unsettled(20.));
     }
     #[test]
     fn episode_music_channel_and_missing_metadata() {

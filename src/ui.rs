@@ -118,7 +118,9 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool, logo: Option<&Image>) {
         1 => "Playing".into(),
         rate => format!("Playing {rate}×"),
     };
-    let time = if p.total > 0. {
+    let time = if !p.timed() {
+        String::new()
+    } else if p.total > 0. {
         format!(
             "{}   -{}",
             clock(elapsed),
@@ -157,6 +159,9 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool, logo: Option<&Image>) {
         line(ui, t.f.title, t.m.head_h, t.c.fg, title);
         line(ui, t.f.body, t.m.text_h, t.c.muted, &p.media.detail);
         ui.space(t.m.gap);
+    }
+    if !p.timed() {
+        return;
     }
     let bar = ui.take(t.m.gap + t.m.radius_small);
     let fraction = if p.total > 0. {

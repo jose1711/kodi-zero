@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.10.0_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.10.1_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -183,6 +183,10 @@ change stations once per press. They navigate in menus and overlays. Add-on stre
 controls. The remote shows the current title below the station when space
 allows. Live radio shows the station without a clock or progress bar.
 Audio with no reported duration is treated as live.
+A channel started from an add-on looks like a plain video to Kodi. Its
+length is only the buffer of the stream and keeps growing. The remote
+recognises that within about 15 seconds and shows **Live TV** without a
+clock or progress bar.
 
 ## Kodi log
 
@@ -318,5 +322,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.10.0_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.10.1_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

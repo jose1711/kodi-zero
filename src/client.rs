@@ -237,7 +237,7 @@ impl Session {
                                     p.logos.clear();
                                     p.art.clear();
                                     p.fanart.clear();
-                                    p.new_item = true;
+                                    p.restart();
                                     cx.redraw();
                                 }
                             }
@@ -363,7 +363,9 @@ impl Session {
                         || p.channel != channel
                     {
                         p.channel = channel;
-                        p.new_item |= media != p.media;
+                        if media != p.media {
+                            p.restart();
+                        }
                         p.logos = logos;
                         p.fanart = fanart;
                         p.art = art;
