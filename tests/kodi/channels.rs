@@ -58,10 +58,10 @@ fn rapid_digits_during_loading_include_chips_and_never_auto_tune() {
             .map(|c| format!("\n{c}"))
             .collect::<String>();
         f.ui.keys(&format!("9{digits}\nenter"));
-        assert_eq!(f.ui.title(), "Channels");
+        assert_eq!(f.ui.title(), "TV channels");
         assert!(!f.ui.menu_open());
         loaded(&mut f, &web);
-        assert_eq!(f.ui.title(), "Channels");
+        assert_eq!(f.ui.title(), "TV channels");
         f.ui.wait(420).pump(10);
         assert!(web.0.accept().is_err());
         p.quiet();
@@ -133,7 +133,7 @@ fn channel_menu_in_classic_and_standard_and_no_pvr() {
             .keys("8")
             .keys(&"down\n".repeat(9))
             .keys("enter");
-        assert_eq!(f.ui.title(), "Channels");
+        assert_eq!(f.ui.title(), "TV channels");
         let (req, s) = web.post(GET);
         respond(
             s,
@@ -168,8 +168,8 @@ fn failed_open_stays_in_list_and_does_not_repeat_or_block_tcp() {
             .as_bytes(),
     );
     f.ui.pump(30);
-    assert_eq!(f.ui.toast(), Some("Cannot open TV channel"));
-    assert_eq!(f.ui.title(), "Channels");
+    assert_eq!(f.ui.toast(), Some("Cannot open channel"));
+    assert_eq!(f.ui.title(), "TV channels");
     assert!(web.0.accept().is_err());
     tune(&mut f, &web, 24);
 }
@@ -180,7 +180,7 @@ fn offline_digits_stay_local_across_reconnect_and_need_enter_again() {
     drop(p);
     f.ui.pump(30).keys("9\n1\n2\n3\nenter");
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
-    assert_eq!(f.ui.title(), "Channels");
+    assert_eq!(f.ui.title(), "TV channels");
     assert!(web.0.accept().is_err());
     f.ui.wait(1000);
     let mut next = f.connect();
@@ -240,7 +240,7 @@ fn esc_during_open_does_not_close_reopened_panel_or_replay() {
         json!({"id":req["id"],"result":"OK"}).to_string().as_bytes(),
     );
     f.ui.pump(30);
-    assert_eq!(f.ui.title(), "Channels");
+    assert_eq!(f.ui.title(), "TV channels");
     assert_eq!(page(&mut f.ui, 0), 1);
     assert!(web.0.accept().is_err());
 }
@@ -382,4 +382,209 @@ fn missing_exact_number_never_tunes_a_longer_suggestion_by_itself() {
     assert!(web.0.accept().is_err());
     f.ui.keys("0");
     tune(&mut f, &web, 120);
+}
+
+fn stations() -> Value {
+    json!({"channels":[
+        {"channelnumber":2,"channelid":802,"label":"Hudobná vlna"},
+        {"channelnumber":1,"channelid":801,"label":"Rádio Hory"},
+        {"channelnumber":3,"channelid":803,"label":"Džez"},
+        {"channelnumber":4,"channelid":804,"label":"Rádio 4"},
+        {"channelnumber":5,"channelid":805,"label":"Naživo","hidden":true},
+        {"channelnumber":6,"channelid":806,"label":"Telka","channeltype":"tv"}
+    ]})
+}
+
+#[test]
+fn tab_clears_input_and_late_tv_cannot_replace_radio() {
+    let (mut f, mut peer, web) = start();
+    f.ui.keys("9\n2\n4");
+    let (req, s) = web.post(GET);
+    assert_eq!(req["params"]["channelgroupid"], "alltv");
+    f.ui.keys("tab\n4\nenter");
+    assert_eq!(f.ui.title(), "Radio");
+    assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
+    f.ui.pump(20);
+    respond(
+        s,
+        json!({"id":req["id"],"result":sample()})
+            .to_string()
+            .as_bytes(),
+    );
+    f.ui.pump(20);
+    assert_eq!(page(&mut f.ui, 0), 1);
+    assert!(web.0.accept().is_err());
+    peer.quiet();
+    f.ui.keys("enter");
+    assert_eq!(web.answer(OPEN, json!("OK"))["item"]["channelid"], 804);
+    f.ui.pump(25).keys("9");
+    assert_eq!(f.ui.title(), "Radio");
+    assert_eq!(page(&mut f.ui, 3), 4);
+    assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
+    f.ui.pump(20).keys("type hudobna");
+    assert_eq!(page(&mut f.ui, 0), 1);
+    f.ui.keys("tab\n4");
+    loaded(&mut f, &web);
+    tune(&mut f, &web, 4);
+}
+
+#[test]
+fn radio_names_numbers_empty_and_return_to_tv() {
+    let (mut f, _p, web) = start();
+    f.ui.keys("9");
+    loaded(&mut f, &web);
+    f.ui.keys("type ct24\ntab");
+    assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
+    f.ui.pump(20);
+    assert_eq!(page(&mut f.ui, 0), 4);
+    screen(&mut f.ui, "radio");
+    f.ui.keys("type radio 4");
+    assert_eq!(page(&mut f.ui, 0), 1);
+    f.ui.keys("esc\n9");
+    assert_eq!(
+        web.answer(GET, json!({"channels":[]}))["channelgroupid"],
+        "allradio"
+    );
+    f.ui.pump(20).keys("enter");
+    screen(&mut f.ui, "radio-empty");
+    assert!(web.0.accept().is_err());
+    f.ui.keys("tab\n2");
+    assert_eq!(f.ui.title(), "TV channels");
+    assert!(page(&mut f.ui, 0) > 1);
+    loaded(&mut f, &web);
+    tune(&mut f, &web, 2);
+}
+
+#[test]
+fn switching_hosts_discards_both_channel_caches_and_pending_radio() {
+    let (mut f, hosts, mut old, web) = Web::new();
+    f.ui.keys("9");
+    loaded(&mut f, &web);
+    f.ui.keys("tab");
+    web.answer(GET, stations());
+    f.ui.pump(20).keys("esc\n9");
+    let (req, s) = web.post(GET);
+    f.ui.keys("esc\nw");
+    old.closed_without_more_requests();
+    let _next = hosts.connect(&mut f, 1);
+    f.ui.keys("9\n1");
+    respond(
+        s,
+        json!({"id":req["id"],"result":stations()})
+            .to_string()
+            .as_bytes(),
+    );
+    f.ui.pump(25).keys("enter");
+    assert_eq!(
+        web.answer(GET, json!({"channels":[]}))["channelgroupid"],
+        "allradio"
+    );
+    f.ui.pump(20).keys("tab\n1\nenter");
+    loaded(&mut f, &web);
+    assert!(web.0.accept().is_err());
+}
+
+fn radio_player(classic: bool, pvr: bool, window: i64, minutes: u32) -> (Fake, Peer) {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    if classic {
+        f.ui.keys("tab");
+    }
+    p.notify("Player.OnPlay", json!({}));
+    f.ui.pump(20).wait(150);
+    p.gui(window);
+    p.answer(
+        "Player.GetActivePlayers",
+        json!([{"type":"audio","playerid":0}]),
+    );
+    f.ui.pump(15);
+    assert_eq!(
+        p.answer(
+            "Player.GetProperties",
+            json!({"speed":1,"live":pvr,"time":{"minutes":minutes},"percentage":minutes})
+        )["playerid"],
+        0
+    );
+    let item = if pvr {
+        json!({"type":"channel","channel":"Rádio Hory","title":"Iný názov"})
+    } else {
+        json!({"type":"unknown","label":"Rádio Hory"})
+    };
+    assert_eq!(
+        p.answer("Player.GetItem", json!({"item":item}))["playerid"],
+        0
+    );
+    f.ui.pump(20);
+    (f, p)
+}
+
+#[test]
+fn radio_visualisation_changes_stations_once_and_targets_player_zero() {
+    for classic in [false, true] {
+        let up = if classic { "r" } else { "f" };
+        let (mut f, mut p) = radio_player(classic, true, 12006, 45);
+        screen(
+            &mut f.ui,
+            if classic {
+                "radio-live-classic"
+            } else {
+                "radio-live"
+            },
+        );
+        assert!(hint(&mut f.ui, codes::X));
+        sound_row(&mut f.ui);
+        f.ui.keys(&format!("down {up}"));
+        assert_eq!(
+            p.answer("Input.ExecuteAction", json!("OK"))["action"],
+            "channelup"
+        );
+        f.ui.pump(15).wait(650).keys(&format!("up {up}"));
+        p.gui(12006);
+        p.recv("Player.GetActivePlayers");
+        p.quiet();
+        f.ui.keys("fn+x");
+        assert_eq!(
+            p.answer("Input.ExecuteAction", json!("OK"))["action"],
+            "channeldown"
+        );
+        f.ui.pump(10).keys("space\ns");
+        assert_eq!(p.answer("Player.PlayPause", json!({}))["playerid"], 0);
+        assert_eq!(p.recv("Player.Stop")["params"]["playerid"], 0);
+    }
+}
+
+#[test]
+fn live_audio_without_duration_has_no_clock_or_progress_and_only_pvr_zaps() {
+    use super::features::body;
+    for pvr in [false, true] {
+        let (mut f, _peer) = radio_player(false, pvr, 12006, 1);
+        let (mut other, _peer2) = radio_player(false, pvr, 12006, 47);
+        assert!(body(&mut f.ui) == body(&mut other.ui));
+    }
+    for (pvr, window) in [(true, 10000), (true, 12901), (false, 12006)] {
+        let (mut f, mut p) = radio_player(false, pvr, window, 2);
+        f.ui.keys("fn+f");
+        p.answer("Input.Up", json!("OK"));
+        f.ui.pump(15).keys("fn+x");
+        p.recv("Input.Down");
+    }
+}
+
+#[test]
+fn tab_while_tuning_detaches_the_old_success() {
+    let (mut f, _p, web) = start();
+    f.ui.keys("9\n1");
+    loaded(&mut f, &web);
+    f.ui.keys("enter");
+    let (req, s) = web.post(OPEN);
+    f.ui.keys("tab\n2");
+    assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
+    respond(
+        s,
+        json!({"id":req["id"],"result":"OK"}).to_string().as_bytes(),
+    );
+    f.ui.pump(25);
+    assert_eq!(f.ui.title(), "Radio");
+    f.ui.keys("enter");
+    assert_eq!(web.answer(OPEN, json!("OK"))["item"]["channelid"], 802);
 }

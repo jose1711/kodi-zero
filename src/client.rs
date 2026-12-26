@@ -1,7 +1,7 @@
 use crate::config::{Config, Instance};
 use crate::http;
 use crate::power::{Check, Event, System};
-use crate::protocol::{route, rpc, send_text, Call, Frames, KeyAction};
+use crate::protocol::{route, rpc, send_text, Call, Frames, KeyAction, Kind};
 use crate::state::{active, Gui, Input, Media, Playback, State, Tune};
 use gh0st_app::{Cx, Timer, Tone, Watch};
 use serde_json::Value;
@@ -141,13 +141,21 @@ impl Session {
                         continue;
                     };
                     let call = self.pending.swap_remove(index).call;
-                    if call == Call::Addons {
+                    if matches!(call, Call::Addons(_)) {
                         let result = if v.get("error").is_some() {
                             &Value::Null
                         } else {
                             &v["result"]
                         };
-                        directory = state.browser.reply(result);
+                        if self
+                            .pending
+                            .iter()
+                            .any(|p| matches!(p.call, Call::Addons(_)))
+                        {
+                            state.browser.first_addons(result);
+                        } else {
+                            directory = state.browser.reply(result);
+                        }
                         cx.redraw();
                         continue;
                     }
@@ -288,7 +296,11 @@ impl Session {
                     }
                 }
             }
-            Call::Subscribe | Call::Directory | Call::Addons | Call::Channels | Call::Tune => {}
+            Call::Subscribe
+            | Call::Directory
+            | Call::Addons(_)
+            | Call::Channels(_)
+            | Call::Tune => {}
             Call::Favourites => {
                 state.favourites.update(v);
                 cx.redraw();
@@ -306,22 +318,12 @@ impl Session {
                 state.online = true;
             }
             Call::Players => {
-                let id = active(v);
-                let video = v.as_array().is_some_and(|players| {
-                    players.iter().any(|p| {
-                        p["type"] == "video" && p["playerid"].as_u64() == id.map(u64::from)
-                    })
-                });
-                if state.player_id() != id
-                    || state.player.as_ref().is_some_and(|p| p.video != video)
-                {
-                    state.player = id.map(Playback::new);
-                    if let Some(p) = &mut state.player {
-                        p.video = video;
-                    }
+                let player = active(v);
+                if state.player.as_ref().map(|p| (p.id, p.kind)) != player {
+                    state.player = player.map(|(id, kind)| Playback::new(id, kind));
                     cx.redraw();
                 }
-                if let Some(id) = id {
+                if let Some((id, _)) = player {
                     self.query(Call::Time(id))?;
                     self.query(Call::Item(id))?;
                 }
@@ -476,7 +478,7 @@ impl Client {
             i.requested = false;
         }
         let mut channels = std::mem::take(&mut self.state.channels);
-        channels.loading = false;
+        channels.list.loading = false;
         let mut favourites = std::mem::take(&mut self.state.favourites);
         favourites.loading = false;
         let mut browser = std::mem::take(&mut self.state.browser);
@@ -497,7 +499,7 @@ impl Client {
         self.last_ip = None;
         self.state.input = None;
         self.state.favourites = Default::default();
-        self.state.channels = Default::default();
+        self.state.channels.clear();
         self.state.browser = Default::default();
         self.failures = 0;
         self.start(cfg, cx);
@@ -580,7 +582,7 @@ impl Client {
             self.failed(cx);
         } else if let Some(s) = &mut self.session {
             match s.read(&mut self.state, cx, &mut self.refresh) {
-                Ok(Some(req)) => self.load_folder(Call::Directory, req, cx),
+                Ok(Some(req)) => self.load_folder(req, cx),
                 Ok(None) => {}
                 Err(error) => {
                     self.failed(cx);
@@ -638,7 +640,11 @@ impl Client {
         if matches!(
             key,
             KeyAction::Earlier | KeyAction::Later | KeyAction::Download
-        ) && !self.state.player.as_ref().is_some_and(|p| p.video)
+        ) && !self
+            .state
+            .player
+            .as_ref()
+            .is_some_and(|p| p.kind == Some(Kind::Video))
         {
             cx.toast("Play a video first");
             return;
@@ -648,7 +654,7 @@ impl Client {
             self.state.gui.id,
             self.state.player_id(),
             step,
-            self.state.channel(),
+            self.state.full_channel(),
         ) {
             self.command(Call::Press(key), request, cx);
         } else {
@@ -676,18 +682,25 @@ impl Client {
         }
     }
 
+    pub fn switch_channels(&mut self, cx: &mut Cx) {
+        self.http
+            .cancel(Call::Channels(self.state.channels.kind), cx);
+        self.state.channels.switch();
+        self.load_channels(cx);
+    }
+
     pub fn load_channels(&mut self, cx: &mut Cx) {
-        if self.state.online && !self.state.channels.loading {
-            let call = Call::Channels;
+        if self.state.online && !self.state.channels.list.loading {
+            let call = Call::Channels(self.state.channels.kind);
             let started = self.post(call, call.query(), cx);
-            self.state.channels.loading = started;
-            self.state.channels.failed = !started;
+            self.state.channels.list.loading = started;
+            self.state.channels.list.failed = !started;
         }
     }
 
     pub fn http_port_changed(&mut self, port: u16, cx: &mut Cx) {
         self.http.clear(cx);
-        self.state.channels.loading = false;
+        self.state.channels.list.loading = false;
         self.user_action();
         self.http_port = port;
     }
@@ -717,11 +730,14 @@ impl Client {
     }
 
     fn http_reply(&mut self, reply: http::Reply, cx: &mut Cx) {
-        if reply.call == Call::Channels {
+        if let Call::Channels(kind) = reply.call {
+            if self.state.channels.kind != kind {
+                return;
+            }
             match reply.result {
-                Ok(v) => self.state.channels.update_channels(&v),
+                Ok(v) => self.state.channels.list.update_channels(kind, &v),
                 Err(e) => {
-                    self.state.channels.update_channels(&Value::Null);
+                    self.state.channels.list.update_channels(kind, &Value::Null);
                     cx.toast_tone(Tone::Warning, e.message());
                 }
             }
@@ -738,7 +754,7 @@ impl Client {
                     }
                     schedule(&mut self.refresh, cx);
                 }
-                Ok(_) => cx.toast_tone(Tone::Warning, "Cannot open TV channel"),
+                Ok(_) => cx.toast_tone(Tone::Warning, "Cannot open channel"),
                 Err(e) => cx.toast_tone(Tone::Warning, e.message()),
             }
             return;
@@ -762,27 +778,37 @@ impl Client {
         }
     }
 
-    pub fn load_folder(&mut self, call: Call, req: Value, cx: &mut Cx) {
-        let started = if call == Call::Directory {
-            self.post(call, req, cx)
-        } else {
-            self.command(call, req, cx)
-        };
-        if !started {
-            self.state.browser.fail(if self.state.online {
-                "Kodi busy. Go back and retry"
-            } else {
-                "Offline. Go back and retry"
-            });
+    pub fn load_addons(&mut self, cx: &mut Cx) {
+        let video = Call::Addons(Kind::Video);
+        let audio = Call::Addons(Kind::Audio);
+        let started = self.command(video, video.query(), cx);
+        if !self.command(audio, audio.query(), cx) && !started {
+            self.folder_unavailable();
         }
+    }
+
+    pub fn load_folder(&mut self, req: Value, cx: &mut Cx) {
+        if !self.post(Call::Directory, req, cx) {
+            self.folder_unavailable();
+        }
+    }
+
+    fn folder_unavailable(&mut self) {
+        self.state.browser.fail(if self.state.online {
+            "Kodi busy. Go back and retry"
+        } else {
+            "Offline. Go back and retry"
+        });
     }
 
     pub fn cancel_folder(&mut self, cx: &mut Cx) {
         self.state.browser.loading = None;
         self.state.browser.filter.cancel();
         if let Some(session) = &mut self.session {
-            session.pending.retain(|p| p.call != Call::Addons);
-            session.cancelled = self.http.cancel_folder(cx);
+            session
+                .pending
+                .retain(|p| !matches!(p.call, Call::Addons(_)));
+            session.cancelled = self.http.cancel(Call::Directory, cx);
         }
         if self
             .state

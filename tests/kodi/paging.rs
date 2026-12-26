@@ -42,14 +42,11 @@ fn filter_appends_and_erases_at_end_even_while_loading_or_empty() {
     let mut f = Fake::new();
     let mut p = f.connect();
     f.ui.keys("e\ntype zc\nfn+z\na");
-    p.answer(
-        "Addons.GetAddons",
-        json!({"addons":[
-            {"addonid":"plugin.video.one","name":"Zca","enabled":true},
-            {"addonid":"plugin.video.two","name":"Zcab","enabled":true},
-            {"addonid":"plugin.video.three","name":"Other","enabled":true}
-        ]}),
-    );
+    p.video_addons(json!({"addons":[
+        {"addonid":"plugin.video.one","name":"Zca","enabled":true},
+        {"addonid":"plugin.video.two","name":"Zcab","enabled":true},
+        {"addonid":"plugin.video.three","name":"Other","enabled":true}
+    ]}));
     f.ui.pump(20);
     assert_eq!(page(&mut f.ui, 0), 2);
     page(f.ui.keys("fn+c\nright"), 1);

@@ -1,7 +1,7 @@
 use crate::{
     art::encode,
     favourites::{directory, edit_filter, Catalogue, Entry},
-    protocol::Call,
+    protocol::{Call, Kind},
     settings::Panel,
     Remote,
 };
@@ -24,8 +24,15 @@ pub struct Level {
 // A pending folder is separate from the stack. Only a successful reply
 // commits a level, so cancellation never has to reconstruct its parent.
 pub enum Load {
-    Root(Option<String>),
-    Folder { title: String, youtube: bool },
+    Root {
+        query: Option<String>,
+        first: Option<Vec<Entry>>,
+    },
+    Folder {
+        title: String,
+        youtube: bool,
+        kind: Kind,
+    },
 }
 
 #[derive(Default)]
@@ -42,6 +49,10 @@ impl Browser {
         self.stack.last()
     }
 
+    pub fn at_root(&self) -> bool {
+        self.stack.len() == 1
+    }
+
     pub fn visible(&self) -> Option<&Catalogue> {
         if self.loading.is_some() || self.error.is_some() {
             return None;
@@ -52,7 +63,7 @@ impl Browser {
     pub fn title(&self) -> &str {
         match &self.loading {
             Some(Load::Folder { title, .. }) => title,
-            _ => self.current().map_or("Video add-ons", |level| &level.title),
+            _ => self.current().map_or("Add-ons", |level| &level.title),
         }
     }
 
@@ -79,11 +90,25 @@ impl Browser {
         self.start(Load::Folder {
             title: "YouTube results".into(),
             youtube: true,
+            kind: Kind::Video,
         });
-        Some(directory(&format!(
-            "plugin://plugin.video.youtube/kodion/search/query/?q={}",
-            encode(text)
-        )))
+        Some(directory(
+            &format!(
+                "plugin://plugin.video.youtube/kodion/search/query/?q={}",
+                encode(text)
+            ),
+            Kind::Video,
+        ))
+    }
+
+    // Replies may arrive in either order. Keep the first successful list
+    // inside the pending load so that Esc also discards partial results.
+    pub fn first_addons(&mut self, v: &Value) {
+        if let Some(Load::Root { first, .. }) = &mut self.loading {
+            *first = v["addons"]
+                .as_array()
+                .map(|rows| rows.iter().filter_map(Entry::addon).collect());
+        }
     }
 
     // Only the initial add-on lookup for a confirmed Q search can lead
@@ -91,16 +116,24 @@ impl Browser {
     pub fn reply(&mut self, v: &Value) -> Option<Value> {
         let load = self.loading.take()?;
         let (title, youtube, items, query) = match load {
-            Load::Root(query) => {
-                let Some(rows) = v["addons"].as_array() else {
-                    self.fail("Cannot load video add-ons");
+            Load::Root { query, first } => {
+                let rows = v["addons"].as_array();
+                if first.is_none() && rows.is_none() {
+                    self.fail("Cannot load add-ons");
                     return None;
-                };
-                let mut items: Vec<_> = rows.iter().filter_map(Entry::addon).collect();
-                items.sort_by_key(|item| !item.youtube());
-                ("Video add-ons".into(), false, items, query)
+                }
+                let mut items = first.unwrap_or_default();
+                if let Some(rows) = rows {
+                    items.extend(rows.iter().filter_map(Entry::addon));
+                }
+                Entry::merge_addons(&mut items);
+                ("Add-ons".into(), false, items, query)
             }
-            Load::Folder { title, youtube } => {
+            Load::Folder {
+                title,
+                youtube,
+                kind,
+            } => {
                 let Some(rows) = v["files"].as_array() else {
                     self.fail("Cannot open folder. Check add-on");
                     return None;
@@ -108,7 +141,7 @@ impl Browser {
                 (
                     title,
                     youtube,
-                    rows.iter().filter_map(Entry::file).collect(),
+                    rows.iter().filter_map(|v| Entry::file(v, kind)).collect(),
                     None,
                 )
             }
@@ -145,14 +178,13 @@ impl Remote {
         cx.reset_interaction();
         self.panel = Panel::Addons;
         if browser.current().is_none() {
-            browser.start(Load::Root(query));
-            self.client
-                .load_folder(Call::Addons, Call::Addons.query(), cx);
+            browser.start(Load::Root { query, first: None });
+            self.client.load_addons(cx);
         } else if let Some(q) = query {
             if browser.stack.len() >= MAX_LEVELS {
                 browser.fail(DEEP);
             } else if let Some(req) = browser.query(&q) {
-                self.client.load_folder(Call::Directory, req, cx);
+                self.client.load_folder(req, cx);
             }
         }
     }
@@ -225,8 +257,9 @@ impl Remote {
             browser.start(Load::Folder {
                 title: entry.title.clone(),
                 youtube: level.youtube || entry.youtube(),
+                kind: entry.kind(),
             });
-            self.client.load_folder(Call::Directory, request, cx);
+            self.client.load_folder(request, cx);
         } else {
             let request = entry.request();
             if self.client.launch(Call::OpenFile, request, cx) {
@@ -258,7 +291,10 @@ mod tests {
     #[test]
     fn search_encodes_utf8_and_reserved_characters() {
         let mut b = Browser::default();
-        b.start(Load::Root(Some("Žltá & +".into())));
+        b.start(Load::Root {
+            query: Some("Žltá & +".into()),
+            first: None,
+        });
         let req = b
             .reply(&json!({"addons":[{"addonid":"plugin.video.youtube","enabled":true}]}))
             .unwrap();
@@ -276,6 +312,7 @@ mod tests {
             b.start(Load::Folder {
                 title: "Folder".into(),
                 youtube: false,
+                kind: Kind::Video,
             });
             b.reply(&data);
         }
@@ -293,7 +330,11 @@ mod tests {
             ("play/?video_id=a", false),
         ] {
             let file = format!("plugin://plugin.video.youtube/{path}");
-            let entry = Entry::file(&json!({"filetype":"file","file":file,"label":file})).unwrap();
+            let entry = Entry::file(
+                &json!({"filetype":"file","file":file,"label":file}),
+                Kind::Video,
+            )
+            .unwrap();
             assert_eq!(entry.confirm(false), confirm);
             assert_eq!(entry.title, "Untitled");
         }

@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.8.1_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.8.2_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -80,16 +80,17 @@ type letters. Typing and Backspace edit the end of the filter. Left and
 Right still move the cursor in settings, Kodi text and the YouTube search
 box. The remote keeps its normal navigation and seek commands.
 
-## Video add-ons and YouTube
+## Add-ons and YouTube
 
 For add-on logos, folders and YouTube search, enable remote control via HTTP in Kodi.
 Check the HTTP port under **P → Enter → HTTP** (default 8080). The app
 requires access without HTTP authentication. Use this only on a trusted
 network. Basic remote controls work without the web server.
 
-Press **E** to browse enabled video plug-ins. YouTube comes first when
-available. Type to filter the current list, use Fn+F/X or Up/Down to move,
-and press Enter to open a folder or play a video. Esc restores the parent
+Press **E** or **5** to browse enabled video and music plug-ins in one
+alphabetical list. A musical note marks music plug-ins. Type to filter the
+current list, use Fn+F/X or Up/Down to move, and press Enter to open a
+folder or start playback. Esc restores the parent
 list with its filter and selection. At the root, Esc returns to the remote.
 After playback starts, E resumes where you left off. Switching Kodi clears
 the history. It holds up to 12 levels and about 4 MiB of list data.
@@ -115,11 +116,14 @@ does not identify the source of a keyboard notification. After Esc the
 remote dismisses one late prompt only while that folder is still pending
 and no other command has intervened.
 
-## TV channels
+## TV and radio
 
-Press **9** or choose **8 → Channels** in either remote layout. Type a
-channel number and press **Enter**. For example, **9 → 2 → 4 → Enter**
-tunes channel 24. Exact matches come first, followed by numbers starting
+Press **9** or choose **8 → Channels** in either remote layout. **Tab**
+switches between TV and Radio and clears the filter. Each list has its own
+numbering. The app starts on TV and remembers your choice until you quit.
+
+Type a number and press **Enter**. For example, **9 → 2 → 4 → Enter**
+tunes channel 24 in the current list. Exact matches come first, followed by numbers starting
 with those digits. If the exact number is missing, use the arrows to pick
 a suggestion. Type a name instead to filter without accents or case
 (`ct24` finds `ČT24`). Use **Fn+F/X** to move, **Fn+Z/C** to page and
@@ -128,12 +132,13 @@ a suggestion. Type a name instead to filter without accents or case
 You can type while the list loads. Press Enter when the channel is visible.
 An early Enter without a selection is ignored. The list refreshes on each
 visit and stays in memory until you switch Kodi. Listing and tuning require
-Kodi HTTP control and a configured PVR client. Only visible TV channels
-are listed.
+Kodi HTTP control and a configured PVR client. Hidden channels are skipped.
 
-On a full-screen Kodi TV channel, **Up/Down** change channels once per
-press (**F/X** in standard, **R/X** in classic). Live streams from add-ons
-keep their usual seek controls. Arrows navigate when an overlay is open.
+On full-screen PVR TV and in full-screen PVR radio visualization, **Up/Down**
+change stations once per press (**F/X** in standard, **R/X** in classic).
+Arrows navigate in menus and overlays. Add-on streams keep their usual
+controls. Live radio shows the station without a clock or progress bar.
+Audio with no reported duration is treated as live.
 
 ## Kodi log
 
@@ -199,7 +204,7 @@ Its keys follow the physical keyboard.
 
 Hold a direction to repeat. In full-screen video D/G seek by the configured
 step and F opens the controls. R/X jump forward or back, or change channels
-once per press on TV. Use **menu 8** for Favourites, Subtitles off and
+once per press on full-screen PVR TV or radio. Use **menu 8** for Favourites, Subtitles off and
 Find subtitles. Fn arrows, Enter,
 Backspace, K and all other shortcuts still work.
 
@@ -218,13 +223,13 @@ Backspace, K and all other shortcuts still work.
 | N / D / A | Next subtitle / subtitles off / next audio track |
 | Y / U | Decrease / increase subtitle delay during video |
 | G | Open Kodi subtitle search during video |
-| E / Q | Browse video add-ons / search YouTube |
+| E / Q | Browse add-ons / search YouTube |
 | R | Search favourites |
 | T | Type text |
 | W / P | Switch Kodi / manage connections and seek step |
 | 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
 | 8 | App menu, including Kodi log, volume, mute and TV controls |
-| 9 | TV channels by number or name |
+| 9 | TV or radio by number or name, Tab switches lists |
 | Fn+H / hold Esc for 3 seconds | Help / close |
 
 The four remote shortcuts appear when Kodi is online. **4** sends the
@@ -268,5 +273,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.8.1_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.8.2_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

@@ -267,12 +267,9 @@ pub(super) fn wait_change(ui: &mut Driver, before: &[u16]) {
 fn youtube_query_edits_at_cursor_then_results_page_to_only_the_final_preview() {
     let (mut f, _hosts, mut p, web) = Web::new();
     f.ui.keys("q\ntype ac\nfn+z\nb\nright\nd\nenter");
-    p.answer(
-        "Addons.GetAddons",
-        json!({"addons":[
-            {"addonid":"plugin.video.youtube","enabled":true,"name":"YouTube"}
-        ]}),
-    );
+    p.video_addons(json!({"addons":[
+        {"addonid":"plugin.video.youtube","enabled":true,"name":"YouTube"}
+    ]}));
     f.ui.pump(20);
     let files: Vec<_> = (0..20).map(|i|json!({
         "label": format!("Hory a doliny na Slovensku počas všetkých ročných období {i}"),
@@ -457,8 +454,7 @@ fn cached_image_reappears_without_a_second_http_request() {
 fn addon_logo_layout_and_fallback() {
     let (mut f, _hosts, mut p, web) = Web::new();
     f.ui.keys("e");
-    let params = p.answer(
-        "Addons.GetAddons",
+    let params = p.video_addons(
         json!({"addons":[
             {"addonid":"plugin.video.demo","name":"Televízny archív","enabled":true,"thumbnail":"image://demo%2Ficon.png/"},
             {"addonid":"plugin.video.cinema","name":"Kino","enabled":true},
@@ -473,7 +469,7 @@ fn addon_logo_layout_and_fallback() {
     );
     f.ui.pump(20).keys("down");
     let plain = body(&mut f.ui);
-    f.ui.keys("up").wait(170);
+    f.ui.keys("up\nup").wait(170);
     let before = body(&mut f.ui);
     respond(web.request("demo%252Ficon.png%2F HTTP"), PNG);
     wait_change(&mut f.ui, &before);
@@ -493,7 +489,7 @@ fn addon_logo_layout_and_fallback() {
     );
     screen(&mut f.ui, "addons-logo");
 
-    f.ui.keys("down").wait(170);
+    f.ui.keys("down\ndown").wait(170);
     assert!(body(&mut f.ui) == plain);
     assert!(web.0.accept().is_err());
     f.ui.keys("down").wait(170);
@@ -514,8 +510,7 @@ fn addon_logo_layout_and_fallback() {
 fn addon_list_uses_thumbnail_cache_and_preserves_selection() {
     let (mut f, _hosts, mut p, web) = Web::new();
     f.ui.keys("q\ntype tatry\nenter");
-    p.answer(
-        "Addons.GetAddons",
+    p.video_addons(
         json!({"addons":[{"addonid":"plugin.video.youtube","name":"YouTube","enabled":true}]}),
     );
     f.ui.pump(20);

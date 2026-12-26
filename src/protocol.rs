@@ -99,6 +99,13 @@ impl KeyAction {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    #[default]
+    Video,
+    Audio,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Call {
     Subscribe,
@@ -107,11 +114,11 @@ pub enum Call {
     Check(crate::power::Event, crate::power::Check),
     System,
     Favourites,
-    Channels,
+    Channels(Kind),
     Tune,
     Launch,
     OpenFile,
-    Addons,
+    Addons(Kind),
     Directory,
     Gui,
     Players,
@@ -122,13 +129,14 @@ pub enum Call {
 }
 
 pub const VIDEO_WINDOW: i64 = 12005;
+pub const VISUALISATION: i64 = 12006;
 
 pub fn route(
     action: KeyAction,
     window: Option<i64>,
     player: Option<u8>,
     step: i32,
-    channel: bool,
+    full_channel: bool,
 ) -> Option<Value> {
     use KeyAction::*;
     let full = window == Some(VIDEO_WINDOW);
@@ -141,7 +149,7 @@ pub fn route(
     let input = match action {
         Left if full => return seek(-step),
         Right if full => return seek(step),
-        Up | Down if full && channel => {
+        Up | Down if full_channel => {
             let action = if action == Up {
                 "channelup"
             } else {
@@ -270,17 +278,17 @@ impl Call {
                 "Player.GetItem",
                 json!({"playerid":id,"properties":["title","showtitle","season","episode","artist","channel","art","thumbnail","fanart"]}),
             ),
-            Self::Channels => rpc(
+            Self::Channels(kind) => rpc(
                 "PVR.GetChannels",
-                json!({"channelgroupid":"alltv","properties":["channelnumber","subchannelnumber","thumbnail","hidden"]}),
+                json!({"channelgroupid":if kind == Kind::Audio {"allradio"} else {"alltv"},"properties":["channelnumber","subchannelnumber","thumbnail","hidden"]}),
             ),
             Self::Favourites => rpc(
                 "Favourites.GetFavourites",
                 json!({"properties":["window","path","thumbnail","windowparameter"]}),
             ),
-            Self::Addons => rpc(
+            Self::Addons(kind) => rpc(
                 "Addons.GetAddons",
-                json!({"type":"xbmc.addon.video","properties":["name","enabled","thumbnail"]}),
+                json!({"type":if kind == Kind::Audio {"xbmc.addon.audio"} else {"xbmc.addon.video"},"properties":["name","enabled","thumbnail"]}),
             ),
             Self::System
             | Self::Tune

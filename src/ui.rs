@@ -1,5 +1,5 @@
 use crate::{
-    protocol::VIDEO_WINDOW,
+    protocol::{Kind, VIDEO_WINDOW, VISUALISATION},
     settings::{Editor, Panel},
     state::Playback,
     Remote,
@@ -72,8 +72,14 @@ fn clock(seconds: f64) -> String {
 fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
     let t = *ui.theme();
     let (x, w) = ui.column();
-    if p.video && p.channel {
-        let status = if p.speed == 0 { "Paused" } else { "Live TV" };
+    if p.channel || p.radio() {
+        let status = if p.speed == 0 {
+            "Paused"
+        } else if p.radio() {
+            "Live radio"
+        } else {
+            "Live TV"
+        };
         line(ui, t.f.small_bold, t.m.note_h, t.c.accent, status);
         if compact {
             line(ui, t.f.body, t.m.text_h, t.c.muted, &p.media.title);
@@ -213,7 +219,14 @@ fn beside_preview(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut
 
 fn channels(app: &Remote, ui: &mut Ui) {
     let state = &app.client.state;
-    let list = &state.channels;
+    let list = &state.channels.list;
+    let radio = state.channels.kind == Kind::Audio;
+    ui.note(match (app.config.instances.len() > 1, radio) {
+        (true, true) => "Radio    Tab to TV",
+        (true, false) => "TV channels    Tab to Radio",
+        (false, true) => "Tab to TV    Enter to play",
+        (false, false) => "Tab to Radio    Enter to play",
+    });
     if !state.online {
         ui.heading("Offline");
         ui.note("Waiting for Kodi");
@@ -227,18 +240,17 @@ fn channels(app: &Remote, ui: &mut Ui) {
         ui.heading("Loading channels…");
         ui.note("Type now. Press Enter when listed.");
     } else if list.empty() {
-        ui.heading("No TV channels");
+        ui.heading(if radio {
+            "No radio stations"
+        } else {
+            "No TV channels"
+        });
         ui.note("Check PVR in Kodi");
     } else if list.selected().is_none() {
         ui.heading("No matching channel");
         ui.note("Try another number or name");
     } else {
-        if app.config.instances.len() > 1 {
-            ui.note("Channels");
-            ui.region(ui.rest(), |ui| catalogue(app, ui, list, None));
-        } else {
-            catalogue(app, ui, list, None);
-        }
+        ui.region(ui.rest(), |ui| catalogue(app, ui, list, None));
     }
 }
 
@@ -269,7 +281,9 @@ fn catalogue(app: &Remote, ui: &mut Ui, fav: &crate::favourites::Catalogue, yout
     let rows: Vec<_> = fav
         .rows()
         .map(|f| {
-            let icon = if f.folder() {
+            let icon = if f.kind() == Kind::Audio && app.client.state.browser.at_root() {
+                "music"
+            } else if f.folder() {
                 "folder"
             } else if youtube.is_some_and(|yt| f.confirm(yt)) {
                 "triangle-alert"
@@ -418,7 +432,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         return;
     }
     let full = state.gui.id == Some(VIDEO_WINDOW);
-    let media_view = full || state.gui.id == Some(12006);
+    let media_view = full || state.gui.id == Some(VISUALISATION);
     let media = state.player.as_ref().filter(|_| media_view);
     let space = KeyHint::new("Space", if state.playing() { "pause" } else { "play" });
     if !state.online {
@@ -472,7 +486,11 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             if state.full_channel() {
                 ui.keys(&[KeyHint::new(
                     if cfg.classic { "r x" } else { "f x" },
-                    "channel +/-",
+                    if player.radio() {
+                        "station +/-"
+                    } else {
+                        "channel +/-"
+                    },
                 )]);
             }
         } else {
@@ -505,6 +523,12 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             space,
             KeyHint::new(if cfg.classic { "d g" } else { "z c" }, "seek"),
             KeyHint::new(if cfg.classic { "f" } else { "Enter" }, "OSD"),
+        ]);
+    } else if media.is_some_and(Playback::radio) {
+        ui.keys(&[
+            space,
+            KeyHint::new("s", "stop"),
+            KeyHint::new("Enter", "OK"),
         ]);
     } else if media.is_some() {
         ui.keys(&[

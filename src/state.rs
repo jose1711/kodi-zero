@@ -1,3 +1,7 @@
+use crate::{
+    favourites::Catalogue,
+    protocol::{Kind, VIDEO_WINDOW, VISUALISATION},
+};
 use gh0st_app::TextField;
 use serde_json::Value;
 use std::time::Instant;
@@ -61,21 +65,21 @@ impl Gui {
     }
 }
 
-pub fn active(v: &Value) -> Option<u8> {
+pub fn active(v: &Value) -> Option<(u8, Option<Kind>)> {
     v.as_array()?
         .iter()
         .filter_map(|p| {
-            let rank = match p["type"].as_str()? {
-                "video" => 0,
-                "audio" => 1,
-                "picture" => 2,
+            let (rank, kind) = match p["type"].as_str()? {
+                "video" => (0, Some(Kind::Video)),
+                "audio" => (1, Some(Kind::Audio)),
+                "picture" => (2, None),
                 _ => return None,
             };
             let id = p["playerid"].as_u64()?;
-            (id <= 2).then_some((rank, id as u8))
+            (id <= 2).then_some((rank, id as u8, kind))
         })
         .min()
-        .map(|(_, id)| id)
+        .map(|(_, id, kind)| (id, kind))
 }
 
 #[derive(Default, PartialEq)]
@@ -132,7 +136,7 @@ impl Media {
 pub struct Playback {
     pub id: u8,
     pub media: Media,
-    pub video: bool,
+    pub kind: Option<Kind>,
     pub channel: bool,
     pub art: Vec<String>,
     pub fanart: Vec<String>,
@@ -154,11 +158,11 @@ fn seconds(t: &Value) -> f64 {
 }
 
 impl Playback {
-    pub fn new(id: u8) -> Self {
+    pub fn new(id: u8, kind: Option<Kind>) -> Self {
         Self {
             id,
             media: Media::default(),
-            video: false,
+            kind,
             channel: false,
             art: vec![],
             fanart: vec![],
@@ -179,6 +183,10 @@ impl Playback {
         self.percent = props["percentage"].as_f64().unwrap_or(0.).clamp(0., 100.);
         self.speed = props["speed"].as_i64().unwrap_or(0).clamp(-64, 64) as i32;
         self.live = props["live"].as_bool().unwrap_or(false);
+    }
+
+    pub fn radio(&self) -> bool {
+        self.kind == Some(Kind::Audio) && (self.channel || self.live || self.total == 0.)
     }
 
     pub fn elapsed(&self) -> f64 {
@@ -250,11 +258,42 @@ pub enum Tune {
 }
 
 #[derive(Default)]
+pub struct Channels {
+    pub kind: Kind,
+    pub list: Catalogue,
+    other: Catalogue,
+}
+
+impl Channels {
+    pub fn clear(&mut self) {
+        self.list = Catalogue::default();
+        self.other = Catalogue::default();
+    }
+
+    pub fn switch(&mut self) {
+        self.list.loading = false;
+        self.kind = match self.kind {
+            Kind::Video => Kind::Audio,
+            Kind::Audio => Kind::Video,
+        };
+        std::mem::swap(&mut self.list, &mut self.other);
+        self.list.open();
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self.kind {
+            Kind::Video => "TV channels",
+            Kind::Audio => "Radio",
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct State {
     pub system: Vec<crate::power::System>,
     pub confirm: Option<crate::power::System>,
-    pub favourites: crate::favourites::Catalogue,
-    pub channels: crate::favourites::Catalogue,
+    pub favourites: Catalogue,
+    pub channels: Channels,
     pub tune: Tune,
     pub browser: crate::browser::Browser,
     pub online: bool,
@@ -270,12 +309,15 @@ impl State {
         self.player.as_ref().is_some_and(|p| p.speed != 0)
     }
 
-    pub fn channel(&self) -> bool {
-        self.player.as_ref().is_some_and(|p| p.video && p.channel)
-    }
-
     pub fn full_channel(&self) -> bool {
-        self.gui.id == Some(crate::protocol::VIDEO_WINDOW) && self.channel()
+        self.player.as_ref().is_some_and(|p| {
+            p.channel
+                && matches!(
+                    (p.kind, self.gui.id),
+                    (Some(Kind::Video), Some(VIDEO_WINDOW))
+                        | (Some(Kind::Audio), Some(VISUALISATION))
+                )
+        })
     }
 
     pub fn player_id(&self) -> Option<u8> {
@@ -316,12 +358,12 @@ mod tests {
         }
         assert_eq!(
             active(&json!([{},{"type":"audio","playerid":0},{"type":"video","playerid":1}])),
-            Some(1)
+            Some((1, Some(Kind::Video)))
         );
     }
     #[test]
     fn local_time_handles_speed_pause_and_bounds() {
-        let mut p = Playback::new(1);
+        let mut p = Playback::new(1, Some(Kind::Video));
         for (rate, want) in [(0, 4.5), (2, 8.5), (-4, 0.), (32, 10.)] {
             p.sync(&json!({"time":{"seconds":4,"milliseconds":500},"totaltime":{"seconds":10},"speed":rate}));
             assert_eq!(p.position(2.), want);

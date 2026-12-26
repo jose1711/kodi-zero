@@ -182,13 +182,10 @@ fn classic_letters_and_tab_stay_local_in_editors_lists_and_panels() {
     f.ui.keys("1\ntab\nx\nf\nesc\nq\ntype rdfgxzc\ntab\nesc");
     p.answer("System.GetProperties", json!({}));
     f.ui.keys("e");
-    p.answer(
-        "Addons.GetAddons",
-        json!({"addons":[
-            {"addonid":"plugin.video.other","name":"Other","enabled":true},
-            {"addonid":"plugin.video.match","name":"RDFGXZC","enabled":true}
-        ]}),
-    );
+    p.video_addons(json!({"addons":[
+        {"addonid":"plugin.video.other","name":"Other","enabled":true},
+        {"addonid":"plugin.video.match","name":"RDFGXZC","enabled":true}
+    ]}));
     f.ui.pump(20).keys("tab\ntype rdfgxzc");
     assert!(f
         .ui

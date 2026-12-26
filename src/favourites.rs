@@ -1,4 +1,7 @@
-use crate::{protocol::rpc, state::label};
+use crate::{
+    protocol::{rpc, Kind},
+    state::label,
+};
 use gh0st_app::{Edit, Key, List, Search};
 use serde_json::{json, Value};
 
@@ -32,7 +35,7 @@ fn fold(text: &str) -> String {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Target {
     Channel { number: u32, sub: u32, id: u32 },
-    Directory(String),
+    Directory(String, Kind),
     File(String),
     Window(String, String),
 }
@@ -59,7 +62,7 @@ impl Entry {
 
     fn new(mut title: String, v: &Value, target: Target) -> Self {
         if title.is_empty()
-            || matches!(&target, Target::File(path) | Target::Directory(path) if path == &title)
+            || matches!(&target, Target::File(path) | Target::Directory(path, _) if path == &title)
         {
             title = "Untitled".into();
         }
@@ -71,9 +74,9 @@ impl Entry {
         }
     }
 
-    fn channel(v: &Value) -> Option<Self> {
-        // alltv already excludes radio. Also reject an explicit mismatch.
-        if v["hidden"] == true || v["channeltype"] == "radio" || v["type"] == "radio" {
+    fn channel(v: &Value, kind: Kind) -> Option<Self> {
+        let other = if kind == Kind::Audio { "tv" } else { "radio" };
+        if v["hidden"] == true || v["channeltype"] == other || v["type"] == other {
             return None;
         }
         let number = u32::try_from(v["channelnumber"].as_u64()?).ok()?;
@@ -94,9 +97,14 @@ impl Entry {
 
     pub fn addon(v: &Value) -> Option<Self> {
         let id = v["addonid"].as_str()?;
-        if v["enabled"] != true
-            || !id.starts_with("plugin.video.")
-            || id.len() <= "plugin.video.".len()
+        let (prefix, name) = id.strip_prefix("plugin.")?.split_once('.')?;
+        let kind = match prefix {
+            "video" => Kind::Video,
+            "audio" => Kind::Audio,
+            _ => return None,
+        };
+        if name.is_empty()
+            || v["enabled"] != true
             || !id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
@@ -110,14 +118,27 @@ impl Entry {
         Some(Self::new(
             name,
             v,
-            Target::Directory(format!("plugin://{id}/")),
+            Target::Directory(format!("plugin://{id}/"), kind),
         ))
     }
 
-    pub fn file(v: &Value) -> Option<Self> {
+    pub fn merge_addons(items: &mut Vec<Self>) {
+        items.sort_by(|a, b| a.target.cmp(&b.target));
+        items.dedup_by(|a, b| a.target == b.target);
+        items.sort_by(|a, b| a.folded.cmp(&b.folded));
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self.target {
+            Target::Directory(_, kind) => kind,
+            _ => Kind::Video,
+        }
+    }
+
+    pub fn file(v: &Value, kind: Kind) -> Option<Self> {
         let file = v["file"].as_str().filter(|s| !s.is_empty())?;
         let target = match v["filetype"].as_str()? {
-            "directory" => Target::Directory(file.into()),
+            "directory" => Target::Directory(file.into(), kind),
             "file" => Target::File(file.into()),
             _ => return None,
         };
@@ -135,7 +156,7 @@ impl Entry {
     }
 
     pub fn youtube(&self) -> bool {
-        matches!(&self.target, Target::Directory(path) | Target::File(path) if path.starts_with("plugin://plugin.video.youtube/"))
+        matches!(&self.target, Target::Directory(path, _) | Target::File(path) if path.starts_with("plugin://plugin.video.youtube/"))
     }
 
     pub fn confirm(&self, youtube: bool) -> bool {
@@ -145,20 +166,20 @@ impl Entry {
     fn bytes(&self) -> usize {
         let target = match &self.target {
             Target::Channel { .. } => 0,
-            Target::File(path) | Target::Directory(path) => path.capacity(),
+            Target::File(path) | Target::Directory(path, _) => path.capacity(),
             Target::Window(a, b) => a.capacity() + b.capacity(),
         };
         target + self.title.capacity() + self.thumbnail.capacity() + self.folded.capacity()
     }
 
     pub fn folder(&self) -> bool {
-        matches!(self.target, Target::Window(..) | Target::Directory(_))
+        matches!(self.target, Target::Window(..) | Target::Directory(..))
     }
 
     pub fn request(&self) -> Value {
         match &self.target {
             Target::Channel { id, .. } => rpc("Player.Open", json!({"item":{"channelid":id}})),
-            Target::Directory(path) => directory(path),
+            Target::Directory(path, kind) => directory(path, *kind),
             Target::File(path) => rpc("Player.Open", json!({"item":{"file":path}})),
             Target::Window(window, param) => {
                 let mut args = json!({"window":window});
@@ -171,10 +192,10 @@ impl Entry {
     }
 }
 
-pub fn directory(path: &str) -> Value {
+pub fn directory(path: &str, kind: Kind) -> Value {
     rpc(
         "Files.GetDirectory",
-        json!({"directory":path,"media":"video","properties":["thumbnail","duration"]}),
+        json!({"directory":path,"media":if kind == Kind::Audio {"music"} else {"video"},"properties":["thumbnail","duration"]}),
     )
 }
 
@@ -233,15 +254,18 @@ impl Catalogue {
         self.replace(rows.iter().filter_map(Entry::parse).collect());
     }
 
-    pub fn update_channels(&mut self, result: &Value) {
+    pub fn update_channels(&mut self, kind: Kind, result: &Value) {
         self.loading = false;
         let Some(rows) = result["channels"].as_array() else {
             self.replace(Vec::new());
-            self.failed = true;
+            self.failed = result["limits"]["total"] != 0;
             return;
         };
         self.failed = false;
-        let mut items: Vec<_> = rows.iter().filter_map(Entry::channel).collect();
+        let mut items: Vec<_> = rows
+            .iter()
+            .filter_map(|v| Entry::channel(v, kind))
+            .collect();
         // Numeric order puts the exact match before every longer prefix.
         items.sort_by(|a, b| a.target.cmp(&b.target));
         if !self.navigated && self.number_query() {
@@ -378,9 +402,12 @@ mod tests {
     fn exact_channel_replaces_cached_prefix_and_subchannels_sort_numerically() {
         let mut list = Catalogue::default();
         list.open();
-        list.update_channels(&json!({"channels":[
-            {"channelnumber":240,"channelid":6,"label":"Later"}
-        ]}));
+        list.update_channels(
+            Kind::Video,
+            &json!({"channels":[
+                {"channelnumber":240,"channelid":6,"label":"Later"}
+            ]}),
+        );
         for c in "24".chars() {
             list.channel_key(Key::Char(c));
         }
@@ -390,10 +417,10 @@ mod tests {
             {"channelnumber":24,"subchannelnumber":2,"channelid":99,"label":"Local"},
             {"channelnumber":24,"channelid":65,"label":"ČT24"}
         ]});
-        list.update_channels(&fresh);
+        list.update_channels(Kind::Video, &fresh);
         assert_eq!(list.selected().unwrap().title, "24  ČT24");
         list.channel_key(Key::Down);
-        list.update_channels(&fresh);
+        list.update_channels(Kind::Video, &fresh);
         assert_eq!(list.selected().unwrap().title, "24.2  Local");
         assert_eq!(
             list.selected().unwrap().request()["params"]["item"]["channelid"],

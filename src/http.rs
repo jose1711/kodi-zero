@@ -368,8 +368,8 @@ impl Jobs {
         })
     }
 
-    pub fn cancel_folder(&mut self, cx: &mut Cx) -> Option<Weak<()>> {
-        let i = self.active.iter().position(|j| j.call == Call::Directory)?;
+    pub fn cancel(&mut self, call: Call, cx: &mut Cx) -> Option<Weak<()>> {
+        let i = self.active.iter().position(|j| j.call == call)?;
         let job = self.active.swap_remove(i);
         cx.unwatch(job.worker.watch);
         Some(job.worker.running)

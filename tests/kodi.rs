@@ -128,6 +128,15 @@ impl Peer {
         v["params"].clone()
     }
 
+    fn video_addons(&mut self, result: Value) -> Value {
+        let params = self.answer("Addons.GetAddons", result);
+        assert_eq!(
+            self.answer("Addons.GetAddons", json!({"addons":[]})),
+            json!({"type":"xbmc.addon.audio","properties":["name","enabled","thumbnail"]})
+        );
+        params
+    }
+
     fn gui(&mut self, id: i64) {
         self.answer("GUI.GetProperties",json!({"currentwindow":{"id":id,"label":"Filmy"},"currentcontrol":{"label":"Kŕdeľ ďatľov učí koňa spievať"}}));
     }
@@ -272,14 +281,10 @@ fn remote_chips_run_once_even_when_held() {
             .wait(800)
             .keys(&format!("up {key}"));
         assert_eq!(p.recv(method)["params"], params);
-        assert_eq!(
-            f.ui.title(),
-            if key == 5 {
-                "Video add-ons"
-            } else {
-                "Kodi Zero"
-            }
-        );
+        if key == 5 {
+            assert_eq!(p.recv(method)["params"]["type"], "xbmc.addon.audio");
+        }
+        assert_eq!(f.ui.title(), if key == 5 { "Add-ons" } else { "Kodi Zero" });
         assert!(!f.ui.quit());
         p.quiet();
     }

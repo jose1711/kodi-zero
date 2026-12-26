@@ -233,7 +233,10 @@ fn music_uses_top_level_fanart_and_disconnect_clears_it() {
         json!([{"type":"audio","playerid":0}]),
     );
     f.ui.pump(15);
-    p.answer("Player.GetProperties", json!({"speed":1}));
+    p.answer(
+        "Player.GetProperties",
+        json!({"speed":1,"totaltime":{"minutes":3}}),
+    );
     p.answer(
         "Player.GetItem",
         json!({"item":{"title":"Song","fanart":"music","thumbnail":"other"}}),
@@ -247,4 +250,31 @@ fn music_uses_top_level_fanart_and_disconnect_clears_it() {
     f.ui.pump(30);
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
     assert_eq!(body(&mut f.ui)[0], hex("#0a1218"));
+}
+
+#[test]
+fn radio_uses_cover_and_fanart_in_parallel() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    p.notify("Player.OnPlay", json!({}));
+    f.ui.pump(20).wait(150);
+    p.gui(12006);
+    p.answer(
+        "Player.GetActivePlayers",
+        json!([{"type":"audio","playerid":0}]),
+    );
+    f.ui.pump(20);
+    p.answer("Player.GetProperties", json!({"speed":1,"live":true}));
+    p.answer(
+        "Player.GetItem",
+        json!({"item":{"type":"channel","label":"Rádio Hory","thumbnail":"logo","fanart":"hills"}}),
+    );
+    f.ui.pump(20).wait(170);
+    let plain = body(&mut f.ui);
+    respond(web.request("logo%2F HTTP"), PNG);
+    wait_change(&mut f.ui, &plain);
+    let cover = body(&mut f.ui);
+    f.ui.wait(250);
+    respond(web.request("hills%2F?width=320 HTTP"), WIDE);
+    wait_change(&mut f.ui, &cover);
+    screen(&mut f.ui, "radio-art");
 }
