@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.14.1_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.14.2_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -146,6 +146,9 @@ CardputerZero image has, and an IPv4 connection to Kodi. A helper process
 serves the stream only while it is shown, only to the address of that Kodi
 and under a random path. It is not encrypted and nothing is saved. Two
 programs cannot use the camera at once, so close the Camera app first.
+
+After a gap in the network Kodi would show an ever older picture. The app
+watches for that and opens the stream again when it is over 4 seconds behind.
 
 ## TV, power and sleep timer
 
@@ -410,5 +413,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.14.1_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.14.2_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

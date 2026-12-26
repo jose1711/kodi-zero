@@ -410,19 +410,20 @@ impl Session {
                         if media != p.media {
                             p.restart();
                         }
-                        p.sources = ["mediapath", "file"]
-                            .iter()
-                            .filter_map(|key| v["item"][key].as_str())
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .collect();
-                        p.channel_id = v["item"]["id"].as_u64().filter(|_| channel);
                         p.logos = logos;
                         p.fanart = fanart;
                         p.art = art;
                         p.media = media;
                         cx.redraw();
                     }
+                    // Two items may differ in nothing else.
+                    p.sources = ["mediapath", "file"]
+                        .iter()
+                        .filter_map(|key| v["item"][key].as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    p.channel_id = v["item"]["id"].as_u64().filter(|_| channel);
                 }
             }
             Call::Volume => update_volume(state, &v["volume"], &v["muted"], cx),
@@ -796,6 +797,13 @@ impl Client {
             cx.toast(word);
         }
         true
+    }
+
+    /// Reads the player again with the next tick, not only with every fourth.
+    pub fn follow(&mut self) {
+        if let Some(s) = &mut self.session {
+            s.ticks = 3;
+        }
     }
 
     /// Zero's own address and Kodi's, as the connection has them.

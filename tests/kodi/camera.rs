@@ -247,6 +247,69 @@ fn leaving_the_app_stops_the_camera_in_kodi_too() {
 }
 
 #[test]
+fn a_camera_that_falls_behind_is_opened_again() {
+    let (mut f, mut p, h) = Helper::new();
+    h.start(&mut f);
+    h.say(&mut f, "ready 4321");
+    let first = p.answer(&mut f, OPEN, json!("OK"));
+    let url = first["item"]["file"].as_str().unwrap();
+    p.item = Some(json!({"label":"Zero camera.mkv","file":url,"mediapath":url}));
+    p.plays(&mut f, film(2, 1), "");
+    h.say(&mut f, "live");
+    // Kodi's clock stands at 2 seconds while the stream goes on.
+    f.ui.wait(1100);
+    p.idle(&mut f);
+    std::thread::sleep(Duration::from_millis(2000));
+    // One read brings the clock, the next one acts on it.
+    f.ui.wait(1100);
+    p.idle(&mut f);
+    f.ui.wait(1100);
+    assert_eq!(p.answer(&mut f, OPEN, json!("OK")), first);
+    assert_eq!(f.ui.toast(), Some("Camera fell behind. Opening it again"));
+    // Not before the new stream has had its chance.
+    std::thread::sleep(Duration::from_millis(1000));
+    f.ui.wait(1100);
+    p.idle(&mut f);
+    // Paused in Kodi is not behind.
+    p.plays(&mut f, film(2, 0), "");
+    h.say(&mut f, "late");
+    f.ui.wait(1100);
+    p.idle(&mut f);
+    // Kodi gave up on the stream: nothing plays.
+    p.props = Value::Null;
+    p.p.notify("Player.OnStop", json!({"end":true}));
+    f.ui.pump(10).wait(1100);
+    p.idle(&mut f);
+    f.ui.wait(1100);
+    assert_eq!(p.answer(&mut f, OPEN, json!("OK")), first);
+    // A film opened by somebody else stays.
+    p.item = None;
+    p.plays(&mut f, film(60, 1), "Film");
+    h.say(&mut f, "late");
+    std::thread::sleep(Duration::from_millis(1700));
+    f.ui.wait(1100);
+    p.idle(&mut f);
+}
+
+#[test]
+fn a_second_camera_right_after_the_first_is_still_stopped_in_kodi() {
+    let (mut f, mut p, h) = Helper::new();
+    // Kodi shows an older one under the same name.
+    let old = "http://127.0.0.1:1/older/Zero%20camera.mkv";
+    p.item = Some(json!({"label":"Zero camera.mkv","file":old,"mediapath":old}));
+    p.plays(&mut f, film(1, 1), "");
+    h.start(&mut f);
+    h.say(&mut f, "ready 4321");
+    let asked = p.answer(&mut f, OPEN, json!("OK"));
+    let url = asked["item"]["file"].as_str().unwrap();
+    p.item = Some(json!({"label":"Zero camera.mkv","file":url,"mediapath":url}));
+    p.plays(&mut f, film(1, 1), "");
+    f.ui.keys("s");
+    p.answer(&mut f, "Player.Stop", json!("OK"));
+    h.off(&f);
+}
+
+#[test]
 fn camera_needs_kodi() {
     let (mut f, p, h) = Helper::new();
     drop(p);
@@ -290,7 +353,10 @@ module("picamera2.outputs", PyavOutput=lambda name, **kw: name)
 fn serve(kodi: &str, sound: &str) -> (Child, BufReader<std::process::ChildStdout>, u16) {
     let script = include_str!("../../src/camera.py");
     assert!(script.contains("\nGRACE = 5.0\n"));
-    let script = script.replace("\nGRACE = 5.0\n", "\nGRACE = 0.7\n");
+    assert!(script.contains("\nSTUCK = 4.0\n"));
+    let script = script
+        .replace("\nGRACE = 5.0\n", "\nGRACE = 0.7\n")
+        .replace("\nSTUCK = 4.0\n", "\nSTUCK = 0.8\n");
     let mut child = Command::new("python3")
         .args(["-I", "-c", &format!("{MODULES}\n{sound}\n{script}")])
         .stdin(Stdio::piped())
@@ -381,4 +447,22 @@ fn helper_sends_the_picture_when_the_microphone_is_missing_or_stuck() {
         assert!(status.contains(" 200 "));
         stream.read_exact(&mut [0; 20_000]).unwrap();
     }
+}
+
+#[test]
+fn helper_drops_a_viewer_that_takes_nothing_and_waits_for_the_next() {
+    const FILE: &str = "/secret/Zero%20camera.mkv";
+    let (_child, mut out, port) = serve("127.0.0.1", "");
+    let (_, stuck) = get(port, "GET", FILE);
+    let mut line = String::new();
+    while line != "late\n" {
+        line.clear();
+        assert_ne!(out.read_line(&mut line).unwrap(), 0, "ended");
+    }
+    // Longer than after a viewer that left.
+    std::thread::sleep(Duration::from_millis(1300));
+    let (status, mut stream) = get(port, "GET", FILE);
+    assert!(status.contains(" 200 "));
+    stream.read_exact(&mut [0; 20_000]).unwrap();
+    drop(stuck);
 }

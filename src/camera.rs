@@ -3,6 +3,7 @@
 use crate::{
     protocol::{rpc, Call, KeyAction},
     settings::Panel,
+    state::Playback,
     Remote,
 };
 use gh0st_app::prelude::*;
@@ -13,8 +14,23 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::{ChildStdin, Command as Process, Stdio};
+use std::time::{Duration, Instant};
 
 const HELPER: &str = include_str!("camera.py");
+
+/// When to open the stream again. After a gap in the network Kodi fills its
+/// buffer first, and from then on it shows the past.
+struct Limits {
+    behind: Duration,
+    // Between two attempts. Doubles up to a minute.
+    pause: Duration,
+}
+
+const LIMITS: Limits = Limits {
+    behind: Duration::from_secs(4),
+    pause: Duration::from_secs(8),
+};
+const STEADY: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -34,6 +50,18 @@ struct Run {
     secret: String,
     phase: Phase,
     sound: bool,
+    port: u16,
+    opened: Instant,
+    pause: Duration,
+    // When the stream that Kodi reads began.
+    began: Option<Instant>,
+    late: bool,
+}
+
+impl Run {
+    fn shown_by(&self, p: &Playback) -> bool {
+        p.sources.iter().any(|s| s.contains(&self.secret))
+    }
 }
 
 #[derive(Default)]
@@ -53,6 +81,17 @@ fn secret() -> io::Result<String> {
 }
 
 impl Camera {
+    fn limits(&self) -> Limits {
+        if self.program.is_some() {
+            // Simulator runs do not wait that long.
+            return Limits {
+                behind: LIMITS.behind / 5,
+                pause: LIMITS.pause / 20,
+            };
+        }
+        LIMITS
+    }
+
     fn start(&self, zero: Ipv4Addr, kodi: Ipv4Addr, cx: &mut Cx) -> io::Result<Run> {
         let secret = secret()?;
         let (output, theirs) = UnixStream::pair()?;
@@ -88,6 +127,11 @@ impl Camera {
             secret,
             phase: Phase::Starting,
             sound: self.sound,
+            port: 0,
+            opened: Instant::now(),
+            pause: self.limits().pause,
+            began: None,
+            late: false,
         })
     }
 }
@@ -134,8 +178,8 @@ impl Remote {
         };
         cx.unwatch(run.watch);
         cx.keep_awake(false);
-        let shown = |p: &crate::state::Playback| p.sources.iter().any(|s| s.contains(&run.secret));
-        if self.client.state.online && self.client.state.player.as_ref().is_some_and(shown) {
+        let player = self.client.state.player.as_ref();
+        if self.client.state.online && player.is_some_and(|p| run.shown_by(p)) {
             self.client.press(KeyAction::Stop, 0, cx);
         }
     }
@@ -185,6 +229,59 @@ impl Remote {
         true
     }
 
+    fn camera_open(&mut self, cx: &mut Cx) -> bool {
+        let Some(run) = &mut self.camera.run else {
+            return false;
+        };
+        run.phase = Phase::Opening;
+        run.opened = Instant::now();
+        run.began = None;
+        run.late = false;
+        let url = format!(
+            "http://{}:{}/{}/Zero%20camera.mkv",
+            run.zero, run.port, run.secret
+        );
+        let request = rpc("Player.Open", json!({"item":{"file":url}}));
+        self.history.settle();
+        self.client.launch(Call::OpenFile, request, cx)
+    }
+
+    /// Keeps the picture live. Runs with every read of the player.
+    pub(crate) fn camera_check(&mut self, cx: &mut Cx) {
+        if self.camera.run.is_some() {
+            self.client.follow();
+        }
+        let limits = self.camera.limits();
+        let player = self.client.state.player.as_ref();
+        let Some(run) = &mut self.camera.run else {
+            return;
+        };
+        if run.phase == Phase::Starting || !self.client.state.online {
+            return;
+        }
+        // Paused, or something else plays now.
+        if player.is_some_and(|p| p.speed == 0 || !run.shown_by(p)) {
+            return;
+        }
+        let behind = player.zip(run.began).is_some_and(|(p, began)| {
+            began.elapsed().as_secs_f64() - p.elapsed() > limits.behind.as_secs_f64()
+        });
+        let since = run.opened.elapsed();
+        if !behind && !run.late {
+            if since > STEADY {
+                run.pause = limits.pause;
+            }
+        } else if since > run.pause {
+            run.pause = (run.pause * 2).min(STEADY);
+            cx.toast("Camera fell behind. Opening it again");
+            if !self.camera_open(cx) {
+                if let Some(run) = &mut self.camera.run {
+                    run.late = true;
+                }
+            }
+        }
+    }
+
     fn camera_says(&mut self, line: &str, cx: &mut Cx) {
         let Some(run) = &mut self.camera.run else {
             return;
@@ -192,18 +289,17 @@ impl Remote {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         match (word, rest.parse::<u16>()) {
             ("ready", Ok(port)) if run.phase == Phase::Starting => {
-                run.phase = Phase::Opening;
-                let url = format!(
-                    "http://{}:{port}/{}/Zero%20camera.mkv",
-                    run.zero, run.secret
-                );
-                let request = rpc("Player.Open", json!({"item":{"file":url}}));
-                self.history.settle();
-                if !self.client.launch(Call::OpenFile, request, cx) {
+                run.port = port;
+                if !self.camera_open(cx) {
                     self.camera_ended(Tone::Warning, "Kodi is busy. Try again", cx);
                 }
             }
-            ("live", _) => run.phase = Phase::Live,
+            ("live", _) => {
+                run.phase = Phase::Live;
+                // It says so a second after the first frame.
+                run.began = Instant::now().checked_sub(Duration::from_secs(1));
+            }
+            ("late", _) => run.late = true,
             ("silent", _) => {
                 run.sound = false;
                 cx.toast_tone(Tone::Warning, "No microphone. Sending the picture only");

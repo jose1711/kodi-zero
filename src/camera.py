@@ -2,12 +2,13 @@
 
 One line of JSON comes first: address to listen on, Kodi's address, the
 secret part of the path and whether to send sound. Prints "ready PORT", "live"
-and "gone", or "error WORD". "silent" before "ready" says that there is no
+and "gone", or "error WORD". "late" says that Kodi stopped taking the stream. "silent" before "ready" says that there is no
 microphone. Nothing is written to disk.
 """
 import http.server
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -22,6 +23,9 @@ BITRATE = 3_000_000
 # Kodi opens the stream, closes it and opens it again.
 GRACE = 5.0
 UNCLAIMED = 30.0
+# How long Kodi may take nothing, and how long the app then has to open it again.
+STUCK = 4.0
+RETRY = 60.0
 RATE = 48000
 
 
@@ -88,6 +92,8 @@ def with_sound(PyavOutput):
             # Both tracks have to be there before the first frame.
             self.track = self._container.add_stream("aac", rate=RATE, layout="mono")
             self.track.bit_rate = 96_000
+            # The default takes a quarter of a core here.
+            self.track.codec_context.options = {"aac_coder": "fast"}
 
         def outputframe(self, *args, **kwargs):
             with self.muxing:
@@ -210,7 +216,7 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    timeout = 10
+    timeout = STUCK
 
     def log_message(self, *_):
         pass
@@ -237,7 +243,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         server = self.server
         if not self.head() or not server.streaming.acquire(timeout=3):
             return
+        # Under a second of video. Whatever waits here is late already.
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 131072)
         reader, writer = os.pipe()
+        grace = GRACE
         try:
             server.camera.start(writer)
             started = time.monotonic()
@@ -247,6 +256,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not told and time.monotonic() - started > 1:
                     told = True
                     say("live")
+        except TimeoutError:
+            grace = RETRY
+            say("late")
         except OSError:
             pass
         finally:
@@ -254,7 +266,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             threading.Thread(target=drain, args=(reader,), daemon=True).start()
             server.camera.stop()
             os.close(writer)
-            server.deadline = time.monotonic() + GRACE
+            server.deadline = time.monotonic() + grace
             server.streaming.release()
 
 

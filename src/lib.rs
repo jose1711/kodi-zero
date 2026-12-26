@@ -521,6 +521,7 @@ impl Page for Remote {
         } else {
             self.client
                 .timer(t, &self.config, matches!(self.panel, Panel::Channels), cx);
+            self.camera_check(cx);
             self.update_art(cx);
             self.art.timer(t, cx);
             self.logo.timer(t, cx);
