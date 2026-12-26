@@ -54,11 +54,21 @@ impl Fake {
         }
     }
 
-    fn connect(&mut self) -> Peer {
+    fn before_volume(&mut self) -> Peer {
         let mut p = self.accept();
-        p.answer("JSONRPC.SetConfiguration", json!({}));
+        let config = p.answer("JSONRPC.SetConfiguration", json!({}));
+        assert_eq!(
+            config["notifications"],
+            json!({"application":true,"player":true,"input":true})
+        );
         p.gui(10000);
         p.answer("Player.GetActivePlayers", json!([]));
+        p
+    }
+
+    fn connect(&mut self) -> Peer {
+        let mut p = self.before_volume();
+        p.volume(100, false);
         self.ui.pump(20);
         assert_eq!(self.ui.status().as_deref(), Some("Online"));
         p
@@ -68,6 +78,16 @@ impl Fake {
 struct Peer(BufReader<TcpStream>);
 
 impl Peer {
+    fn volume(&mut self, level: u8, muted: bool) {
+        assert_eq!(
+            self.answer(
+                "Application.GetProperties",
+                json!({"volume":level,"muted":muted})
+            ),
+            json!({"properties":["volume","muted"]})
+        );
+    }
+
     fn recv(&mut self, expected: &str) -> Value {
         let v = loop {
             let v = serde_json::Deserializer::from_reader(&mut self.0)
@@ -176,6 +196,7 @@ fn split_utf8_joined_messages_and_text_lifecycle() {
     p.answer("JSONRPC.SetConfiguration", json!({}));
     let gui = p.recv("GUI.GetProperties");
     let active = p.recv("Player.GetActivePlayers");
+    p.volume(100, false);
     let msg = format!(
         "{}{}{}",
         json!({"id":gui["id"],"result":{}}),
@@ -479,6 +500,7 @@ fn unresponsive_on_start_and_oversized_input_drop_the_session() {
     p.recv("JSONRPC.SetConfiguration");
     p.recv("GUI.GetProperties");
     p.recv("Player.GetActivePlayers");
+    p.recv("Application.GetProperties");
     f.ui.keys("enter");
     assert_eq!(f.ui.toast(), Some("Offline. Command dropped"));
     p.quiet();
@@ -496,26 +518,109 @@ fn unresponsive_on_start_and_oversized_input_drop_the_session() {
     assert_eq!(f.ui.status().as_deref(), Some("Offline"));
 }
 
+// Bottom hint row, above the SDK chips. All four keys must remain usable.
+fn sound_row(d: &mut Driver) -> Vec<u16> {
+    for code in [47, 48, 50, 2] {
+        // Linux input codes for V, B, M and 1
+        assert!(hint(d, code), "missing hint for key code {code}");
+    }
+    d.frame().pixels()[130 * 320..150 * 320].to_vec()
+}
+
+#[test]
+fn volume_snapshot_notifications_and_reconnect_without_polling() {
+    let mut f = Fake::new();
+    let mut p = f.before_volume();
+    f.ui.pump(20);
+    let unknown = sound_row(&mut f.ui);
+    p.volume(100, false);
+    f.ui.pump(20);
+    let max = sound_row(&mut f.ui);
+    assert!(max != unknown);
+    let event = "Application.OnVolumeChanged";
+    p.notify(event, json!({"volume":0,"muted":false}));
+    f.ui.pump(20);
+    let zero = sound_row(&mut f.ui);
+    assert!(zero != max && zero != unknown);
+    p.notify(event, json!({"volume":0,"muted":true}));
+    f.ui.pump(20);
+    let muted = sound_row(&mut f.ui);
+    assert!(muted != zero);
+    p.notify(event, json!({"volume":101,"muted":null}));
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) == muted);
+    p.keep_alive(&mut f.ui, 8);
+    p.quiet();
+    drop(p);
+    f.ui.pump(20).wait(1000);
+    let mut p = f.before_volume();
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) == unknown);
+    p.volume(0, true);
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) == muted);
+    p.notify(event, json!({"volume":100,"muted":false}));
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) == max);
+    assert_eq!(f.ui.toast(), None);
+}
+
+#[test]
+fn menu_volume_actions_send_one_command_each() {
+    for (steps, method, params, result) in [
+        (
+            1,
+            "Application.SetVolume",
+            json!({"volume":"decrement"}),
+            json!(74),
+        ),
+        (
+            2,
+            "Application.SetVolume",
+            json!({"volume":"increment"}),
+            json!(76),
+        ),
+        (
+            3,
+            "Application.SetMute",
+            json!({"mute":"toggle"}),
+            json!(true),
+        ),
+    ] {
+        let mut f = Fake::new();
+        let mut p = f.connect();
+        f.ui.keys("8").keys(&"down\n".repeat(steps)).keys("enter");
+        assert!(!f.ui.menu_open());
+        assert_eq!(p.answer(method, result), params);
+        f.ui.pump(20);
+        p.quiet();
+    }
+}
+
 #[test]
 fn volume_and_rpc_errors_are_visible() {
     let mut f = Fake::new();
     let mut p = f.connect();
-    for (key, value) in [("b", "increment"), ("v", "decrement")] {
+    for (key, value, level) in [("v", "decrement", 0), ("b", "increment", 100)] {
+        let before = sound_row(&mut f.ui);
         f.ui.keys(key);
         assert_eq!(
-            p.answer("Application.SetVolume", json!(75))["volume"],
+            p.answer("Application.SetVolume", json!(level))["volume"],
             value
         );
         f.ui.pump(20);
-        assert_eq!(f.ui.toast(), Some("Volume 75%"));
+        assert!(sound_row(&mut f.ui) != before);
+        assert_eq!(f.ui.toast(), None);
     }
+    let before = sound_row(&mut f.ui);
     f.ui.keys("m");
     assert_eq!(
         p.answer("Application.SetMute", json!(true))["mute"],
         "toggle"
     );
     f.ui.pump(20);
-    assert_eq!(f.ui.toast(), Some("Muted"));
+    assert!(sound_row(&mut f.ui) != before);
+    assert_eq!(f.ui.toast(), None);
     f.ui.keys("backspace");
     let v = p.recv("Input.Back");
     p.write(
@@ -657,6 +762,7 @@ fn existing_kodi_fields_need_no_notification_or_warning() {
         p.answer("JSONRPC.SetConfiguration", json!({}));
         p.gui(id);
         p.answer("Player.GetActivePlayers", json!([]));
+        p.volume(100, false);
         f.ui.pump(20).keys("t\nesc").wait(1000);
         p.gui(id);
         f.ui.pump(20);
@@ -695,6 +801,7 @@ fn osd_and_music_menu_prioritize_selection_and_keep_playback() {
             "Player.GetActivePlayers",
             json!([{"type":kind,"playerid":1}]),
         );
+        p.volume(100, false);
         let d = &mut f.ui;
         d.pump(20);
         p.answer(
@@ -1047,7 +1154,10 @@ fn save_error_retains_current_connection_and_unsaved_form() {
 #[test]
 fn switch_clears_fullscreen_window_player_and_volume_feedback() {
     let (mut f, hosts) = Hosts::start(&[LIVING, ""], 0);
-    let mut old = f.connect();
+    let mut old = f.before_volume();
+    f.ui.pump(20);
+    let unknown = sound_row(&mut f.ui);
+    old.volume(100, true);
     old.notify("Player.OnPlay", json!({}));
     f.ui.pump(20).wait(150);
     old.gui(12005);
@@ -1061,7 +1171,8 @@ fn switch_clears_fullscreen_window_player_and_volume_feedback() {
     f.ui.pump(20).keys("b");
     old.answer("Application.SetVolume", json!(23));
     f.ui.pump(20);
-    assert_eq!(f.ui.toast(), Some("Volume 23%"));
+    assert_eq!(f.ui.toast(), None);
+    assert!(sound_row(&mut f.ui) != unknown);
     assert!(hint(&mut f.ui, codes::SPACE));
     f.ui.keys("w");
     assert_eq!(f.ui.toast(), None);
@@ -1078,6 +1189,10 @@ fn switch_clears_fullscreen_window_player_and_volume_feedback() {
     new.answer("Player.GetActivePlayers", json!([]));
     f.ui.pump(20);
     assert!(before == f.ui.frame().pixels()[320 * 18..]);
+    assert!(sound_row(&mut f.ui) == unknown);
+    new.volume(42, false);
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) != unknown);
     f.ui.keys("c");
     new.answer("Input.Right", json!("OK"));
 }

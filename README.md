@@ -11,7 +11,7 @@ See [the SDK patch notes](vendor/README.md) for the local changes.
 ## Install
 
 Copy the arm64 package to the device and run
-`sudo apt install ./kodi-zero_0.5.3_arm64.deb` in its directory.
+`sudo apt install ./kodi-zero_0.5.4_arm64.deb` in its directory.
 Allow remote control from other systems in Kodi. Use a trusted network.
 The remote uses unencrypted TCP, UDP and HTTP. Typed text may include passwords.
 
@@ -141,12 +141,18 @@ its own executable and holds at most eight small previews in RAM.
 | T | Type text |
 | W / P | Switch Kodi / manage connections and seek step |
 | 4 / 5 / 6 / 7 | Back in Kodi / add-ons / home / play or pause |
-| 8 | App menu |
+| 8 | App menu, including volume, mute and TV controls |
 | Fn+H / hold Esc for 3 seconds | Help / close |
 
 The four remote shortcuts appear when Kodi is online. **4** sends the
 same Back command as Backspace. Esc still handles local navigation.
 Digits type normally in text and search fields.
+
+The remote shows **V** (quieter), **B** (louder), **M** (mute or unmute)
+and **1** (TV and power) whenever Kodi is online. The percentage is Kodi's
+volume. **MUTED** means sound is off even if the level is above zero.
+The app reads the level and mute state once per connection, then follows
+Kodi notifications, including changes from other remotes.
 
 In full-screen video, Z/C seek by the configured step, F/X jump forward
 or back by Kodi's big step, and Enter opens the controls. Arrows navigate
@@ -178,5 +184,5 @@ KODI_SHOTS=1 cargo test
 ```
 
 The script cross-builds the static musl binary and writes
-`dist/kodi-zero_0.5.3_arm64.deb`. The SDK test driver saves 2× previews
+`dist/kodi-zero_0.5.4_arm64.deb`. The SDK test driver saves 2× previews
 of the 320×170 screen to `dist/shots/` when `KODI_SHOTS` is set.

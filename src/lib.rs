@@ -30,6 +30,10 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Select, "Enter", "Select / video controls"),
     (Back, "Bksp", "Back"),
     (Home, "h", "Home"),
+    (Quieter, "v", "Volume down"),
+    (Louder, "b", "Volume up"),
+    (Mute, "m", "Mute or unmute"),
+    (Power, "1", "TV and power"),
     (Context, "k", "Context menu"),
     (Info, "i", "Info"),
     (Osd, "o", "Video controls"),
@@ -37,9 +41,6 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Stop, "s", "Stop"),
     (Rewind, "j", "Seek back"),
     (Forward, "l", "Seek forward"),
-    (Quieter, "v", "Volume down"),
-    (Louder, "b", "Volume up"),
-    (Mute, "m", "Mute or unmute"),
     (Addons, "e", "Video add-ons"),
     (Youtube, "q", "Search YouTube"),
     (Browse, "r", "Favourites"),
@@ -52,7 +53,6 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Text, "t", "Send text"),
     (Switch, "w", "Switch Kodi"),
     (Settings, "p", "Manage Kodi / seek step"),
-    (Power, "1", "TV and power"),
     (TvOn, "2", "TV on and switch to Kodi"),
     (Wake, "3", "Wake Kodi over LAN"),
 ];
@@ -178,7 +178,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        "Keys and text go to Kodi over plain TCP. Use a trusted network. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
+        "Keys and text go to Kodi over plain TCP. Use a trusted network. V lowers Kodi volume, B raises it. M toggles mute. 1 opens TV and power. Find these in menu 8 too. 4 or Bksp goes back in Kodi. T opens text entry. 5 or E opens video add-ons. Q searches YouTube. Both need Kodi HTTP control. R searches favourites. Type to filter even while loading. Esc goes up. Fn+F/X moves, Enter opens. Y/U adjusts subtitle delay. G finds subtitles. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. In full-screen video arrows seek."
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -365,7 +365,7 @@ impl Page for Remote {
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube => {
                     cmd.opens()
                 }
-                Home | Play | TvOn | Wake | Earlier | Later => cmd,
+                Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later => cmd,
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
                 _ => cmd.keys_only(),
             });

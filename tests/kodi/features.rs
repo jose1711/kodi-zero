@@ -137,7 +137,7 @@ fn video(f: &mut Fake, p: &mut Peer, art: Value) {
         "Player.GetProperties",
         json!({"speed":0,"time":{"minutes":34},"totaltime":{"hours":1,"minutes":29}}),
     );
-    let params=p.answer("Player.GetItem",json!({"item":{"type":"episode","showtitle":"Cesty Slovenskom","season":2,"episode":5,"title":"Údolie pod štítmi","art":art}}));
+    let params=p.answer("Player.GetItem",json!({"item":{"type":"episode","showtitle":"Cesty Slovenskom a príbehy z horských dolín","season":2,"episode":5,"title":"Údolie pod štítmi","art":art}}));
     for field in ["art", "thumbnail", "fanart"] {
         assert!(params["properties"]
             .as_array()
@@ -318,6 +318,18 @@ fn covers_use_poster_then_thumb_then_fanart_and_fail_quietly() {
     respond(web.request("portrait"), POSTER);
     wait_change(&mut f.ui, &before);
     screen(&mut f.ui, "portrait");
+    let sound = sound_row(&mut f.ui);
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":100,"muted":true}),
+    );
+    f.ui.pump(20);
+    assert!(sound_row(&mut f.ui) != sound);
+    screen(&mut f.ui, "muted");
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":65,"muted":false}),
+    );
     video(
         &mut f,
         &mut p,
@@ -332,8 +344,12 @@ fn covers_use_poster_then_thumb_then_fanart_and_fail_quietly() {
         web.request("broken%2F?width=168&height=168 HTTP"),
         b"broken again",
     );
+    // The volume and mute hints already changed. Wait for the cover itself.
+    let before = body(&mut f.ui);
     respond(web.request("wide%2F HTTP"), WIDE);
     wait_change(&mut f.ui, &before);
+    let middle = 46 * 320 + 260..46 * 320 + 310;
+    assert_ne!(before[middle.clone()], body(&mut f.ui)[middle]);
     assert_eq!(f.ui.toast(), None);
     screen(&mut f.ui, "landscape");
 }

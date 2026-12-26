@@ -100,9 +100,9 @@ fn playing(p: &Playback, ui: &mut Ui, compact: bool) {
     } else {
         ui.space(t.m.gap);
         line(ui, t.f.title, t.m.head_h, t.c.fg, title);
-        line(ui, t.f.body, t.m.head_h, t.c.muted, &p.media.detail);
+        line(ui, t.f.body, t.m.text_h, t.c.muted, &p.media.detail);
+        ui.space(t.m.gap);
     }
-    ui.space(t.m.gap);
     let bar = ui.take(t.m.gap + t.m.radius_small);
     let fraction = if p.total > 0. {
         elapsed / p.total
@@ -328,38 +328,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             &format!("{}  ·  {}", active.host, active.port),
         );
         ui.note("Commands are dropped while offline");
-    } else {
-        beside_art(app, ui, t.m.pill_h + 2 * t.m.margin_v, |ui| {
-            if let Some(player) = media {
-                playing(player, ui, false);
-            } else {
-                let gui = &state.gui;
-                let window = if gui.window.is_empty() {
-                    "Kodi"
-                } else {
-                    &gui.window
-                };
-                let control = if gui.control.is_empty() {
-                    "No selection"
-                } else {
-                    &gui.control
-                };
-                if let Some(player) = &state.player {
-                    line(ui, t.f.small_bold, t.m.note_h, t.c.accent, window);
-                    line(ui, t.f.title, t.m.head_h, t.c.fg, control);
-                    ui.space(t.m.margin_v);
-                    playing(player, ui, true);
-                } else {
-                    ui.space(t.m.margin_v);
-                    line(ui, t.f.body_bold, t.m.head_h, t.c.accent, window);
-                    ui.space(t.m.gap);
-                    ui.text_max(control, 2);
-                }
-            }
-        });
-    }
-    ui.space((ui.rest().h - t.m.pill_h - 2 * t.m.margin_v).max(0));
-    if !state.online {
+        ui.space((ui.rest().h - t.m.pill_h - 2 * t.m.margin_v).max(0));
         let extra = if cfg.instances.len() > 1 {
             KeyHint::new("w", "switch")
         } else {
@@ -374,7 +343,38 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         } else {
             ui.keys(&[KeyHint::new("p", "settings"), extra]);
         }
-    } else if full {
+        return;
+    }
+    let hints_h = 2 * (t.m.pill_h + t.m.margin_v);
+    beside_art(app, ui, hints_h, |ui| {
+        if let Some(player) = media {
+            playing(player, ui, false);
+        } else {
+            let gui = &state.gui;
+            let window = if gui.window.is_empty() {
+                "Kodi"
+            } else {
+                &gui.window
+            };
+            let control = if gui.control.is_empty() {
+                "No selection"
+            } else {
+                &gui.control
+            };
+            if let Some(player) = &state.player {
+                line(ui, t.f.small_bold, t.m.note_h, t.c.accent, window);
+                line(ui, t.f.title, t.m.text_h, t.c.fg, control);
+                playing(player, ui, true);
+            } else {
+                ui.space(t.m.margin_v);
+                line(ui, t.f.body_bold, t.m.head_h, t.c.accent, window);
+                ui.space(t.m.gap);
+                ui.text_max(control, 2);
+            }
+        }
+    });
+    ui.space((ui.rest().h - hints_h).max(0));
+    if full {
         ui.keys(&[
             space,
             KeyHint::new("z c", "seek"),
@@ -384,7 +384,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         ui.keys(&[
             space,
             KeyHint::new("j l", "seek"),
-            KeyHint::new("v b", "vol"),
+            KeyHint::new("Enter", "OK"),
         ]);
     } else {
         ui.keys(&[
@@ -393,4 +393,10 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
             KeyHint::new("Bksp", "back"),
         ]);
     }
+    let volume = state.volume.map(|n| format!("volume {n}%"));
+    ui.keys(&[
+        KeyHint::new("v b", volume.as_deref().unwrap_or("volume")),
+        KeyHint::new("m", if state.muted { "MUTED" } else { "mute" }),
+        KeyHint::new("1", "TV"),
+    ]);
 }

@@ -180,6 +180,10 @@ impl Session {
                     self.reply(call, &v["result"], state, cx, refresh)?;
                 } else {
                     match v["method"].as_str() {
+                        Some("Application.OnVolumeChanged") => {
+                            let data = &v["params"]["data"];
+                            update_volume(state, &data["volume"], &data["muted"], cx);
+                        }
                         Some("Input.OnInputRequested") => {
                             if self
                                 .cancelled
@@ -322,19 +326,27 @@ impl Session {
                     }
                 }
             }
+            Call::Volume => update_volume(state, &v["volume"], &v["muted"], cx),
             Call::Press(KeyAction::Louder | KeyAction::Quieter) => {
-                if let Some(n) = v.as_u64().filter(|n| *n <= 100) {
-                    cx.toast(&format!("Volume {n}%"));
-                    cx.redraw();
-                }
+                update_volume(state, v, &Value::Null, cx);
             }
-            Call::Press(KeyAction::Mute) => {
-                cx.toast(if v == true { "Muted" } else { "Sound on" });
-                cx.redraw();
-            }
+            Call::Press(KeyAction::Mute) => update_volume(state, &Value::Null, v, cx),
             Call::Press(_) | Call::Text => schedule(refresh, cx),
         }
         Ok(())
+    }
+}
+
+fn update_volume(state: &mut State, volume: &Value, muted: &Value, cx: &mut Cx) {
+    let before = (state.volume, state.muted);
+    if let Some(level) = volume.as_u64().filter(|n| *n <= 100) {
+        state.volume = Some(level as u8);
+    }
+    if let Some(muted) = muted.as_bool() {
+        state.muted = muted;
+    }
+    if before != (state.volume, state.muted) {
+        cx.redraw();
     }
 }
 
@@ -510,6 +522,7 @@ impl Client {
         };
         s.query(Call::Subscribe)?;
         s.sync()?;
+        s.query(Call::Volume)?;
         self.watch = Some(cx.watch(s.socket.as_raw_fd()));
         self.timer = Some(cx.every(1000));
         self.session = Some(s);

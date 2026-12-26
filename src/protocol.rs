@@ -100,6 +100,7 @@ impl KeyAction {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Call {
     Subscribe,
+    Volume,
     Capabilities,
     Check(crate::power::Event, crate::power::Check),
     System,
@@ -236,7 +237,11 @@ impl Call {
             Self::Check(_, check) => check.request(),
             Self::Subscribe => rpc(
                 "JSONRPC.SetConfiguration",
-                json!({"notifications":{"player":true,"input":true}}),
+                json!({"notifications":{"player":true,"input":true,"application":true}}),
+            ),
+            Self::Volume => rpc(
+                "Application.GetProperties",
+                json!({"properties":["volume","muted"]}),
             ),
             Self::Gui => rpc(
                 "GUI.GetProperties",

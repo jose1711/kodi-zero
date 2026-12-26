@@ -242,6 +242,8 @@ pub struct State {
     pub favourites: crate::favourites::Catalogue,
     pub browser: crate::browser::Browser,
     pub online: bool,
+    pub volume: Option<u8>,
+    pub muted: bool,
     pub gui: Gui,
     pub player: Option<Playback>,
     pub input: Option<Input>,
