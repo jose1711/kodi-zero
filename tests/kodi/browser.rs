@@ -56,7 +56,7 @@ fn root() -> (Fake, Peer, Web) {
     f.ui.keys("e");
     assert_eq!(
         p.answer(ADDONS, addons(true)),
-        json!({"type":"xbmc.addon.video","properties":["name","enabled"]})
+        json!({"type":"xbmc.addon.video","properties":["name","enabled","thumbnail"]})
     );
     f.ui.pump(20);
     assert_eq!(f.ui.title(), "Video add-ons");

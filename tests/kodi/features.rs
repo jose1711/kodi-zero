@@ -386,6 +386,63 @@ fn cached_image_reappears_without_a_second_http_request() {
 }
 
 #[test]
+fn addon_logo_layout_and_fallback() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("e");
+    let params = p.answer(
+        "Addons.GetAddons",
+        json!({"addons":[
+            {"addonid":"plugin.video.demo","name":"Televízny archív","enabled":true,"thumbnail":"image://demo%2Ficon.png/"},
+            {"addonid":"plugin.video.cinema","name":"Kino","enabled":true},
+            {"addonid":"plugin.video.live","name":"Naživo","enabled":true,"thumbnail":"image://bad/"},
+            {"addonid":"plugin.video.docs","name":"Dokumentárne filmy","enabled":true},
+            {"addonid":"plugin.video.shows","name":"Seriály","enabled":true}
+        ]}),
+    );
+    assert_eq!(
+        params["properties"],
+        json!(["name", "enabled", "thumbnail"])
+    );
+    f.ui.pump(20).keys("down");
+    let plain = body(&mut f.ui);
+    f.ui.keys("up").wait(170);
+    let before = body(&mut f.ui);
+    respond(web.request("demo%252Ficon.png%2F HTTP"), PNG);
+    wait_change(&mut f.ui, &before);
+    let after = body(&mut f.ui);
+    // The transparent square PNG changes the right side only. All five
+    // labels, including the selected one, must still fit in their rows.
+    for (a, b) in before.chunks(320).zip(after.chunks(320)) {
+        assert_eq!(&a[..200], &b[..200]);
+    }
+    assert_ne!(before[66 * 320 + 272], after[66 * 320 + 272]);
+    assert_eq!(
+        f.ui.hits()
+            .iter()
+            .filter(|(_, t)| matches!(t, Target::Row { .. }))
+            .count(),
+        5
+    );
+    screen(&mut f.ui, "addons-logo");
+
+    f.ui.keys("down").wait(170);
+    assert!(body(&mut f.ui) == plain);
+    assert!(web.0.accept().is_err());
+    f.ui.keys("down").wait(170);
+    let before = body(&mut f.ui);
+    respond(web.request("bad%2F HTTP"), b"broken");
+    respond(web.request("bad%2F?width=168&height=168 HTTP"), b"broken");
+    f.ui.pump(100);
+    assert!(body(&mut f.ui) == before);
+    assert_eq!(f.ui.toast(), None);
+    f.ui.keys("enter");
+    assert_eq!(
+        web.post("Files.GetDirectory").0["params"]["directory"],
+        "plugin://plugin.video.live/"
+    );
+}
+
+#[test]
 fn addon_list_uses_thumbnail_cache_and_preserves_selection() {
     let (mut f, _hosts, mut p, web) = Web::new();
     f.ui.keys("q\ntype tatry\nenter");

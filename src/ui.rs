@@ -180,12 +180,13 @@ fn catalogue(app: &Remote, ui: &mut Ui, fav: &crate::favourites::Catalogue, yout
     let t = *ui.theme();
     let image = app.art.image();
     let title = fav.selected().map_or("", |item| item.title.as_str());
+    // SDK row_body: 4 px before the icon, 9 before the label, 8 on the right.
     let label_width = r.w
         - image.map_or(0, |img| img.w + t.m.margin)
         - 2 * t.m.margin
         - t.m.scrollbar_w
         - t.m.row_icon
-        - 18;
+        - (4 + 9 + 8);
     if t.f.body_bold.measure(title) <= label_width {
         return beside_art(app, ui, 0, |ui| ui.list(&fav.list, &rows));
     }

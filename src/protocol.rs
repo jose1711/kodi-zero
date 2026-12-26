@@ -257,7 +257,7 @@ impl Call {
             ),
             Self::Addons => rpc(
                 "Addons.GetAddons",
-                json!({"type":"xbmc.addon.video","properties":["name","enabled"]}),
+                json!({"type":"xbmc.addon.video","properties":["name","enabled","thumbnail"]}),
             ),
             Self::System
             | Self::Launch

@@ -239,7 +239,7 @@ fn remote_chips_run_once_even_when_held() {
         (
             5,
             "Addons.GetAddons",
-            json!({"type":"xbmc.addon.video","properties":["name","enabled"]}),
+            json!({"type":"xbmc.addon.video","properties":["name","enabled","thumbnail"]}),
         ),
         (6, "Input.Home", json!({})),
         (7, "Input.ExecuteAction", json!({"action":"playpause"})),
