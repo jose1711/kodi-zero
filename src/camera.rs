@@ -33,6 +33,7 @@ struct Run {
     // Hard to guess, so no other program on Kodi's machine finds it either.
     secret: String,
     phase: Phase,
+    sound: bool,
 }
 
 #[derive(Default)]
@@ -40,6 +41,9 @@ pub struct Camera {
     /// Another helper, for a simulator run.
     pub program: Option<Vec<String>>,
     run: Option<Run>,
+    /// What to do before it starts: start, or switch the sound.
+    list: List,
+    sound: bool,
 }
 
 fn secret() -> io::Result<String> {
@@ -73,7 +77,7 @@ impl Camera {
         // The SDK reaps it.
         cx.adopt(child.id() as i32);
         let mut input = child.stdin.take().ok_or(ErrorKind::BrokenPipe)?;
-        let setup = json!({"listen":zero.to_string(),"kodi":kodi.to_string(),"path":secret});
+        let setup = json!({"listen":zero.to_string(),"kodi":kodi.to_string(),"path":secret,"sound":self.sound});
         writeln!(input, "{setup}")?;
         Ok(Run {
             _input: input,
@@ -83,12 +87,26 @@ impl Camera {
             zero,
             secret,
             phase: Phase::Starting,
+            sound: self.sound,
         })
     }
 }
 
 impl Remote {
+    /// Asks first. The sound is off every time.
     pub(crate) fn camera(&mut self, cx: &mut Cx) {
+        if self.client.addresses().is_none() {
+            cx.toast("Connect to Kodi first");
+            return;
+        }
+        cx.reset_interaction();
+        self.camera.sound = false;
+        self.camera.list = List::new();
+        self.camera.list.set_len(2);
+        self.panel = Panel::Camera;
+    }
+
+    fn camera_on(&mut self, cx: &mut Cx) {
         let Some((zero, kodi)) = self.client.addresses() else {
             cx.toast("Connect to Kodi first");
             return;
@@ -101,7 +119,6 @@ impl Remote {
         match self.camera.start(zero, kodi, cx) {
             Ok(run) => {
                 self.camera.run = Some(run);
-                self.panel = Panel::Camera;
                 cx.keep_awake(true);
             }
             Err(_) => cx.toast_tone(Tone::Warning, "Cannot start the camera helper"),
@@ -185,6 +202,10 @@ impl Remote {
                 }
             }
             ("live", _) => run.phase = Phase::Live,
+            ("silent", _) => {
+                run.sound = false;
+                cx.toast_tone(Tone::Warning, "No microphone. Sending the picture only");
+            }
             ("gone", _) => self.camera_ended(Tone::Info, "Camera is off", cx),
             ("error", _) => {
                 let text = match rest {
@@ -199,8 +220,22 @@ impl Remote {
     }
 
     pub(crate) fn camera_key(&mut self, key: Key, cx: &mut Cx) {
-        if key == Key::Char('s') {
-            self.camera_ended(Tone::Info, "Camera is off", cx);
+        if self.camera.run.is_some() {
+            if key == Key::Char('s') {
+                self.camera_ended(Tone::Info, "Camera is off", cx);
+            }
+            return;
+        }
+        let list = &mut self.camera.list;
+        let step = matches!(key, Key::Left | Key::Right);
+        match (list.selected(), step) {
+            (1, true) => self.camera.sound = !self.camera.sound,
+            (_, true) => {}
+            _ => match crate::list_key(list, key) {
+                Some(0) => self.camera_on(cx),
+                Some(_) => self.camera.sound = !self.camera.sound,
+                None => {}
+            },
         }
     }
 
@@ -208,17 +243,31 @@ impl Remote {
         self.camera.run.as_ref().map(|r| r.phase == Phase::Live)
     }
 
+    pub(crate) fn camera_runs(&self) -> bool {
+        self.camera.run.is_some()
+    }
+
     pub(crate) fn draw_camera(&self, ui: &mut Ui) {
         let Some(run) = &self.camera.run else {
-            return;
+            ui.note("Shows what Zero's camera sees in Kodi");
+            let rows = [
+                Row::text("Start").icon("camera"),
+                Row::toggle("Sound from the microphone", self.camera.sound).icon("mic"),
+            ];
+            return ui.list(&self.camera.list, &rows);
         };
         ui.heading(match run.phase {
             Phase::Starting => "Starting the camera",
             Phase::Opening => "Opening it on the TV",
+            Phase::Live if run.sound => "Camera and sound are on",
             Phase::Live => "Your camera is on the TV",
         });
         ui.text_max(
-            "Everyone at the TV sees what Zero sees. There is no sound and nothing is saved.",
+            if run.sound {
+                "Everyone at the TV sees and hears what Zero does. Nothing is saved."
+            } else {
+                "Everyone at the TV sees what Zero sees. There is no sound and nothing is saved."
+            },
             3,
         );
         ui.note("Leaving the app turns it off too");

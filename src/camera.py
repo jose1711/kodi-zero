@@ -1,8 +1,9 @@
 """Send the camera to one Kodi while the app keeps standard input open.
 
-One line of JSON comes first: address to listen on, Kodi's address and the
-secret part of the path. Prints "ready PORT", "live" and "gone", or
-"error WORD". Nothing is written to disk.
+One line of JSON comes first: address to listen on, Kodi's address, the
+secret part of the path and whether to send sound. Prints "ready PORT", "live"
+and "gone", or "error WORD". "silent" before "ready" says that there is no
+microphone. Nothing is written to disk.
 """
 import http.server
 import json
@@ -10,8 +11,8 @@ import os
 import sys
 import threading
 import time
+from fractions import Fraction
 
-NAME = "Zero camera.mkv"
 SIZE = (1280, 720)
 FPS = 25
 # The sensor on CardputerZero runs its clock 1.2 times slower than libcamera
@@ -21,6 +22,7 @@ BITRATE = 3_000_000
 # Kodi opens the stream, closes it and opens it again.
 GRACE = 5.0
 UNCLAIMED = 30.0
+RATE = 48000
 
 
 def say(*words):
@@ -33,8 +35,98 @@ def finish(*words):
     os._exit(0)
 
 
-class Camera:
+class Microphone:
+    """Open for as long as the helper runs, and only when sound was asked for."""
+
     def __init__(self):
+        self.lock = threading.Lock()
+        self.sink = None
+        self.works = False
+        self.opened = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def ready(self):
+        # With the microphone off in Gh0st OS this may never come.
+        self.opened.wait(4)
+        return self.works
+
+    def run(self):
+        try:
+            import av
+
+            # 20 ms at a time.
+            options = {"sample_rate": str(RATE), "channels": "1", "fragment_size": "1920"}
+            source = av.open("default", format="pulse", options=options)
+            for frame in source.decode(audio=0):
+                self.works = True
+                self.opened.set()
+                with self.lock:
+                    if self.sink:
+                        self.sink.hear(frame)
+        except Exception as error:
+            print(error, file=sys.stderr)
+        finally:
+            self.opened.set()
+
+    def send_to(self, sink):
+        with self.lock:
+            self.sink = sink
+
+
+def with_sound(PyavOutput):
+    class Output(PyavOutput):
+        """Adds a sound track on the clock of the camera."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.muxing = threading.Lock()
+            self.encoder = self.track = self.start_of_sound = None
+            self.samples = 0
+
+        def _add_stream(self, *args, **kwargs):
+            super()._add_stream(*args, **kwargs)
+            # Both tracks have to be there before the first frame.
+            self.track = self._container.add_stream("aac", rate=RATE, layout="mono")
+            self.track.bit_rate = 96_000
+
+        def outputframe(self, *args, **kwargs):
+            with self.muxing:
+                super().outputframe(*args, **kwargs)
+
+        def hear(self, frame):
+            first = self.encoder and self.encoder.firsttimestamp
+            if first is None or not self._container:
+                return
+            # PulseAudio stamps sound with the wall clock, libcamera the
+            # picture with the time since boot.
+            boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+            heard = frame.time - boot - first / 1e6
+            if self.start_of_sound is None:
+                if heard < 0:
+                    return
+                self.start_of_sound = heard
+            # Two clocks drift apart. Follow slowly, the stamps are not even.
+            error = heard - self.start_of_sound - self.samples / RATE
+            self.start_of_sound += error / 200
+            frame.pts = self.samples
+            frame.time_base = Fraction(1, RATE)
+            self.samples += frame.samples
+            for packet in self.track.encode(frame):
+                late = round(self.start_of_sound / packet.time_base)
+                packet.pts += late
+                packet.dts += late
+                if packet.pts < 0:
+                    continue
+                with self.muxing:
+                    if self._container:
+                        self._container.mux(packet)
+
+    return Output
+
+
+class Camera:
+    def __init__(self, sound):
+        self.microphone = Microphone() if sound else None
         os.environ["LIBCAMERA_LOG_LEVELS"] = "*:ERROR"
         # Fewer raw buffers, so that video fits into the contiguous memory.
         config = "/usr/share/gh0st-camera/vc4.yaml"
@@ -67,6 +159,9 @@ class Camera:
         except Exception as error:
             print(error, file=sys.stderr)
             finish("error", "busy")
+        if self.microphone and not self.microphone.ready():
+            self.microphone = None
+            say("silent")
 
     def start(self, fd):
         from picamera2.encoders import H264Encoder
@@ -75,11 +170,20 @@ class Camera:
         # Matroska has a header. Kodi would study MPEG-TS for 5 seconds and
         # stay that far behind.
         options = {"flush_packets": "1", "live": "1", "cluster_time_limit": "100"}
+        if self.microphone:
+            PyavOutput = with_sound(PyavOutput)
+            # A microphone that falls silent must not hold the picture back.
+            options["max_interleave_delta"] = "300000"
         output = PyavOutput(f"pipe:{fd}", format="matroska", options=options)
         encoder = H264Encoder(bitrate=BITRATE, repeat=True, iperiod=FPS, framerate=FPS)
         self.device.start_encoder(encoder, output)
+        if self.microphone:
+            output.encoder = encoder
+            self.microphone.send_to(output)
 
     def stop(self):
+        if self.microphone:
+            self.microphone.send_to(None)
         self.device.stop_encoder()
 
 
@@ -162,7 +266,7 @@ def drain(fd):
 
 def main():
     setup = json.loads(sys.stdin.readline())
-    camera = Camera()
+    camera = Camera(setup.get("sound", False))
     server = Server((setup["listen"], 0), setup["kodi"], setup["path"], camera)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=server.watch, daemon=True).start()

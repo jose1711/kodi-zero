@@ -45,6 +45,8 @@ impl Helper {
 
     fn start(&self, f: &mut Fake) -> Value {
         f.ui.keys("shift+c");
+        assert!(!f.ui.awake() && !self.0.join("setup").exists());
+        f.ui.keys("enter");
         assert!(f.ui.awake());
         serde_json::from_str(&self.wait("setup")).unwrap()
     }
@@ -76,6 +78,7 @@ fn camera_opens_in_kodi_and_s_stops_both() {
     let setup = h.start(&mut f);
     assert_eq!(setup["listen"], "127.0.0.1");
     assert_eq!(setup["kodi"], "127.0.0.1");
+    assert_eq!(setup["sound"], false);
     let secret = setup["path"].as_str().unwrap().to_owned();
     assert_eq!(secret.len(), 32);
     screen(&mut f.ui, "camera-starting");
@@ -165,6 +168,48 @@ fn camera_ends_with_the_app_the_viewer_or_a_refusal_and_leaves_other_videos_alon
 }
 
 #[test]
+fn sound_is_chosen_before_the_start_and_off_every_time() {
+    let (mut f, mut p, h) = Helper::new();
+    f.ui.keys("shift+c");
+    screen(&mut f.ui, "camera-setup");
+    // Back leaves the camera alone.
+    f.ui.keys("esc");
+    assert_eq!(f.ui.title(), "Kodi Zero");
+    f.ui.keys("shift+c\ndown\nenter\nesc\nshift+c\ndown\nright\nleft\nright\nenter\nenter");
+    screen(&mut f.ui, "camera-sound");
+    assert!(!f.ui.awake() && !h.0.join("setup").exists());
+    p.idle(&mut f);
+    f.ui.keys("up\nenter");
+    let setup: Value = serde_json::from_str(&h.wait("setup")).unwrap();
+    assert_eq!(setup["sound"], true);
+    h.say(&mut f, "ready 4321");
+    p.answer(&mut f, OPEN, json!("OK"));
+    h.say(&mut f, "live");
+    screen(&mut f.ui, "camera-sound-live");
+    f.ui.keys("s");
+    h.off(&f);
+    // The next one is silent again.
+    fs::remove_file(h.0.join("setup")).unwrap();
+    assert_eq!(h.start(&mut f)["sound"], false);
+}
+
+#[test]
+fn camera_goes_on_without_a_microphone() {
+    let (mut f, mut p, h) = Helper::new();
+    f.ui.keys("shift+c\ndown\nenter\nup\nenter");
+    h.wait("setup");
+    h.say(&mut f, "silent");
+    assert_eq!(
+        f.ui.toast(),
+        Some("No microphone. Sending the picture only")
+    );
+    h.say(&mut f, "ready 4321");
+    p.answer(&mut f, OPEN, json!("OK"));
+    h.say(&mut f, "live");
+    assert_eq!(f.ui.status().as_deref(), Some("On air"));
+}
+
+#[test]
 fn leaving_the_app_stops_the_camera_in_kodi_too() {
     let (mut f, mut p, h) = Helper::new();
     h.start(&mut f);
@@ -220,21 +265,26 @@ module("picamera2.encoders", H264Encoder=lambda **kw: kw)
 module("picamera2.outputs", PyavOutput=lambda name, **kw: name)
 "#;
 
-fn serve(kodi: &str) -> (Child, BufReader<std::process::ChildStdout>, u16) {
+fn serve(kodi: &str, sound: &str) -> (Child, BufReader<std::process::ChildStdout>, u16) {
     let script = include_str!("../../src/camera.py");
     assert!(script.contains("\nGRACE = 5.0\n"));
     let script = script.replace("\nGRACE = 5.0\n", "\nGRACE = 0.7\n");
     let mut child = Command::new("python3")
-        .args(["-I", "-c", &format!("{MODULES}\n{script}")])
+        .args(["-I", "-c", &format!("{MODULES}\n{sound}\n{script}")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let setup = json!({"listen":"127.0.0.1","kodi":kodi,"path":"secret"});
+    let setup = json!({"listen":"127.0.0.1","kodi":kodi,"path":"secret","sound":!sound.is_empty()});
     writeln!(child.stdin.as_mut().unwrap(), "{setup}").unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
+    if !sound.is_empty() {
+        assert_eq!(line, "silent\n");
+        line.clear();
+        out.read_line(&mut line).unwrap();
+    }
     let port = line.trim().strip_prefix("ready ").unwrap().parse().unwrap();
     (child, out, port)
 }
@@ -253,7 +303,7 @@ fn get(port: u16, method: &str, path: &str) -> (String, BufReader<TcpStream>) {
 #[test]
 fn helper_serves_the_stream_the_way_kodi_opens_it() {
     const FILE: &str = "/secret/Zero%20camera.mkv";
-    let (_child, mut out, port) = serve("127.0.0.1");
+    let (_child, mut out, port) = serve("127.0.0.1", "");
     assert!(get(port, "HEAD", FILE).0.contains(" 200 "));
     // Kodi looks into the stream, drops it and opens it again at once.
     let (status, probe) = get(port, "GET", FILE);
@@ -291,10 +341,22 @@ fn helper_serves_the_stream_the_way_kodi_opens_it() {
 
 #[test]
 fn helper_answers_only_kodi_and_ends_with_the_app() {
-    let (mut child, mut out, port) = serve("127.0.0.2");
+    let (mut child, mut out, port) = serve("127.0.0.2", "");
     assert_eq!(get(port, "GET", "/secret/Zero%20camera.mkv").0, "");
     drop(child.stdin.take());
     // Its output closes when it ends.
     let mut line = String::new();
     assert_eq!(out.read_line(&mut line).unwrap(), 0);
+}
+
+#[test]
+fn helper_sends_the_picture_when_the_microphone_is_missing_or_stuck() {
+    // Gh0st OS with the microphone off may leave the opening hanging.
+    for open in ["raise OSError()", "time.sleep(60)"] {
+        let sound = format!("def deaf(*a, **kw): {open}\nmodule('av', open=deaf)");
+        let (_child, _out, port) = serve("127.0.0.1", &sound);
+        let (status, mut stream) = get(port, "GET", "/secret/Zero%20camera.mkv");
+        assert!(status.contains(" 200 "));
+        stream.read_exact(&mut [0; 20_000]).unwrap();
+    }
 }
