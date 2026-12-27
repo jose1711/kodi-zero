@@ -28,16 +28,22 @@ impl Net {
 
     /// One Kodi with its TCP port and perhaps a web server.
     fn answer(&self, to: SocketAddr, instance: &str, port: u16, http: Option<u16>) {
+        self.send(to, instance, [Some(port), http], true);
+    }
+
+    fn send(&self, to: SocketAddr, instance: &str, ports: [Option<u16>; 2], srv: bool) {
         let mut records = vec![];
-        let services = [("_xbmc-jsonrpc", Some(port)), ("_xbmc-jsonrpc-h", http)];
-        for (kind, port) in services {
+        for (kind, port) in ["_xbmc-jsonrpc", "_xbmc-jsonrpc-h"].iter().zip(ports) {
             let Some(port) = port else { continue };
             let full = name(&[instance, kind, "_tcp", "local"]);
             records.push(record(&name(&[kind, "_tcp", "local"]), 12, &full));
-            let mut srv = vec![0, 0, 0, 0];
-            srv.extend(port.to_be_bytes());
-            srv.extend(name(&["box", "local"]));
-            records.push(record(&full, 33, &srv));
+            if !srv {
+                continue;
+            }
+            let mut data = vec![0, 0, 0, 0];
+            data.extend(port.to_be_bytes());
+            data.extend(name(&["box", "local"]));
+            records.push(record(&full, 33, &data));
         }
         let mut p = vec![0, 0, 0x84, 0, 0, 0, 0, records.len() as u8, 0, 0, 0, 0];
         p.extend(records.concat());
@@ -193,4 +199,33 @@ fn adding_marks_a_saved_kodi_and_keeps_the_connection() {
     assert_eq!(saved[1]["port"], 9191);
     assert_eq!(saved[1]["http_port"], 8181);
     net.quiet();
+}
+
+#[test]
+fn an_answer_without_ports_does_not_replace_known_ones() {
+    let (mut f, net, file, kodi) = first_run();
+    let app = net.asked();
+    net.answer(app, "TV", kodi, Some(8123));
+    net.send(app, "TV", [Some(0), Some(0)], false);
+    f.ui.pump(30).keys("enter\nenter");
+    let saved = &file.saved()["instances"][0];
+    assert_eq!(saved["port"], kodi);
+    assert_eq!(saved["http_port"], 8123);
+}
+
+#[test]
+fn a_kodi_with_the_host_name_of_a_saved_one_can_still_be_added() {
+    let (net, port) = Net::new();
+    let file = Temp::new(port);
+    let settings = json!({"host":"box.invalid","port":9191,"step":20});
+    fs::write(&file.0, settings.to_string()).unwrap();
+    let mut ui = Driver::new(Remote::with_file(file.0.clone()).with_discovery(port));
+    ui.keys("p\na");
+    net.answer(net.asked(), "Kodi (box)", 9191, None);
+    ui.pump(30);
+    screen(&mut ui, "found-same-name");
+    ui.keys("enter\nenter");
+    let saved = &file.saved()["instances"];
+    assert_eq!(saved.as_array().unwrap().len(), 2);
+    assert_eq!(saved[1]["host"], "127.0.0.1");
 }

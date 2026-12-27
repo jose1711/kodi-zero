@@ -13,6 +13,10 @@ const GROUP: (Ipv4Addr, u16) = (Ipv4Addr::new(224, 0, 0, 251), 5353);
 const TCP: &str = "_xbmc-jsonrpc";
 const WEB: &str = "_xbmc-jsonrpc-h";
 const LIMIT: usize = 32;
+// Anybody on the network may answer, and the keys wait meanwhile. One Kodi
+// needs seven records.
+const RECORDS: usize = 64;
+const PACKETS: usize = 8;
 const PTR: u16 = 12;
 const SRV: u16 = 33;
 const A: u16 = 1;
@@ -25,6 +29,8 @@ pub struct Found {
     pub port: u16,
     // The host name behind the service, to spot a Kodi saved by its name.
     target: String,
+    // The port was in the answer. Otherwise it is only the usual one.
+    sure: bool,
     web: bool,
 }
 
@@ -33,15 +39,24 @@ impl Found {
         self.name == other.name && self.ip == other.ip
     }
 
-    pub fn saved(&self, cfg: &Config) -> bool {
+    /// Saved under the very same address.
+    fn saved(&self, cfg: &Config) -> bool {
+        let same = |host: &str| host.parse::<IpAddr>().is_ok_and(|ip| ip == self.ip);
+        cfg.instances
+            .iter()
+            .any(|k| k.port == self.port && same(&k.host))
+    }
+
+    /// Saved by a host name that looks the same. The rest of the name may
+    /// still make it another machine.
+    fn named(&self, cfg: &Config) -> bool {
         let short = |host: &str| host.split('.').next().unwrap_or("").to_ascii_lowercase();
-        cfg.instances.iter().any(|k| {
-            k.port == self.port
-                && match k.host.parse::<IpAddr>() {
-                    Ok(ip) => ip == self.ip,
-                    Err(_) => !self.target.is_empty() && short(&k.host) == short(&self.target),
-                }
-        })
+        !self.target.is_empty()
+            && cfg.instances.iter().any(|k| {
+                k.port == self.port
+                    && k.host.parse::<IpAddr>().is_err()
+                    && short(&k.host) == short(&self.target)
+            })
     }
 }
 
@@ -66,12 +81,17 @@ fn number(p: &[u8], at: usize) -> Option<u16> {
 fn labels(p: &[u8], mut at: usize) -> Option<(Vec<String>, usize)> {
     let mut found = Vec::new();
     let mut end = None;
-    // A name has at most 127 labels, so this also ends a loop of pointers.
+    // The longest name in DNS. It also ends a loop of labels and pointers.
+    let mut size = 0;
     for _ in 0..255 {
         let len = *p.get(at)? as usize;
         match len {
             0 => return Some((found, end.unwrap_or(at + 1))),
             1..=63 => {
+                size += 1 + len;
+                if size > 254 {
+                    return None;
+                }
                 let raw = p.get(at + 1..at + 1 + len)?;
                 found.push(String::from_utf8_lossy(raw).into_owned());
                 at += 1 + len;
@@ -108,7 +128,11 @@ fn parse(p: &[u8], from: Ipv4Addr) -> Option<Vec<Found>> {
         return None;
     }
     let mut at = 12;
-    for _ in 0..number(p, 4)? {
+    let questions = number(p, 4)? as usize;
+    if questions > RECORDS {
+        return None;
+    }
+    for _ in 0..questions {
         at = labels(p, at)?.1 + 4;
     }
     let records = [6, 8, 10]
@@ -116,7 +140,7 @@ fn parse(p: &[u8], from: Ipv4Addr) -> Option<Vec<Found>> {
         .map(|&i| number(p, i).map(usize::from))
         .sum::<Option<usize>>()?;
     let (mut names, mut ports, mut addresses) = (vec![], vec![], vec![]);
-    for _ in 0..records {
+    for _ in 0..records.min(RECORDS) {
         let (owner, next) = labels(p, at)?;
         let kind = number(p, next)?;
         let data = next + 10;
@@ -165,6 +189,7 @@ fn parse(p: &[u8], from: Ipv4Addr) -> Option<Vec<Found>> {
             target: service
                 .and_then(|s| s.2.first().cloned())
                 .unwrap_or_default(),
+            sure: service.is_some(),
             web,
         });
     }
@@ -245,7 +270,7 @@ impl Discover {
         let mut packet = [0; 9000];
         let mut news = Vec::new();
         // Bounded, so that a flood cannot hold the keys.
-        for _ in 0..LIMIT {
+        for _ in 0..PACKETS {
             let Ok((len, SocketAddr::V4(from))) = socket.recv_from(&mut packet) else {
                 break;
             };
@@ -265,7 +290,9 @@ impl Discover {
             &mut self.found
         };
         if let Some(old) = list.iter_mut().find(|old| old.same_kodi(&item)) {
-            *old = item;
+            if item.sure || !old.sure {
+                *old = item;
+            }
             return;
         }
         if list.len() == LIMIT {
@@ -297,7 +324,7 @@ impl Discover {
             .found
             .iter()
             .map(|f| {
-                if f.saved(cfg) {
+                if f.saved(cfg) || f.named(cfg) {
                     "Added".into()
                 } else {
                     f.ip.to_string()
@@ -424,6 +451,7 @@ mod tests {
                 ip: SENDER,
                 port: 9091,
                 target: "box".into(),
+                sure: true,
                 web: false
             }]
         );
@@ -498,16 +526,36 @@ mod tests {
     #[test]
     fn a_saved_kodi_is_known_by_address_or_by_name() {
         let found = parse(&packet(&service(TCP, "TV", 9090)), SENDER).unwrap();
-        for (host, port, saved) in [
-            ("192.0.2.7", "9090", true),
-            ("192.0.2.7", "9091", false),
-            ("192.0.2.70", "9090", false),
-            ("box", "9090", true),
-            ("Box.lan", "9090", true),
-            ("other", "9090", false),
+        for (host, port, saved, named) in [
+            ("192.0.2.7", "9090", true, false),
+            ("192.0.2.7", "9091", false, false),
+            ("192.0.2.70", "9090", false, false),
+            ("box", "9090", false, true),
+            ("Box.lan", "9090", false, true),
+            ("box", "9091", false, false),
+            ("other", "9090", false, false),
         ] {
             let cfg = Config::parse(host, port, "10").unwrap();
-            assert_eq!(found[0].saved(&cfg), saved, "{host}:{port}");
+            let got = (found[0].saved(&cfg), found[0].named(&cfg));
+            assert_eq!(got, (saved, named), "{host}:{port}");
         }
+    }
+
+    #[test]
+    fn a_hostile_answer_costs_little() {
+        // Names of many short labels are slow to compare.
+        let named = |n: usize| {
+            let full = name(&vec!["a"; n]);
+            parse(&packet(&[record(&full, A, &SENDER.octets())]), SENDER)
+        };
+        assert!(named(127).is_some());
+        assert!(named(128).is_none());
+        // So are many records.
+        let one = service(TCP, "TV", 9090);
+        let many: Vec<_> = (0..100).flat_map(|_| one.clone()).collect();
+        assert_eq!(parse(&packet(&many), SENDER).unwrap().len(), RECORDS / 2);
+        let mut p = packet(&one);
+        p[4] = 1;
+        assert_eq!(parse(&p, SENDER), None);
     }
 }
