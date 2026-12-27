@@ -168,6 +168,62 @@ fn camera_ends_with_the_app_the_viewer_or_a_refusal_and_leaves_other_videos_alon
 }
 
 #[test]
+fn each_reason_the_helper_gives_has_its_words() {
+    for (word, text) in [
+        ("missing", "No camera found"),
+        ("software", "Needs the package python3-picamera2"),
+        ("setup", "This camera cannot be set up for video"),
+        ("busy", "Camera is in use. Close the Camera app"),
+    ] {
+        let (mut f, mut p, h) = Helper::new();
+        h.start(&mut f);
+        h.say(&mut f, &format!("error {word}"));
+        assert_eq!(f.ui.toast(), Some(text));
+        screen(&mut f.ui, &format!("camera-error-{word}"));
+        h.off(&f);
+        p.idle(&mut f);
+    }
+}
+
+#[test]
+fn zero_without_a_camera_does_not_offer_it() {
+    const NONE: Option<&str> = Some("This Zero has no camera");
+    let dir = std::env::temp_dir().join(format!("no-camera-{}", std::process::id()));
+    let devices = dir.join("devices");
+    fs::create_dir_all(&devices).unwrap();
+    let file = dir.join("settings.json");
+    let mut f = Fake::new();
+    drop(f.accept());
+    let port = f.listener.local_addr().unwrap().port();
+    let settings = json!({"host":"127.0.0.1","port":port,"pins":["Camera"]});
+    fs::write(&file, settings.to_string()).unwrap();
+    f.ui = Driver::new(Remote::with_file(file).with_video_devices(devices.clone()));
+    let _p = f.connect();
+    // An empty list says nothing.
+    f.ui.keys("shift+c");
+    assert_eq!(f.ui.title(), "Camera to TV");
+    f.ui.keys("esc");
+    // The codec and a USB camera, but no sensor.
+    fs::write(devices.join("video10"), "").unwrap();
+    f.ui.pause().resume();
+    let _p = f.connect();
+    // The row is gone, so nothing is pinned.
+    f.ui.keys("down 8").wait(900).keys("up 8");
+    assert_eq!(f.ui.toast(), Some("Nothing pinned yet. 6 pins a row"));
+    f.ui.keys("esc\nshift+c");
+    assert_eq!(f.ui.toast(), NONE);
+    assert_eq!(f.ui.title(), "Kodi Zero");
+    screen(&mut f.ui, "camera-none");
+    // A sensor brings the row and its pin back.
+    fs::write(devices.join("v4l-subdev0"), "").unwrap();
+    f.ui.pause().resume();
+    let _p = f.connect();
+    f.ui.keys("down 8").wait(900).keys("up 8\nenter");
+    assert_eq!(f.ui.title(), "Camera to TV");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn sound_is_chosen_before_the_start_and_off_every_time() {
     let (mut f, mut p, h) = Helper::new();
     f.ui.keys("shift+c");
@@ -427,6 +483,38 @@ fn helper_serves_the_stream_the_way_kodi_opens_it() {
     assert_eq!(line, "gone\n");
     line.clear();
     assert_eq!(out.read_line(&mut line).unwrap(), 0);
+}
+
+#[test]
+fn helper_tells_a_missing_a_busy_and_an_unfit_camera_apart() {
+    let fail = "def fail(*a, **kw): raise RuntimeError()";
+    for (change, reason) in [
+        ("Device.global_camera_info = lambda: []", "missing"),
+        ("sys.modules['picamera2'] = None", "software"),
+        ("Device.__init__ = fail", "busy"),
+        ("Device.configure = fail", "setup"),
+        ("Device.start = fail", "busy"),
+    ] {
+        let script = include_str!("../../src/camera.py");
+        let mut child = Command::new("python3")
+            .args([
+                "-I",
+                "-c",
+                &format!("{MODULES}\n{fail}\n{change}\n{script}"),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let setup = json!({"listen":"127.0.0.1","kodi":"127.0.0.1","path":"secret"});
+        writeln!(child.stdin.as_mut().unwrap(), "{setup}").unwrap();
+        let mut said = String::new();
+        let mut out = child.stdout.take().unwrap();
+        out.read_to_string(&mut said).unwrap();
+        let _ = child.wait();
+        assert_eq!(said, format!("error {reason}\n"), "{change}");
+    }
 }
 
 #[test]

@@ -15,7 +15,7 @@ A keyboard remote for Kodi 21 on the M5Stack CardputerZero.
 - Choice of subtitles and audio track, jump to a time, sleep timer
 - TV over HDMI-CEC, or over infrared with codes learned from the TV remote
 - Wake on LAN, suspend, shutdown and reboot
-- Zero's own camera shown on the TV
+- Zero's own camera shown on the TV (not on CardputerZero Lite, which has none)
 - Several Kodi instances and a viewer of the Kodi log
 - Your own commands in the menu, from a [JSON file](docs/manual.md#custom-commands)
 
@@ -65,6 +65,7 @@ the automated tests but have not been confirmed on real hardware yet:
 - learning and sending infrared codes
 - the sleep timer and Wake on LAN
 - the shorter camera delay together with sound
+- CardputerZero Lite
 
 Known limit: for a moment after connecting the title can read "Unknown title".
 

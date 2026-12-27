@@ -186,6 +186,7 @@ impl Remote {
             ir: ir::Ir::with(Default::default(), Default::default()),
             ..Self::default()
         }
+        .with_video_devices(Default::default())
     }
 
     /// The simulator runs inside a test harness rather than the app executable.
@@ -206,6 +207,12 @@ impl Remote {
     /// Stand in for the camera's helper in a simulator run.
     pub fn with_camera(mut self, program: Vec<String>) -> Self {
         self.camera.program = Some(program);
+        self
+    }
+
+    /// Stand in for the kernel's list of video devices in a simulator run.
+    pub fn with_video_devices(mut self, devices: PathBuf) -> Self {
+        self.camera.devices = Some(devices);
         self
     }
 
@@ -449,6 +456,7 @@ impl Page for Remote {
             .get_or_insert_with(|| cx.data_dir().join("settings.json"));
         self.config = Config::load(path).unwrap_or_default();
         self.history = recent::History::load(path);
+        self.camera.look();
         self.load_custom(cx);
         if self.config.current().is_some() {
             self.connect(cx);
@@ -473,6 +481,7 @@ impl Page for Remote {
             if self.typing_guard.is_some() {
                 self.guard(cx);
             }
+            self.camera.look();
             self.load_custom(cx);
             self.connect(cx);
         } else {
@@ -717,6 +726,8 @@ impl Page for Remote {
             }
             let cmd = self.pinnable(cmd);
             c.add(match key {
+                // The key stays and says why.
+                Camera if self.camera.absent => cmd.keys_only(),
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube
                 | Channels | Recent | Queue | Subtitles | Tracks | Jump | Camera => cmd.opens(),
                 Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later

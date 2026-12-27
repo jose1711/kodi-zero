@@ -197,6 +197,10 @@ serves the stream only while it is shown, only to the address of that Kodi
 and under a random path. It is not encrypted and nothing is saved. Two
 programs cannot use the camera at once, so close the Camera app first.
 
+CardputerZero Lite has no camera. The row is missing from menu 8 there and
+**Shift+C** only says so. Everything else works the same. USB cameras are not
+supported.
+
 After a gap in the network Kodi would show an ever older picture. The app
 watches for that and opens the stream again when it is over 4 seconds behind.
 

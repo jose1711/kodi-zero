@@ -181,6 +181,10 @@ class Camera:
             finish("error", "missing")
         try:
             self.device = Picamera2()
+        except Exception as error:
+            print(error, file=sys.stderr)
+            finish("error", "busy")
+        try:
             self.device.configure(
                 self.device.create_video_configuration(
                     main={"size": SIZE, "format": "YUV420"},
@@ -191,6 +195,11 @@ class Camera:
                     transform=Transform(hflip=1, vflip=1),
                 )
             )
+        except Exception as error:
+            # Another kind of camera, or too little memory.
+            print(error, file=sys.stderr)
+            finish("error", "setup")
+        try:
             self.device.start()
         except Exception as error:
             print(error, file=sys.stderr)

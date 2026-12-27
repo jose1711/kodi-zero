@@ -13,10 +13,12 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 const HELPER: &str = include_str!("camera.py");
+const DEVICES: &str = "/sys/class/video4linux";
 
 /// When to open the stream again. After a gap in the network Kodi fills its
 /// buffer first, and from then on it shows the past.
@@ -70,6 +72,10 @@ impl Run {
 pub struct Camera {
     /// Another helper, for a simulator run.
     pub program: Option<Vec<String>>,
+    /// Another list of video devices, for a simulator run.
+    pub devices: Option<PathBuf>,
+    /// CardputerZero Lite has no camera.
+    pub absent: bool,
     run: Option<Run>,
     /// What to do before it starts: start, or switch one of these.
     list: List,
@@ -83,7 +89,22 @@ fn secret() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The video codec is always listed, a sensor only when its driver found it.
+/// An empty or unreadable list says nothing, so the camera is offered then.
+fn absent(devices: &Path) -> bool {
+    let Ok(entries) = devices.read_dir() else {
+        return false;
+    };
+    let names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
+    let sensor = |n: &std::ffi::OsString| n.to_string_lossy().starts_with("v4l-subdev");
+    !names.is_empty() && !names.iter().any(sensor)
+}
+
 impl Camera {
+    pub(crate) fn look(&mut self) {
+        self.absent = absent(self.devices.as_deref().unwrap_or(Path::new(DEVICES)));
+    }
+
     fn switch(&mut self, row: usize) {
         let choice = match row {
             1 => &mut self.sound,
@@ -151,6 +172,11 @@ impl Camera {
 impl Remote {
     /// Asks first. The sound is off every time, the delay stays as chosen.
     pub(crate) fn camera(&mut self, cx: &mut Cx) {
+        self.camera.look();
+        if self.camera.absent {
+            cx.toast("This Zero has no camera");
+            return;
+        }
         if self.client.addresses().is_none() {
             cx.toast("Connect to Kodi first");
             return;
@@ -330,6 +356,7 @@ impl Remote {
                 let text = match rest {
                     "software" => "Needs the package python3-picamera2",
                     "missing" => "No camera found",
+                    "setup" => "This camera cannot be set up for video",
                     _ => "Camera is in use. Close the Camera app",
                 };
                 self.camera_ended(Tone::Warning, text, cx);
