@@ -8,6 +8,7 @@ pub use decode::decode_art;
 mod client;
 mod config;
 mod custom;
+mod discover;
 mod http;
 mod ir;
 mod jump;
@@ -161,6 +162,7 @@ pub struct Remote {
     camera: camera::Camera,
     history: recent::History,
     custom: custom::Custom,
+    discover: discover::Discover,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
 }
@@ -187,6 +189,7 @@ impl Remote {
             ..Self::default()
         }
         .with_video_devices(Default::default())
+        .with_discovery(0)
     }
 
     /// The simulator runs inside a test harness rather than the app executable.
@@ -435,7 +438,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Use a trusted network. Keys and text go over plain TCP.")
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Adding one lists every Kodi that announces itself on this network. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -461,7 +464,7 @@ impl Page for Remote {
         if self.config.current().is_some() {
             self.connect(cx);
         } else {
-            self.setup();
+            self.setup(cx);
         }
     }
 
@@ -474,6 +477,7 @@ impl Page for Remote {
         self.client.end_wake(cx);
         self.client.stop(cx);
         self.ir.stop(cx);
+        self.discover.stop(cx);
     }
 
     fn front(&mut self, front: bool, cx: &mut Cx) {
@@ -484,6 +488,9 @@ impl Page for Remote {
             self.camera.look();
             self.load_custom(cx);
             self.connect(cx);
+            if matches!(self.panel, Panel::Found) {
+                self.find_again(cx);
+            }
         } else {
             if let Some(t) = self.typing_guard {
                 cx.cancel(t);
@@ -497,11 +504,12 @@ impl Page for Remote {
             self.background.clear(cx);
             self.client.end_wake(cx);
             self.client.stop(cx);
+            self.discover.stop(cx);
         }
     }
 
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
-        if self.ir_ready(w, cx) || self.camera_ready(w, cx) {
+        if self.ir_ready(w, cx) || self.camera_ready(w, cx) || self.discover.ready(w, cx) {
             return;
         }
         if self.logo.ready(w, cx) {
@@ -555,7 +563,7 @@ impl Page for Remote {
     fn timer(&mut self, t: Timer, cx: &mut Cx) {
         if self.typing_guard == Some(t) {
             self.typing_guard = None;
-        } else {
+        } else if !self.discover.timer(t, cx) {
             self.client
                 .timer(t, &self.config, matches!(self.panel, Panel::Channels), cx);
             self.camera_check(cx);
@@ -579,7 +587,10 @@ impl Page for Remote {
     }
 
     fn can_back(&self) -> bool {
-        self.config.current().is_some() && (!matches!(self.panel, Panel::Remote) || self.editing())
+        // Without any Kodi the form goes back to the list of found ones.
+        matches!(self.panel, Panel::Edit(_))
+            || (self.config.current().is_some()
+                && (!matches!(self.panel, Panel::Remote) || self.editing()))
     }
 
     fn back(&mut self, cx: &mut Cx) -> bool {
@@ -650,10 +661,20 @@ impl Page for Remote {
                 .no_menu()
                 .hints([("Z", "cancel"), ("R X", "move"), ("F", "switch")])
         } else if matches!(self.panel, Panel::Edit(_)) {
-            if self.can_back() {
+            if self.config.current().is_some() {
                 Bars::top().hints([("Esc", "cancel"), ("Tab", "next"), ("Enter", "save")])
             } else {
-                Bars::top().hints([("Tab", "next"), ("Enter", "connect")])
+                Bars::top().hints([("Esc", "back"), ("Tab", "next"), ("Enter", "connect")])
+            }
+        } else if matches!(self.panel, Panel::Found) {
+            if self.can_back() {
+                Bars::top()
+                    .no_menu()
+                    .hints([("Z", "back"), ("R X", "move"), ("F", "select")])
+            } else {
+                Bars::top()
+                    .no_menu()
+                    .hints([("R X", "move"), ("F", "select")])
             }
         } else if self.editing() {
             Bars::top().hints([("Esc", "cancel"), ("Enter", "send")])
@@ -840,7 +861,7 @@ impl Page for Remote {
                 self.client.state.favourites.open();
                 self.client.load_favourites(cx);
             }
-            Settings => self.setup(),
+            Settings => self.setup(cx),
             Switch => {
                 if self.waiting_folder() && self.config.instances.len() > 1 {
                     self.client.cancel_folder(cx);

@@ -559,6 +559,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         Panel::Pick => return app.draw_pick(ui),
         Panel::Recent => return recent(app, ui),
         Panel::Log => return app.client.log.draw(state.online, ui),
+        Panel::Found => return app.discover.draw(cfg, ui),
         Panel::Edit(form) => return settings(form, cfg.instances.len(), ui),
         Panel::Switch(list) => {
             let rows: Vec<_> = cfg

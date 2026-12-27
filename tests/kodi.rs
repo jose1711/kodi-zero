@@ -216,6 +216,8 @@ fn first_run_and_invalid_host() {
     let path = std::env::temp_dir().join(format!("missing-{}.json", std::process::id()));
     let mut d = Driver::new(Remote::with_file(path));
     assert_eq!(d.title(), "Kodi setup");
+    // Nothing found: the only row is the manual entry.
+    d.keys("enter");
     screen(&mut d, "setup");
     d.keys("enter");
     assert_eq!(d.toast(), Some("Enter a host name or IP address"));
@@ -1162,7 +1164,7 @@ fn delete_inactive_then_active_then_last_with_confirmation() {
     last.closed_without_more_requests();
     assert_eq!(hosts.saved()["instances"], json!([]));
     assert_eq!(f.ui.title(), "Kodi setup");
-    f.ui.keys("enter");
+    f.ui.keys("enter\nenter");
     assert_eq!(f.ui.toast(), Some("Enter a host name or IP address"));
 }
 
@@ -1175,7 +1177,7 @@ fn rename_step_and_add_keep_socket_but_editing_active_port_reconnects() {
     f.ui.keys("6\nbackspace\nbackspace\ntype 42\nenter");
     assert_eq!(hosts.saved()["step"], 42);
     let addr = hosts.sockets[1].local_addr().unwrap();
-    f.ui.keys(&format!("5\ntype {}\nenter\nesc\nh", addr.ip()));
+    f.ui.keys(&format!("5\nenter\ntype {}\nenter\nesc\nh", addr.ip()));
     assert_eq!(hosts.saved()["instances"].as_array().unwrap().len(), 3);
     assert_eq!(hosts.saved()["instances"][2]["name"], "");
     p.answer("Input.Home", json!("OK"));
@@ -1320,3 +1322,6 @@ mod paging;
 
 #[path = "kodi/log.rs"]
 mod log;
+
+#[path = "kodi/discover.rs"]
+mod discover;

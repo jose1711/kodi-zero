@@ -1,5 +1,6 @@
 use crate::{
     config::{Config, Instance, DEFAULT_PORT, HTTP_PORT, LIMIT},
+    discover::Found,
     edit, Remote,
 };
 use gh0st_app::prelude::*;
@@ -25,6 +26,7 @@ pub enum Panel {
     Timer(List),
     Switch(List),
     Manage(List),
+    Found,
     Edit(Box<Editor>),
 }
 
@@ -43,6 +45,8 @@ pub struct Editor {
     pub fields: [TextField; 7],
     pub focus: usize,
     pub index: usize,
+    // The first form has no room for the name and HTTP port of a found Kodi.
+    found: Option<Instance>,
 }
 
 impl Editor {
@@ -72,7 +76,27 @@ impl Editor {
             fields,
             focus: 0,
             index,
+            found: None,
         }))
+    }
+
+    /// The form of a new Kodi, filled in if it was found on the network.
+    pub fn add(cfg: &Config, found: Option<Found>, http: u16) -> Panel {
+        let mut panel = Self::open(cfg, cfg.instances.len());
+        if let (Panel::Edit(form), Some(f)) = (&mut panel, found) {
+            let (host, port) = (f.ip.to_string(), f.port.to_string());
+            form.fields[0].set(&host);
+            form.fields[1].set(&port);
+            form.fields[3].set(&http.to_string());
+            if !cfg.instances.is_empty() {
+                form.fields[2].set(&f.name);
+            }
+            form.found = Instance::parse(&host, &port, &f.name).ok().map(|mut k| {
+                k.http_port = http;
+                k
+            });
+        }
+        panel
     }
 
     fn candidate(&self, cfg: &Config) -> Result<Config, (usize, &'static str)> {
@@ -81,6 +105,12 @@ impl Editor {
             let mut next = Config::parse(host.text(), port.text(), last.text())?;
             next.classic = cfg.classic;
             next.fanart = cfg.fanart;
+            let item = &mut next.instances[0];
+            // Another host typed over the found one is another Kodi.
+            if let Some(found) = self.found.as_ref().filter(|f| f.host == item.host) {
+                item.name.clone_from(&found.name);
+                item.http_port = found.http_port;
+            }
             return Ok(next);
         }
         let mut item = Instance::parse(host.text(), port.text(), last.text())?;
@@ -133,12 +163,12 @@ fn step_dialog(value: &str) -> Dialog {
 }
 
 impl Remote {
-    pub(crate) fn setup(&mut self) {
-        self.panel = if self.config.current().is_none() {
-            Editor::open(&self.config, 0)
+    pub(crate) fn setup(&mut self, cx: &mut Cx) {
+        if self.config.current().is_none() {
+            self.find(cx);
         } else {
-            Panel::Manage(list(&self.config, self.config.active))
-        };
+            self.panel = Panel::Manage(list(&self.config, self.config.active));
+        }
     }
 
     // Only commit a new target after the complete file has been saved. Even
@@ -221,9 +251,7 @@ impl Remote {
             return;
         };
         match id {
-            ADD if self.config.instances.len() < LIMIT => {
-                self.panel = Editor::open(&self.config, self.config.instances.len());
-            }
+            ADD if self.config.instances.len() < LIMIT => self.find(cx),
             STEP => cx.ask(STEP, step_dialog(&self.config.step.to_string())),
             DELETE => {
                 let item = &self.config.instances[list.selected()];
@@ -248,7 +276,7 @@ impl Remote {
                 let index = list.selected();
                 next.remove(index);
                 if self.save(next, index == self.config.active, cx) {
-                    self.setup();
+                    self.setup(cx);
                 }
             }
             STEP => match Config::parse_step(&value) {
@@ -266,6 +294,7 @@ impl Remote {
 
     pub(crate) fn settings_key(&mut self, key: Key, cx: &mut Cx) {
         match &mut self.panel {
+            Panel::Found => self.found_key(key, cx),
             Panel::Manage(rows) => {
                 if let Some(i) = crate::list_key(rows, key) {
                     cx.reset_interaction();
@@ -340,11 +369,14 @@ impl Remote {
                 list.select(3);
                 Panel::Power(list)
             }
-            Panel::Edit(form) => Panel::Manage(list(
-                &self.config,
-                form.index
-                    .min(self.config.instances.len().saturating_sub(1)),
-            )),
+            Panel::Edit(form) if form.index >= self.config.instances.len() => {
+                return self.find_again(cx);
+            }
+            Panel::Edit(form) => Panel::Manage(list(&self.config, form.index)),
+            Panel::Found => {
+                self.discover.stop(cx);
+                Panel::Manage(list(&self.config, self.config.active))
+            }
             Panel::Log => {
                 self.client.log.close(cx);
                 Panel::Remote

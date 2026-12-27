@@ -5,8 +5,22 @@ device.
 
 ## Connect
 
-Open Kodi Zero, type the Kodi host name or IP address and press Enter.
-Tab cycles through host, TCP port (9090) and seek step (10 seconds, range
+Open Kodi Zero and wait a second. Every Kodi that announces itself on this
+network appears in a list. Pick one with R/X and F, check the filled-in form
+and press Enter. If yours is missing, pick **Enter address**, type its host
+name or IP address and press Enter. Esc goes back to the list.
+
+The search goes on while the list is open, so a Kodi that starts later still
+appears. Kodi has to run and to announce itself: in Kodi see **Settings →
+Services → General → Announce services to other systems**. The search stays
+within the local network. It does not reach Kodi over a VPN, in another subnet
+or on Wi-Fi that isolates its clients. It uses multicast DNS and probes no
+addresses or ports.
+
+The app saves the IP address of a found Kodi. If the router gives it another
+one later, reserve the address in the router or change the host under **P**.
+
+In the form Tab cycles through host, TCP port (9090) and seek step (10 seconds, range
 1–600). Settings live in `~/.local/share/kodi-zero/settings.json`.
 Later launches connect directly to the last selected Kodi. Older settings load
 automatically. While offline, only Wake on LAN sends a command.
@@ -84,7 +98,7 @@ function does nothing.
 ## Multiple Kodi instances
 
 Press **P** to manage up to 12 connections. Use R/X to select
-one. F edits it, A or 5 adds one, S or 6 changes the shared seek step,
+one. F edits it, A or 5 [finds or adds](#connect) one, S or 6 changes the shared seek step,
 and 7 asks before deleting. Tab moves between host, TCP port,
 optional name, HTTP port, [web server login](#web-server-login) and optional
 wake MAC. Enter saves and Esc goes

@@ -16,6 +16,7 @@ A keyboard remote for Kodi 21 on the M5Stack CardputerZero.
 - TV over HDMI-CEC, or over infrared with codes learned from the TV remote
 - Wake on LAN, suspend, shutdown and reboot
 - Zero's own camera shown on the TV (not on CardputerZero Lite, which has none)
+- Finds Kodi on the local network by itself
 - Several Kodi instances and a viewer of the Kodi log
 - Your own commands in the menu, from a [JSON file](docs/manual.md#custom-commands)
 
@@ -28,7 +29,7 @@ Download the package from
 device and run this in its directory:
 
 ```sh
-sudo apt install ./kodi-zero_0.17.0_arm64.deb
+sudo apt install ./kodi-zero_0.18.0_arm64.deb
 ```
 
 In Kodi, turn on these in **Settings → Services → Control**:
@@ -38,7 +39,8 @@ In Kodi, turn on these in **Settings → Services → Control**:
   Kodi log. If it has a password, enter it in the app under **P**, after the
   HTTP port
 
-Then open Kodi Zero, type the host name or IP address of Kodi and press Enter.
+Then open Kodi Zero and pick your Kodi from the list. If it is not there, pick
+**Enter address** and type its host name or IP address.
 
 **Use a trusted network.** The remote uses unencrypted TCP, UDP and HTTP, and
 typed text may include passwords. A Kodi web server without a password is
@@ -85,7 +87,7 @@ KODI_SHOTS=1 cargo test
 ```
 
 Only `cargo fetch` needs the network. The script cross-builds the static musl
-binary and writes `dist/kodi-zero_0.17.0_arm64.deb`. With `KODI_SHOTS` set,
+binary and writes `dist/kodi-zero_0.18.0_arm64.deb`. With `KODI_SHOTS` set,
 the tests save 2× pictures of the 320×170 screen to `dist/shots/`.
 
 Kodi Zero is built with [Gh0st SDK](https://github.com/therezor/CardPuterZeroOS)

@@ -163,7 +163,7 @@ fn sdk_value_rows_and_choice_picker_keep_their_controls() {
 fn editor_and_kodi_text_arrows_still_move_the_caret() {
     let (mut f, hosts) = Hosts::start(&[""], 0);
     let mut p = f.connect();
-    f.ui.keys("p\na\ntype deo\nfn+z\nm\nfn+c\ntype .invalid")
+    f.ui.keys("p\na\nenter\ntype deo\nfn+z\nm\nfn+c\ntype .invalid")
         .keys("tab\nleft\nbackspace\n1\ntab\ntype ac\nleft\nb\nright\nd\nenter\nesc");
     let saved = hosts.saved();
     assert_eq!(saved["instances"][1]["host"], "demo.invalid");
