@@ -261,10 +261,7 @@ impl Remote {
         };
         let sent = match picker.what {
             // An add-on may take its time to find the stream.
-            What::Queue => {
-                self.history.settle();
-                self.client.launch(Call::OpenFile, request, cx)
-            }
+            What::Queue => self.launch_unlisted(Call::OpenFile, request, cx),
             What::Subtitles => self
                 .client
                 .command(Call::Press(KeyAction::Subtitle), request, cx),

@@ -287,6 +287,19 @@ fn switch_cancels_wake_and_never_uses_another_hosts_mac() {
 }
 
 #[test]
+fn a_mac_learned_while_editing_lands_in_its_own_field() {
+    let arp = format!("{} 0x1 0x2 02:00:00:00:00:33 * test", Ipv4Addr::LOCALHOST);
+    let (mut f, hosts) = Hosts::with_network(&[LIVING, STUDY], 0, 8080, 0, arp);
+    f.ui.keys("p\nenter");
+    let _p = f.connect();
+    screen(&mut f.ui, "edit-learned-mac");
+    f.ui.keys("tab\ntab\ntab\ntab\ntype jo\nenter");
+    let saved = hosts.saved()["instances"][0].clone();
+    assert_eq!(saved["http_user"], "jo");
+    assert_eq!(saved["mac"], "02:00:00:00:00:33");
+}
+
+#[test]
 fn fresh_session_rejects_an_old_power_confirmation() {
     let mut f = Fake::new();
     let mut p = f.connect();

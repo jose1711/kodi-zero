@@ -61,6 +61,8 @@ pub enum Error {
     Denied,
     IgnoredRange,
     BadRange,
+    /// Kodi's own words. Only for custom commands.
+    Refused(String),
 }
 
 impl From<io::Error> for Error {
@@ -80,9 +82,17 @@ impl Error {
             Self::Denied => "Log access denied",
             Self::IgnoredRange => "Kodi ignored the range request",
             Self::BadRange => "Invalid log range",
+            Self::Refused(_) => "Kodi rejected the command",
             Self::Invalid => "Invalid Kodi HTTP reply. Check the HTTP port",
         }
     }
+}
+
+/// What Kodi says about a custom command that it did not take.
+pub fn refusal(error: &Value) -> String {
+    let why = error["message"].as_str().unwrap_or("Command rejected");
+    let why: String = why.chars().take(80).collect();
+    format!("Kodi: {why}")
 }
 
 pub const TAIL: usize = 128 * 1024;
@@ -288,7 +298,13 @@ fn transfer(
     }
 }
 
-fn post(peer: &Peer, id: u64, mut req: Value, live: Weak<UnixStream>) -> Result<Value, Error> {
+fn post(
+    peer: &Peer,
+    id: u64,
+    mut req: Value,
+    explain: bool,
+    live: Weak<UnixStream>,
+) -> Result<Value, Error> {
     req["id"] = id.into();
     let deadline = Instant::now() + Duration::from_secs(90);
     let bytes = request(
@@ -306,6 +322,9 @@ fn post(peer: &Peer, id: u64, mut req: Value, live: Weak<UnixStream>) -> Result<
         return Err(Error::Invalid);
     }
     if value.get("error").is_some() {
+        if explain {
+            return Err(Error::Refused(refusal(&value["error"])));
+        }
         // Never propagate messages containing add-on URLs.
         return Ok(Value::Null);
     }
@@ -346,14 +365,20 @@ impl Jobs {
         self.active.iter().any(|j| j.call.launch())
     }
 
+    pub fn custom(&self) -> bool {
+        self.active.iter().any(|j| j.call.custom())
+    }
+
     pub fn start(&mut self, peer: Peer, call: Call, req: Value, cx: &mut Cx) -> io::Result<()> {
-        if self.active.iter().any(|j| j.call == call) {
+        // Two custom commands are two different things.
+        if call != Call::Custom && self.active.iter().any(|j| j.call == call) {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let fallback = matches!(call, Call::Launch | Call::OpenFile).then(|| req.clone());
+        let fallback =
+            (call.custom() || matches!(call, Call::Launch | Call::OpenFile)).then(|| req.clone());
         self.serial = self.serial.wrapping_add(1);
         let id = self.serial;
-        let worker = self.spawn(cx, move |live| post(&peer, id, req, live))?;
+        let worker = self.spawn(cx, move |live| post(&peer, id, req, call.custom(), live))?;
         self.active.push(Job {
             call,
             fallback,

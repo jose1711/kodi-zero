@@ -113,6 +113,16 @@ fn another_host_does_not_get_the_login() {
         login(&hosts),
         (json!("127.0.0.100"), json!("jo"), json!("y"))
     );
+    // A new name does not carry the old password along.
+    f.ui.keys("enter\nbackspace")
+        .keys(TABS)
+        .keys("type k\nenter");
+    assert_eq!(
+        login(&hosts),
+        (json!("127.0.0.10"), json!("jok"), json!(""))
+    );
+    assert_eq!(f.ui.toast(), Some("New host. Enter its HTTP login again"));
+    f.ui.keys("enter").keys(TABS).keys("tab\ntype y\nenter");
     // Any other change keeps it.
     f.ui.keys("enter\ntab\ntab\ntype B\nenter");
     assert_eq!(login(&hosts).2, "y");

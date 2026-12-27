@@ -70,7 +70,7 @@ impl History {
         items.truncate(LIMIT);
     }
 
-    /// A launch that is not remembered follows.
+    /// A launch that is not remembered was sent.
     pub fn settle(&mut self) {
         self.before = None;
     }
@@ -138,6 +138,16 @@ impl Remote {
             // The list still works for this run if the disk is full.
             let _ = self.history.save();
         }
+    }
+
+    /// Opens something that is not remembered. Settles only then: a launch
+    /// that is still under way may yet be refused and undone.
+    pub(crate) fn launch_unlisted(&mut self, call: Call, request: Value, cx: &mut Cx) -> bool {
+        let sent = self.client.launch(call, request, cx);
+        if sent {
+            self.history.settle();
+        }
+        sent
     }
 
     pub(crate) fn recent(&mut self, cx: &mut Cx) {

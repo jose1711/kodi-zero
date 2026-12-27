@@ -749,7 +749,8 @@ impl Page for Remote {
             return;
         };
         let mut next = self.config.clone();
-        next.pins.retain(|p| *p != name);
+        // A renamed row leaves a pin that no key could remove.
+        next.pins.retain(|p| *p != name && self.custom.knows(p));
         if on {
             next.pins.push(name);
         }

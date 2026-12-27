@@ -156,6 +156,8 @@ pub enum Call {
     Pick(crate::tracks::What),
     Queue,
     Custom,
+    /// Player.Open from the user's file.
+    CustomOpen,
 }
 
 pub const VIDEO_WINDOW: i64 = 12005;
@@ -286,7 +288,15 @@ impl Call {
     }
 
     pub fn launch(self) -> bool {
-        matches!(self, Self::Launch | Self::OpenFile | Self::Tune)
+        matches!(
+            self,
+            Self::Launch | Self::OpenFile | Self::Tune | Self::CustomOpen
+        )
+    }
+
+    /// From the user's file, so it may be anything and take any time.
+    pub fn custom(self) -> bool {
+        matches!(self, Self::Custom | Self::CustomOpen)
     }
 
     pub fn query(self) -> Value {
@@ -337,6 +347,7 @@ impl Call {
             | Self::Pick(_)
             | Self::Queue
             | Self::Custom
+            | Self::CustomOpen
             | Self::Press(_)
             | Self::Text => Value::Null,
         }

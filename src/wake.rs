@@ -1,4 +1,7 @@
-use crate::{settings::Panel, Remote};
+use crate::{
+    settings::{Panel, MAC},
+    Remote,
+};
 use gh0st_app::{Cx, Tone};
 use std::net::{Ipv4Addr, UdpSocket};
 
@@ -129,8 +132,8 @@ impl Remote {
         let Some(mac) = arp(&table, ip) else { return };
         k.mac = Some(mac);
         if let Panel::Edit(form) = &mut self.panel {
-            if form.index == index && form.fields[4].text().is_empty() {
-                form.fields[4].set(&mac.text());
+            if form.index == index && form.fields[MAC].text().is_empty() {
+                form.fields[MAC].set(&mac.text());
             }
         }
         if !self

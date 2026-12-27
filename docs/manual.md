@@ -72,10 +72,14 @@ also after the screen was off. It never writes to it. A row with a mistake is
 left out and a message names the first one. The limit is 50 rows, the same
 for every Kodi.
 
-For a method the app shows whether Kodi accepted it. A built-in function goes
-through EventServer, which needs the same settings as [TV and
-power](#tv-power-and-sleep-timer) and sends no answer, so a misspelt function
-does nothing. `Player.Open` of an add-on address goes over HTTP.
+For a method the app shows whether Kodi accepted it. Methods go over HTTP, so
+a slow one does not hold up the remote. Without Kodi's web server they go over
+TCP. There Kodi does nothing else until it is done, and the app waits up to 90
+seconds.
+
+A built-in function goes through EventServer, which needs the same settings as
+[TV and power](#tv-power-and-sleep-timer) and sends no answer, so a misspelt
+function does nothing.
 
 ## Multiple Kodi instances
 

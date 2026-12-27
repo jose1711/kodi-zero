@@ -146,6 +146,15 @@ impl Custom {
         self.rows.get(i as usize)
     }
 
+    /// Whether a pin still has its row. While the file has a mistake, a row
+    /// that is missing may come back.
+    pub fn knows(&self, pin: &str) -> bool {
+        self.problem.is_some()
+            || pin
+                .strip_prefix("Custom:")
+                .is_none_or(|name| self.rows.iter().any(|r| r.name == name))
+    }
+
     pub fn pin_name(&self, id: u32) -> Option<String> {
         Some(format!("Custom:{}", self.get(id)?.name))
     }
@@ -180,12 +189,11 @@ impl Remote {
             Run::Builtin(command) => self.client.builtin(command, cx),
             Run::Rpc(method, params) => {
                 let request = rpc(&method, params);
-                if method == "Player.Open" {
-                    // Not in the history, so a refusal must not undo it.
-                    self.history.settle();
-                    self.client.launch(Call::OpenFile, request, cx);
+                // Kodi does not care about the case either.
+                if method.eq_ignore_ascii_case("Player.Open") {
+                    self.launch_unlisted(Call::CustomOpen, request, cx);
                 } else {
-                    self.client.command(Call::Custom, request, cx);
+                    self.client.custom(request, cx);
                 }
             }
         }

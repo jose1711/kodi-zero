@@ -65,6 +65,10 @@ struct Session {
     cancelled: Option<std::sync::Weak<()>>,
 }
 
+/// Seconds without a word from Kodi during a custom command, as over HTTP.
+const SLOW: u8 = 90;
+const ACCEPTED: &str = "Kodi accepted the command";
+
 impl Session {
     fn send(&mut self, call: Call, mut v: Value) -> io::Result<()> {
         self.serial = self.serial.wrapping_add(1);
@@ -102,7 +106,9 @@ impl Session {
         self.expected_disconnect = self.expected_disconnect.saturating_sub(1);
         if self.waiting() {
             self.silent_ticks += 1;
-            if self.silent_ticks >= 10 {
+            // Kodi answers in order, so everything waits for a slow command.
+            let slow = self.pending.iter().any(|p| p.call.custom());
+            if self.silent_ticks >= if slow { SLOW } else { 10 } {
                 return Err(ErrorKind::TimedOut.into());
             }
             return Ok(());
@@ -193,10 +199,9 @@ impl Session {
                             cx.redraw();
                         } else if call == Call::Queue {
                             crate::tracks::added(false, cx);
-                        } else if call == Call::Custom {
-                            let why = v["error"]["message"].as_str().unwrap_or("Command rejected");
-                            let why: String = why.chars().take(80).collect();
-                            cx.toast_tone(Tone::Warning, &format!("Kodi: {why}"));
+                        } else if call.custom() {
+                            state.refused = call.launch();
+                            cx.toast_tone(Tone::Warning, &http::refusal(&v["error"]));
                         } else if matches!(call, Call::Press(_) | Call::Text) {
                             cx.toast_tone(Tone::Warning, "Kodi rejected the command");
                             cx.redraw();
@@ -357,8 +362,8 @@ impl Session {
                 cx.redraw();
             }
             Call::Queue => crate::tracks::added(true, cx),
-            Call::Custom => {
-                cx.toast("Kodi accepted the command");
+            Call::Custom | Call::CustomOpen => {
+                cx.toast(ACCEPTED);
                 schedule(refresh, cx);
             }
             Call::Favourites => {
@@ -651,12 +656,11 @@ impl Client {
     fn failed(&mut self, cx: &mut Cx) {
         if self.session.as_ref().is_some_and(|s| {
             s.expected_disconnect == 0
-                && s.pending.iter().any(|p| {
-                    matches!(
-                        p.call,
-                        Call::Press(_) | Call::Text | Call::Custom | Call::Check(..)
-                    )
-                })
+                && (self.http.custom()
+                    || s.pending.iter().any(|p| {
+                        p.call.custom()
+                            || matches!(p.call, Call::Press(_) | Call::Text | Call::Check(..))
+                    }))
         }) {
             cx.toast_tone(Tone::Warning, "Disconnected. Command unconfirmed");
         }
@@ -989,6 +993,21 @@ impl Client {
             return;
         }
         match (reply.result, reply.fallback) {
+            (Err(http::Error::NoConnection), Some(req)) if reply.call.custom() => {
+                self.command(reply.call, req, cx);
+            }
+            (Err(http::Error::Refused(why)), _) => {
+                self.state.refused = reply.call.launch();
+                cx.toast_tone(Tone::Warning, &why);
+            }
+            // It may have run, or still be running.
+            (Err(http::Error::Http), _) if reply.call.custom() => {
+                cx.toast_tone(Tone::Warning, "No answer from Kodi. Command unconfirmed");
+            }
+            (Ok(_), _) if reply.call.custom() => {
+                cx.toast(ACCEPTED);
+                schedule(&mut self.refresh, cx);
+            }
             (Err(http::Error::NoConnection), Some(req)) => {
                 self.command(Call::Launch, req, cx);
             }
@@ -1062,6 +1081,9 @@ impl Client {
             return false;
         }
         // Whatever Kodi has to look up first would block the TCP channel.
+        if call == Call::CustomOpen {
+            return self.post(call, request, cx);
+        }
         let item = &request["params"]["item"];
         if item["file"]
             .as_str()
@@ -1072,6 +1094,12 @@ impl Client {
         } else {
             self.command(call, request, cx)
         }
+    }
+
+    /// A command from the user's file. Nobody knows how long it takes, so it
+    /// stays off the TCP channel unless there is no web server.
+    pub fn custom(&mut self, request: Value, cx: &mut Cx) {
+        self.post(Call::Custom, request, cx);
     }
 
     pub fn submit(&mut self, cx: &mut Cx) {

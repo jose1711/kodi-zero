@@ -283,8 +283,7 @@ impl Remote {
             if run.quick { "quick/" } else { "" }
         );
         let request = rpc("Player.Open", json!({"item":{"file":url}}));
-        self.history.settle();
-        self.client.launch(Call::OpenFile, request, cx)
+        self.launch_unlisted(Call::OpenFile, request, cx)
     }
 
     /// Keeps the picture live. Runs with every read of the player.

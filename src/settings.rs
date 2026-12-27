@@ -106,10 +106,13 @@ impl Editor {
             if old.host != item.host && old.mac == item.mac {
                 item.mac = None;
             }
-            // Another host must not get a login that was typed for this one.
-            if old.host != item.host && (&old.user, &old.password) == (&item.user, &item.password) {
-                item.user.clear();
+            // Another host must not get a password that was typed for this one,
+            // not even under a new name.
+            if old.host != item.host && old.password == item.password {
                 item.password.clear();
+                if old.user == item.user {
+                    item.user.clear();
+                }
             }
             if old.host == item.host && old.http_port == item.http_port && old.port == item.port {
                 item.log_root = old.log_root;
@@ -287,12 +290,13 @@ impl Remote {
                     let first = self.config.instances.is_empty();
                     match form.candidate(&self.config) {
                         Ok(next) => {
-                            let login = |cfg: &Config| {
-                                cfg.instances.get(index).is_some_and(|k| k.auth().is_some())
-                            };
-                            let dropped = !login(&next)
-                                && login(&self.config)
-                                && next.instances[index].host != self.config.instances[index].host;
+                            let dropped = self.config.instances.get(index).is_some_and(|old| {
+                                let new = &next.instances[index];
+                                let lost = |old: &str, new: &str| !old.is_empty() && new.is_empty();
+                                old.host != new.host
+                                    && (lost(&old.password, &new.password)
+                                        || lost(&old.user, &new.user))
+                            });
                             if self.save(next, false, cx) {
                                 if dropped {
                                     cx.toast("New host. Enter its HTTP login again");

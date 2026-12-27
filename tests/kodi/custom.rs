@@ -1,4 +1,6 @@
 //! Rows of menu 8 from the user's own file.
+use super::extras::OPEN;
+use super::features::{respond, Web};
 use super::power::{action, quiet, udp};
 use super::*;
 
@@ -15,17 +17,30 @@ impl Drop for Files {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
         let _ = fs::remove_file(self.0.with_extension("commands.json"));
+        let _ = fs::remove_file(self.0.with_extension("recent.json"));
     }
 }
 
+/// Without a web server, so methods take the TCP channel.
 fn start(commands: &Value) -> (Fake, Peer, Files) {
+    start_with(commands, 1)
+}
+
+fn start_web(commands: &Value) -> (Fake, Peer, Files, Web) {
+    let web = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    web.set_nonblocking(true).unwrap();
+    let (f, p, files) = start_with(commands, web.local_addr().unwrap().port());
+    (f, p, files, Web(web))
+}
+
+fn start_with(commands: &Value, http: u16) -> (Fake, Peer, Files) {
     let mut f = Fake::new();
     // The app without the file has connected already.
     f.accept();
     let addr = f.listener.local_addr().unwrap();
     let name = format!("custom-{}-{}.json", std::process::id(), addr.port());
     let files = Files(std::env::temp_dir().join(name));
-    let settings = json!({"host":addr.ip().to_string(),"port":addr.port(),"http_port":1});
+    let settings = json!({"host":addr.ip().to_string(),"port":addr.port(),"http_port":http});
     fs::write(&files.0, settings.to_string()).unwrap();
     files.write(&commands.to_string());
     f.ui = Driver::new(Remote::with_file(files.0.clone()));
@@ -48,6 +63,7 @@ fn a_method_runs_from_the_end_of_the_menu_and_an_error_is_shown() {
     screen(&mut f.ui, "menu-custom");
     f.ui.keys("enter");
     assert!(!f.ui.menu_open());
+    f.ui.pump(60);
     assert_eq!(p.answer("VideoLibrary.Scan", json!("OK")), json!({}));
     f.ui.pump(20);
     assert_eq!(f.ui.toast(), Some("Kodi accepted the command"));
@@ -55,9 +71,9 @@ fn a_method_runs_from_the_end_of_the_menu_and_an_error_is_shown() {
     f.ui.keys(LAST).keys("up\nenter");
     assert!(f.ui.menu_open());
     p.no_command();
-    f.ui.keys("enter");
+    f.ui.keys("enter").pump(60);
     p.answer("VideoLibrary.Clean", json!("OK"));
-    f.ui.pump(20).keys(LAST).keys("up\nup\nenter");
+    f.ui.pump(20).keys(LAST).keys("up\nup\nenter").pump(60);
     let v = p.recv("Addons.ExecuteAddon");
     assert_eq!(
         v["params"],
@@ -96,7 +112,7 @@ fn a_changed_file_is_read_on_return_and_pins_follow_the_name() {
     files.write(&json!([row("Two", "A.Second"), row("New", "A.New")]).to_string());
     f.ui.pause().resume();
     let mut p = f.connect();
-    f.ui.keys("down 8").wait(900).keys("up 8\nenter");
+    f.ui.keys("down 8").wait(900).keys("up 8\nenter").pump(60);
     p.answer("A.Second", json!("OK"));
     // A broken file is named once, not after every sleep of the display.
     f.ui.pump(20);
@@ -117,6 +133,107 @@ fn a_menu_left_open_over_a_change_runs_what_it_shows() {
     screen(&mut f.ui, "menu-custom-changed");
     // Same place, new row: the old command is gone.
     assert!(f.ui.menu_open());
-    f.ui.keys("enter");
+    f.ui.keys("enter").pump(60);
     p.answer("A.New", json!("OK"));
+}
+
+#[test]
+fn a_slow_method_leaves_the_remote_free_and_reports_its_end() {
+    let (mut f, mut p, _files, web) = start_web(&json!([
+        {"name":"Slow","method":"Addons.ExecuteAddon"},
+        {"name":"Quick","method":"VideoLibrary.Scan"},
+    ]));
+    f.ui.keys(LAST).keys("up\nenter");
+    let (slow, stream) = web.post("Addons.ExecuteAddon");
+    p.keep_alive(&mut f.ui, 15);
+    f.ui.keys("h");
+    p.answer("Input.Home", json!("OK"));
+    // Another one need not wait for it either.
+    f.ui.keys(LAST).keys("enter");
+    web.answer("VideoLibrary.Scan", json!("OK"));
+    f.ui.pump(30);
+    assert_eq!(f.ui.toast(), Some("Kodi accepted the command"));
+    let error = json!({"id":slow["id"],"error":{"code":-32602,"message":"Invalid params."}});
+    respond(stream, error.to_string().as_bytes());
+    f.ui.pump(30);
+    assert_eq!(f.ui.toast(), Some("Kodi: Invalid params."));
+    // Cut off after it was sent: never sent again over TCP.
+    f.ui.keys(LAST).keys("enter");
+    drop(web.post("VideoLibrary.Scan"));
+    f.ui.pump(30);
+    let unsure = "No answer from Kodi. Command unconfirmed";
+    assert_eq!(f.ui.toast(), Some(unsure));
+    p.no_command();
+}
+
+#[test]
+fn a_slow_method_over_tcp_is_waited_for() {
+    let (mut f, mut p, _files) = start(&json!([{"name":"Slow","method":"A.Slow"}]));
+    f.ui.keys(LAST).keys("enter").pump(60);
+    let v = p.recv("A.Slow");
+    for _ in 0..60 {
+        f.ui.wait(1000);
+    }
+    assert_eq!(f.ui.status().as_deref(), Some("Online"));
+    p.write(json!({"id":v["id"],"result":"OK"}).to_string().as_bytes());
+    f.ui.pump(20);
+    assert_eq!(f.ui.toast(), Some("Kodi accepted the command"));
+    // Not for ever.
+    f.ui.wait(200).keys(LAST).keys("enter").pump(60);
+    for _ in 0..95 {
+        f.ui.wait(1000);
+    }
+    assert_ne!(f.ui.status().as_deref(), Some("Online"));
+}
+
+#[test]
+fn a_custom_open_is_confirmed_and_leaves_the_history_alone() {
+    let open = json!({"item":{"file":"/films/one.mkv"}});
+    // Kodi takes the name in any case.
+    let (mut f, mut p, files, web) = start_web(&json!([
+        {"name":"Film","method":"player.open","params":open},
+    ]));
+    f.ui.keys(LAST).keys("enter");
+    assert_eq!(web.answer("player.open", json!("OK")), open);
+    f.ui.pump(30);
+    assert_eq!(f.ui.toast(), Some("Kodi accepted the command"));
+    let recent = || fs::read_to_string(files.0.with_extension("recent.json")).unwrap();
+    f.ui.keys("0");
+    p.answer(
+        "Favourites.GetFavourites",
+        json!({"favourites":[{"title":"Clip","type":"media","path":"plugin://demo/clip"}]}),
+    );
+    f.ui.pump(20).keys("f");
+    let (first, stream) = web.post(OPEN);
+    assert!(recent().contains("plugin://demo/clip"));
+    // Turned down, because the first one is still being opened.
+    f.ui.keys(LAST).keys("enter");
+    assert_eq!(f.ui.toast(), Some("Already opening an item"));
+    let error = json!({"id":first["id"],"error":{"code":-32100,"message":"Failed"}});
+    respond(stream, error.to_string().as_bytes());
+    f.ui.pump(30);
+    assert!(!recent().contains("plugin://demo/clip"));
+}
+
+#[test]
+fn a_pin_without_a_row_goes_with_the_next_change() {
+    let row = |name: &str| json!({"name":name,"method":"A.B"});
+    let (mut f, _p, files) = start(&json!([row("Old"), row("Last")]));
+    let pins = || {
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&files.0).unwrap()).unwrap();
+        saved["pins"].clone()
+    };
+    f.ui.keys(LAST).keys("up\n6\nesc");
+    assert_eq!(pins(), json!(["Custom:Old"]));
+    // The row may only be misspelt just now.
+    files.write(&json!([{"name":"Old"}, row("Last")]).to_string());
+    f.ui.pause().resume();
+    let _p = f.connect();
+    f.ui.keys(LAST).keys("6\nesc");
+    assert_eq!(pins(), json!(["Custom:Old", "Custom:Last"]));
+    files.write(&json!([row("New"), row("Last")]).to_string());
+    f.ui.pause().resume();
+    let _p = f.connect();
+    f.ui.keys(LAST).keys("up\n6\nesc");
+    assert_eq!(pins(), json!(["Custom:Last", "Custom:New"]));
 }

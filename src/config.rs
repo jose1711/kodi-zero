@@ -7,6 +7,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 
+/// More than menu 8 has rows, with all the custom commands.
+const PINS: usize = 200;
 pub const LIMIT: usize = 12;
 pub const HTTP_PORT: u16 = 8080;
 pub const DEFAULT_PORT: u16 = 9090;
@@ -177,7 +179,7 @@ impl Config {
                 .into_iter()
                 .flatten()
                 .filter_map(|p| p.as_str().filter(|p| p.len() <= 200))
-                .take(64)
+                .take(PINS)
                 .map(Into::into)
                 .collect(),
             ..Self::default()
@@ -321,6 +323,10 @@ mod tests {
             fanart: false,
             pins: vec![],
         };
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), cfg);
+        // Every row of menu 8 may be pinned, also 50 custom ones.
+        cfg.pins = (0..120).map(|i| format!("Custom:{i}")).collect();
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), cfg);
         cfg.instances.push(k);
