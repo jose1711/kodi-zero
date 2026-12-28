@@ -20,6 +20,7 @@ pub enum Panel {
     Details,
     Screen,
     Explorer,
+    Intercom,
     Log,
     Learn,
     Camera,
@@ -359,6 +360,7 @@ impl Remote {
             | Panel::Details
             | Panel::Screen
             | Panel::Explorer
+            | Panel::Intercom
             | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
@@ -398,6 +400,10 @@ impl Remote {
             }
             Panel::Camera => {
                 self.camera_off(cx);
+                Panel::Remote
+            }
+            Panel::Intercom => {
+                self.intercom_off(cx);
                 Panel::Remote
             }
             Panel::Explorer => {

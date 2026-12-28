@@ -11,7 +11,9 @@ mod client;
 mod config;
 mod custom;
 mod discover;
+mod helper;
 mod http;
+mod intercom;
 mod ir;
 mod jump;
 mod log;
@@ -88,6 +90,7 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Camera, "Shift+c", "Camera to TV"),
     (TvScreen, "Shift+s", "TV screen here"),
     (Explorer, "Shift+r", "RPC explorer"),
+    (Intercom, "Shift+t", "Speak on the TV"),
     (TvLouder, "Shift+b", "TV volume up"),
     (TvQuieter, "Shift+v", "TV volume down"),
     (TvMute, "Shift+m", "TV mute (IR)"),
@@ -149,7 +152,7 @@ const LAYERS: [(Layer, [(u32, &str); 4]); 5] = [
     (
         Layer::Sym,
         [
-            (Info as u32, "Info"),
+            (Intercom as u32, "Speak"),
             (TvScreen as u32, "Screen"),
             (Explorer as u32, "RPC"),
             (Camera as u32, "Camera"),
@@ -224,6 +227,7 @@ pub struct Remote {
     camera: camera::Camera,
     screen: screen::Screen,
     explorer: explorer::Explorer,
+    intercom: intercom::Intercom,
     history: recent::History,
     custom: custom::Custom,
     /// The sleep timer was opened from TV and power and goes back there.
@@ -277,6 +281,12 @@ impl Remote {
     /// Stand in for the camera's helper in a simulator run.
     pub fn with_camera(mut self, program: Vec<String>) -> Self {
         self.camera.program = Some(program);
+        self
+    }
+
+    /// Stand in for the program that owns the microphone.
+    pub fn with_intercom(mut self, program: Vec<String>) -> Self {
+        self.intercom.program = Some(program);
         self
     }
 
@@ -492,6 +502,8 @@ impl Page for Remote {
             "TV screen"
         } else if matches!(self.panel, Panel::Explorer) {
             "RPC explorer"
+        } else if matches!(self.panel, Panel::Intercom) {
+            "Intercom"
         } else if matches!(self.panel, Panel::Camera) {
             "Camera to TV"
         } else if matches!(self.panel, Panel::Recent) {
@@ -518,19 +530,21 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. Shift, Fn, Ctrl, Alt and Sym put other actions on 4 to 7, as the bottom line shows. Tap Shift, Fn, Ctrl or Sym first, or hold it. Alt has to be held. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. I shows the cast, plot or lyrics of what plays here, and once more Kodi's info on the TV. Shift+S shows Kodi's screen here. The usual keys control it, 1 to 9 enlarge a part and 0 shows all. Shift+R lists the JSON-RPC methods of Kodi and runs them. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Adding one lists every Kodi that announces itself on this network. Use a trusted network. Keys and text go over plain TCP.")
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. Shift, Fn, Ctrl, Alt and Sym put other actions on 4 to 7, as the bottom line shows. Tap Shift, Fn, Ctrl or Sym first, or hold it. Alt has to be held. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. I shows the cast, plot or lyrics of what plays here, and once more Kodi's info on the TV. Shift+S shows Kodi's screen here. The usual keys control it, 1 to 9 enlarge a part and 0 shows all. Shift+T is an intercom: hold F, speak, and the TV plays it and then goes back to what it played. Shift+R lists the JSON-RPC methods of Kodi and runs them. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Adding one lists every Kodi that announces itself on this network. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
-        Some(if self.camera_live() == Some(true) {
-            ("On air", Tone::Critical)
-        } else if self.client.state.online {
-            ("Online", Tone::Ok)
-        } else if self.client.connecting() {
-            ("Linking", Tone::Info)
-        } else {
-            ("Offline", Tone::Warning)
-        })
+        Some(
+            if self.camera_live() == Some(true) || self.intercom.speaking() {
+                ("On air", Tone::Critical)
+            } else if self.client.state.online {
+                ("Online", Tone::Ok)
+            } else if self.client.connecting() {
+                ("Linking", Tone::Info)
+            } else {
+                ("Offline", Tone::Warning)
+            },
+        )
     }
 
     fn start(&mut self, cx: &mut Cx) {
@@ -550,6 +564,7 @@ impl Page for Remote {
 
     fn stop(&mut self, cx: &mut Cx) {
         self.camera_off(cx);
+        self.intercom_off(cx);
         self.art.clear(cx);
         self.logo.clear(cx);
         self.poster.clear(cx);
@@ -577,7 +592,7 @@ impl Page for Remote {
             if let Some(t) = self.typing_guard {
                 cx.cancel(t);
             }
-            if matches!(self.panel, Panel::Learn | Panel::Camera) {
+            if matches!(self.panel, Panel::Learn | Panel::Camera | Panel::Intercom) {
                 self.close_panel(cx);
             }
             self.art.clear(cx);
@@ -595,6 +610,7 @@ impl Page for Remote {
     fn ready(&mut self, w: Watch, cx: &mut Cx) {
         if self.ir_ready(w, cx)
             || self.camera_ready(w, cx)
+            || self.intercom_ready(w, cx)
             || self.discover.ready(w, cx)
             || self.screen_ready(w, cx)
             || self.explorer_ready(w, cx)
@@ -620,6 +636,7 @@ impl Page for Remote {
         if std::mem::take(&mut self.client.state.refused) {
             self.history.undo();
             self.camera_refused(cx);
+            self.intercom_refused();
         }
         if !online && self.client.state.online {
             self.learn_mac(cx);
@@ -655,6 +672,7 @@ impl Page for Remote {
             }
         }
         self.follow_details(cx);
+        self.intercom_check(cx);
         self.update_art(cx);
     }
 
@@ -665,6 +683,7 @@ impl Page for Remote {
             self.client
                 .timer(t, &self.config, matches!(self.panel, Panel::Channels), cx);
             self.camera_check(cx);
+            self.intercom_check(cx);
             self.update_art(cx);
             self.art.timer(t, cx);
             self.logo.timer(t, cx);
@@ -684,6 +703,20 @@ impl Page for Remote {
         self.listing() || matches!(self.panel, Panel::Screen)
     }
 
+    fn raw_keys(&self) -> bool {
+        matches!(self.panel, Panel::Intercom)
+    }
+
+    fn raw(&mut self, key: &gh0st_app::RawKey, cx: &mut Cx) {
+        self.intercom_key(key, cx);
+        self.update_art(cx);
+    }
+
+    /// Help came over the page, so the end of the key will not come.
+    fn covered(&mut self, cx: &mut Cx) {
+        self.intercom_back(cx);
+    }
+
     fn can_back(&self) -> bool {
         // Without any Kodi the form goes back to the list of found ones.
         matches!(self.panel, Panel::Edit(_))
@@ -701,7 +734,7 @@ impl Page for Remote {
             cx.reset_interaction();
         } else if matches!(self.panel, Panel::Addons) {
             self.browser_back(cx);
-        } else if !self.details_back() && !self.explorer_back(cx) {
+        } else if !self.details_back() && !self.explorer_back(cx) && !self.intercom_back(cx) {
             self.close_panel(cx);
         }
         self.update_art(cx);
@@ -737,10 +770,13 @@ impl Page for Remote {
             return self.details_bars();
         }
         if matches!(self.panel, Panel::Screen) {
-            return Bars::none().no_menu();
+            return self.screen_bars();
         }
         if matches!(self.panel, Panel::Explorer) && !self.explorer.listing() {
             return self.explorer_bars();
+        }
+        if matches!(self.panel, Panel::Intercom) {
+            return self.intercom_bars();
         }
         if matches!(self.panel, Panel::Learn) {
             return Bars::top().no_menu().hints([("Z", "cancel")]);
@@ -882,7 +918,7 @@ impl Page for Remote {
                 Camera if self.camera.absent => cmd.keys_only(),
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube
                 | Channels | Recent | Queue | Subtitles | Tracks | Jump | Camera | TvScreen
-                | Explorer | SleepTimer => cmd.opens(),
+                | Explorer | Intercom | SleepTimer => cmd.opens(),
                 Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later
                 | TvLouder | TvQuieter | TvMute | TvPower | TvInput | Previous | TvOff
                 | Weather | Library | CodecInfo | DebugInfo => cmd,
@@ -995,6 +1031,7 @@ impl Page for Remote {
             Camera => self.camera(cx),
             TvScreen => self.screen(cx),
             Explorer => self.explorer(cx),
+            Intercom => self.intercom(cx),
             Layout => {
                 let mut next = self.config.clone();
                 next.classic = !next.classic;

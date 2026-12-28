@@ -1361,6 +1361,9 @@ mod tv_screen;
 #[path = "kodi/explorer.rs"]
 mod explorer;
 
+#[path = "kodi/intercom.rs"]
+mod intercom;
+
 #[path = "kodi/layout.rs"]
 mod layout;
 

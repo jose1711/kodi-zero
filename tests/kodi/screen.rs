@@ -79,6 +79,9 @@ fn the_screen_is_shown_controlled_and_enlarged() {
         f.ui.save(std::path::Path::new("dist/shots/screen.png"))
             .unwrap();
     }
+    // The keys stand over the picture until 0 hides them.
+    f.ui.keys("0");
+    assert!(whole(&mut f.ui) != first);
     f.ui.keys("0");
     assert!(whole(&mut f.ui) == first);
 

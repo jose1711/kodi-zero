@@ -55,6 +55,8 @@ pub struct Screen {
     again: bool,
     // One of nine parts, from the top left. None is the whole screen.
     part: Option<usize>,
+    // The line with the keys is hidden, for what lies under it.
+    bare: bool,
 }
 
 /// Averages what falls into a pixel, so that thin letters stay readable.
@@ -194,8 +196,11 @@ impl Screen {
         };
     }
 
+    /// 0 on the whole screen hides the keys or shows them again.
     fn part(&mut self, digit: char) {
-        self.part = (digit as usize).checked_sub('1' as usize);
+        let part = (digit as usize).checked_sub('1' as usize);
+        self.bare ^= part.is_none() && self.part.is_none();
+        self.part = part;
     }
 
     /// Where a part starts in the full picture.
@@ -290,6 +295,25 @@ impl Remote {
         }
     }
 
+    /// The keys stay in sight over the picture, which fills the screen.
+    pub(crate) fn screen_bars(&self) -> Bars {
+        let screen = &self.screen;
+        if screen.bare && screen.picture.is_some() && self.client.state.online {
+            return Bars::none().no_menu();
+        }
+        let bars = Bars::actions().over().no_menu();
+        if screen.picture.is_none() {
+            return bars.hints([("Esc", "back"), ("Tab", "again")]);
+        }
+        let zero = if screen.part.is_some() { "all" } else { "off" };
+        bars.hints([
+            ("Esc", "back"),
+            ("R X", "Kodi"),
+            ("1-9", "zoom"),
+            ("0", zero),
+        ])
+    }
+
     pub(crate) fn draw_screen(&self, ui: &mut Ui) {
         let t = *ui.theme();
         let screen = &self.screen;
@@ -310,13 +334,6 @@ impl Remote {
                     .unwrap_or("The usual keys control Kodi. Each one brings a new picture."),
                 3,
             );
-            ui.keys(&[
-                KeyHint::new("Tab", "again"),
-                KeyHint::new("1", "-"),
-                KeyHint::new("9", "zoom"),
-                KeyHint::new("0", "whole"),
-            ]);
-            ui.keys(&[KeyHint::new("Esc", "back")]);
             return;
         };
         let area = ui.area();

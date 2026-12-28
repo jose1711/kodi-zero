@@ -204,7 +204,7 @@ fn a_tapped_fn_and_the_drivers_function_keys_work() {
 
 #[test]
 fn sym_brings_the_functions_of_zeros_own_screen() {
-    for (n, said) in [(0, None), (2, Some("RPC explorer"))] {
+    for (n, title) in [(1, "TV screen"), (2, "RPC explorer"), (3, "Camera to TV")] {
         let mut f = Fake::new();
         let mut p = f.connect();
         f.ui.listen().shell_hello(&["5", "keys"]);
@@ -216,14 +216,7 @@ fn sym_brings_the_functions_of_zeros_own_screen() {
         f.ui.shell_key(SYMBOLS[n], 1)
             .shell_key(SYM, 0)
             .shell_key(SYMBOLS[n], 0);
-        match said {
-            Some(title) => assert_eq!(f.ui.title(), title),
-            // Without a player it is Kodi's own info.
-            None => {
-                assert!(bar(&mut f.ui) == plain);
-                assert_eq!(p.recv("Input.Info")["params"], json!({}));
-            }
-        }
+        assert_eq!(f.ui.title(), title);
         p.quiet();
     }
     let mut f = Fake::new();

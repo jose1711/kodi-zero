@@ -112,6 +112,7 @@ pub enum KeyAction {
     SleepTimer,
     TvScreen,
     Explorer,
+    Intercom,
 }
 
 impl KeyAction {
@@ -291,9 +292,8 @@ pub fn route(
         DebugInfo | TvOff | SleepTimer | Layout | Power | TvOn | Wake | Text | Settings
         | Switch | Browse | Channels | Addons | Youtube | TvLouder | TvQuieter | LearnLouder
         | LearnQuieter | TvMute | TvPower | TvInput | LearnMute | LearnPower | LearnInput
-        | Recent | Previous | Jump | Subtitles | Tracks | Queue | Camera | TvScreen | Explorer => {
-            return None
-        }
+        | Recent | Previous | Jump | Subtitles | Tracks | Queue | Camera | TvScreen | Explorer
+        | Intercom => return None,
     };
     Some(rpc(input, json!({})))
 }

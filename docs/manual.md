@@ -75,7 +75,7 @@ another set. **8** is always the menu.
 | **Fn**, what plays | Subtitles | Audio track | Go to time | Play queue |
 | **Ctrl**, tools | Debug mode | Codec info | Kodi log | Update the video library |
 | **Alt**, the TV | TV on | TV standby | Sleep timer | TV and power |
-| **Sym**, on Zero | [Details of what plays](#details-of-what-plays) | [TV screen](#tv-screen-on-zero) | [RPC explorer](#rpc-explorer) | [Camera to TV](#camera-to-tv) |
+| **Sym**, on Zero | [Speak on the TV](#intercom) | [TV screen](#tv-screen-on-zero) | [RPC explorer](#rpc-explorer) | [Camera to TV](#camera-to-tv) |
 
 Tap Shift, Fn, Ctrl or Sym and then the digit, or hold them together. The
 keyboard keeps those four for the next key. Alt has to be held. The sets are there
@@ -461,7 +461,7 @@ example to control Kodi from another room.
 | R X D G, F, Z, C, H, I, O | Control Kodi as on the remote. A new picture follows |
 | Space, S, J, L, V, B, M, N | Playback, volume and subtitles, as on the remote |
 | 1 to 9 | Look closer at one of nine parts, 1 is the top left |
-| 0 | The whole screen |
+| 0 | The whole screen. Pressed there, it hides the line with the keys or shows it again |
 | Tab | Take a new picture |
 | Esc | Leave |
 
@@ -474,6 +474,25 @@ Kodi has to allow control over HTTP and by EventServer, as for the
 in its folder for temporary files and overwrites it each time. While the
 screensaver dims the TV, the picture is dark too. Some devices leave a playing
 video out of the picture, so only the menus over it are visible.
+
+## Intercom
+
+Press **Shift+T**, or **Sym** and **4**, to say something through the
+speakers of the TV. Hold **F** (or Space or Enter), wait for *Speak now*, speak
+and let go. The bar shows how loud you are. A message has up to 30 seconds.
+**Z** or Esc drops it while you still hold the key.
+
+Kodi cannot play a message over a film, so the message interrupts what plays.
+Afterwards Kodi goes back: to the TV channel, or to the film or song about two
+seconds before the place where it stopped. A paused film is paused again.
+**Z** ends a message early. If somebody chooses something else meanwhile, that
+stays. Stay on this page until the message ends: leaving ends it and sends
+Kodi back at once.
+
+The microphone runs only while you hold the key and nothing is saved. Zero
+offers the message to this one Kodi under an address that nobody can guess,
+without encryption, and Kodi has to be able to reach Zero on the network. It
+needs the package `python3-av`.
 
 ## RPC explorer
 

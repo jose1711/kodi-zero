@@ -1,6 +1,7 @@
 //! Zero's own camera on the TV. A helper owns the camera and serves the
 //! stream to the one Kodi that is connected.
 use crate::{
+    helper::{secret, Helper},
     protocol::{rpc, Call, KeyAction},
     settings::Panel,
     state::Playback,
@@ -8,13 +9,9 @@ use crate::{
 };
 use gh0st_app::prelude::*;
 use serde_json::json;
-use std::fs::File;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr};
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 const HELPER: &str = include_str!("camera.py");
@@ -42,13 +39,8 @@ enum Phase {
 }
 
 struct Run {
-    // The helper lives as long as this is open.
-    _input: ChildStdin,
-    output: UnixStream,
-    watch: Watch,
-    text: Vec<u8>,
+    helper: Helper,
     zero: Ipv4Addr,
-    // Hard to guess, so no other program on Kodi's machine finds it either.
     secret: String,
     phase: Phase,
     sound: bool,
@@ -81,12 +73,6 @@ pub struct Camera {
     list: List,
     sound: bool,
     quick: bool,
-}
-
-fn secret() -> io::Result<String> {
-    let mut bytes = [0; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The video codec is always listed, a sensor only when its driver found it.
@@ -126,35 +112,9 @@ impl Camera {
 
     fn start(&self, zero: Ipv4Addr, kodi: Ipv4Addr, cx: &mut Cx) -> io::Result<Run> {
         let secret = secret()?;
-        let (output, theirs) = UnixStream::pair()?;
-        output.set_nonblocking(true)?;
-        let mut process = match &self.program {
-            Some(argv) => {
-                let mut p = Process::new(&argv[0]);
-                p.args(&argv[1..]);
-                p
-            }
-            None => {
-                let mut p = Process::new("python3");
-                p.args(["-I", "-c", HELPER]);
-                p
-            }
-        };
-        let mut child = process
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(OwnedFd::from(theirs)))
-            .stderr(Stdio::null())
-            .spawn()?;
-        // The SDK reaps it.
-        cx.adopt(child.id() as i32);
-        let mut input = child.stdin.take().ok_or(ErrorKind::BrokenPipe)?;
         let setup = json!({"listen":zero.to_string(),"kodi":kodi.to_string(),"path":secret,"sound":self.sound});
-        writeln!(input, "{setup}")?;
         Ok(Run {
-            _input: input,
-            watch: cx.watch(output.as_raw_fd()),
-            output,
-            text: vec![],
+            helper: Helper::start(HELPER, self.program.as_deref(), &setup, cx)?,
             zero,
             secret,
             phase: Phase::Starting,
@@ -214,7 +174,7 @@ impl Remote {
         let Some(run) = self.camera.run.take() else {
             return;
         };
-        cx.unwatch(run.watch);
+        cx.unwatch(run.helper.watch);
         cx.keep_awake(false);
         let player = self.client.state.player.as_ref();
         if self.client.state.online && player.is_some_and(|p| run.shown_by(p)) {
@@ -239,29 +199,15 @@ impl Remote {
     }
 
     pub(crate) fn camera_ready(&mut self, w: Watch, cx: &mut Cx) -> bool {
-        let Some(run) = self.camera.run.as_mut().filter(|r| r.watch == w) else {
+        let Some(run) = self.camera.run.as_mut().filter(|r| r.helper.watch == w) else {
             return false;
         };
         cx.redraw();
-        let mut buf = [0; 512];
-        let open = match run.output.read(&mut buf) {
-            Ok(n) => {
-                run.text.extend(&buf[..n]);
-                n > 0
-            }
-            Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
-        };
-        while let Some(run) = &mut self.camera.run {
-            let Some(end) = run.text.iter().position(|&b| b == b'\n') else {
-                break;
-            };
-            let line: Vec<u8> = run.text.drain(..=end).collect();
-            let line = String::from_utf8_lossy(&line);
-            self.camera_says(line.trim(), cx);
+        let (lines, open) = run.helper.read();
+        for line in lines {
+            self.camera_says(&line, cx);
         }
-        // More than any of its words means that something else answers.
-        let lost = |r: &Run| !open || r.text.len() > 200;
-        if self.camera.run.as_ref().is_some_and(lost) {
+        if !open && self.camera.run.is_some() {
             self.camera_ended(Tone::Warning, "The camera stopped unexpectedly", cx);
         }
         true
