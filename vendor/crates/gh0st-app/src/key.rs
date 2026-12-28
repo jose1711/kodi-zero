@@ -21,6 +21,14 @@ pub(crate) fn chip_key(code: u16) -> Option<u8> {
     }
 }
 
+/// The number key 4 to 8 that the driver sends as a symbol under Sym.
+pub(crate) fn sym_digit(code: u16) -> Option<u8> {
+    [40, 41, 43, 51, 52]
+        .iter()
+        .position(|&c| c == code)
+        .map(|n| n as u8 + 4)
+}
+
 /// F4 to F8, which only Fn and a digit type.
 pub(crate) fn fn_digit(code: u16) -> bool {
     (62..=66).contains(&code)

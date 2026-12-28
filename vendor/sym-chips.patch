@@ -1,0 +1,151 @@
+--- a/crates/gh0st-app/src/bars.rs
++++ b/crates/gh0st-app/src/bars.rs
+@@ -110,18 +110,25 @@ impl Chip {
+ }
+ 
+ /// A modifier that puts other chips over keys 4 to 7 while it is down. The
+-/// keyboard driver keeps a tapped Shift, Fn or Ctrl down until the next key,
+-/// so a tap is enough for those.
++/// keyboard driver keeps a tapped Shift, Fn, Ctrl or Sym down until the next
++/// key, so a tap is enough for those.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Layer {
+     Shift,
+     Fn,
+     Ctrl,
+     Alt,
++    Sym,
+ }
+ 
+ impl Layer {
+-    pub const ALL: [Layer; 4] = [Layer::Shift, Layer::Fn, Layer::Ctrl, Layer::Alt];
++    pub const ALL: [Layer; 5] = [
++        Layer::Shift,
++        Layer::Fn,
++        Layer::Ctrl,
++        Layer::Alt,
++        Layer::Sym,
++    ];
+ 
+     /// As printed on its key.
+     pub fn name(self) -> &'static str {
+@@ -130,16 +137,19 @@ impl Layer {
+             Layer::Fn => "Fn",
+             Layer::Ctrl => "Ctrl",
+             Layer::Alt => "Alt",
++            Layer::Sym => "Sym",
+         }
+     }
+ 
+     /// The one modifier that is down. Two at once are no layer.
+-    pub(crate) fn held(k: &gh0st_core::keys::Key) -> Option<Layer> {
+-        match (k.shift, k.fn_, k.ctrl, k.alt) {
+-            (true, false, false, false) => Some(Layer::Shift),
+-            (false, true, false, false) => Some(Layer::Fn),
+-            (false, false, true, false) => Some(Layer::Ctrl),
+-            (false, false, false, true) => Some(Layer::Alt),
++    /// A key does not carry Sym, so the caller keeps track of it.
++    pub(crate) fn held(k: &gh0st_core::keys::Key, sym: bool) -> Option<Layer> {
++        match (k.shift, k.fn_, k.ctrl, k.alt, sym) {
++            (true, false, false, false, false) => Some(Layer::Shift),
++            (false, true, false, false, false) => Some(Layer::Fn),
++            (false, false, true, false, false) => Some(Layer::Ctrl),
++            (false, false, false, true, false) => Some(Layer::Alt),
++            (false, false, false, false, true) => Some(Layer::Sym),
+             _ => None,
+         }
+     }
+@@ -168,7 +178,7 @@ pub struct Bars {
+     /// Keys 4 to 7. A chip on 4 takes it from Back; Esc stays Back.
+     pub(crate) chips: [Option<Chip>; 4],
+     /// What stands there instead while a modifier is down, by [`Layer`].
+-    pub(crate) layers: [[Option<Chip>; 4]; 4],
++    pub(crate) layers: [[Option<Chip>; 4]; 5],
+     /// The menu chip on 8.
+     pub(crate) menu: bool,
+     /// The hint bar while typing.
+--- a/crates/gh0st-app/src/key.rs
++++ b/crates/gh0st-app/src/key.rs
+@@ -21,6 +21,14 @@ pub(crate) fn chip_key(code: u16) -> Option<u8> {
+     }
+ }
+ 
++/// The number key 4 to 8 that the driver sends as a symbol under Sym.
++pub(crate) fn sym_digit(code: u16) -> Option<u8> {
++    [40, 41, 43, 51, 52]
++        .iter()
++        .position(|&c| c == code)
++        .map(|n| n as u8 + 4)
++}
++
+ /// F4 to F8, which only Fn and a digit type.
+ pub(crate) fn fn_digit(code: u16) -> bool {
+     (62..=66).contains(&code)
+--- a/crates/gh0st-app/src/runtime.rs
++++ b/crates/gh0st-app/src/runtime.rs
+@@ -239,6 +239,8 @@ pub(crate) struct Runtime {
+     kb: Keyboard,
+     /// The modifier that is down, for the chips it changes.
+     layer: Option<Layer>,
++    /// Sym is down. Unlike the others no key says so.
++    sym: bool,
+     pub canvas: Canvas,
+     timers: Vec<TimerEntry>,
+     jobs: Vec<JobProc>,
+@@ -364,6 +366,7 @@ impl Runtime {
+             s,
+             kb: Keyboard::load(),
+             layer: None,
++            sym: false,
+             canvas: Canvas::new(t.m.width, t.m.height),
+             timers: Vec::new(),
+             jobs: Vec::new(),
+@@ -615,6 +618,7 @@ impl Runtime {
+                 Request::ResetInteraction => {
+                     self.kb.reset();
+                     self.layer = None;
++                    self.sym = false;
+                     self.toast = None;
+                     self.dirty = true;
+                 }
+@@ -1548,7 +1552,10 @@ impl Runtime {
+             return;
+         };
+         // A repeat carries the modifiers of its press, not those of now.
+-        let layer = Layer::held(raw);
++        if raw.code == keys_code::SYM_M5 {
++            self.sym = raw.state != State::Release;
++        }
++        let layer = Layer::held(raw, self.sym);
+         if raw.state != State::Repeat && self.layer != layer {
+             let bars = self.top_bars();
+             let changes = |l: Option<Layer>| l.is_some_and(|l| bars.layer(l).is_some());
+@@ -1700,7 +1707,11 @@ impl Runtime {
+         };
+         if let (false, Some(n), Some(chips)) = (
+             typing,
+-            key::chip_key(raw.code),
++            if layer == Some(Layer::Sym) {
++                key::sym_digit(raw.code)
++            } else {
++                key::chip_key(raw.code)
++            },
+             layer.and_then(|l| bars.layer(l)),
+         ) {
+             if raw.state == State::Press {
+@@ -2377,6 +2388,7 @@ impl Runtime {
+         self.taken.clear();
+         self.kb.reset();
+         self.layer = None;
++        self.sym = false;
+         self.paused = true;
+         self.s.paused = true;
+         self.tell_front(false, now);
+@@ -2398,6 +2410,7 @@ impl Runtime {
+         self.retheme();
+         self.kb.reset();
+         self.layer = None;
++        self.sym = false;
+         self.paused = false;
+         self.s.paused = false;
+         self.dirty = true;

@@ -239,6 +239,8 @@ pub(crate) struct Runtime {
     kb: Keyboard,
     /// The modifier that is down, for the chips it changes.
     layer: Option<Layer>,
+    /// Sym is down. Unlike the others no key says so.
+    sym: bool,
     pub canvas: Canvas,
     timers: Vec<TimerEntry>,
     jobs: Vec<JobProc>,
@@ -364,6 +366,7 @@ impl Runtime {
             s,
             kb: Keyboard::load(),
             layer: None,
+            sym: false,
             canvas: Canvas::new(t.m.width, t.m.height),
             timers: Vec::new(),
             jobs: Vec::new(),
@@ -615,6 +618,7 @@ impl Runtime {
                 Request::ResetInteraction => {
                     self.kb.reset();
                     self.layer = None;
+                    self.sym = false;
                     self.toast = None;
                     self.dirty = true;
                 }
@@ -1548,7 +1552,10 @@ impl Runtime {
             return;
         };
         // A repeat carries the modifiers of its press, not those of now.
-        let layer = Layer::held(raw);
+        if raw.code == keys_code::SYM_M5 {
+            self.sym = raw.state != State::Release;
+        }
+        let layer = Layer::held(raw, self.sym);
         if raw.state != State::Repeat && self.layer != layer {
             let bars = self.top_bars();
             let changes = |l: Option<Layer>| l.is_some_and(|l| bars.layer(l).is_some());
@@ -1700,7 +1707,11 @@ impl Runtime {
         };
         if let (false, Some(n), Some(chips)) = (
             typing,
-            key::chip_key(raw.code),
+            if layer == Some(Layer::Sym) {
+                key::sym_digit(raw.code)
+            } else {
+                key::chip_key(raw.code)
+            },
             layer.and_then(|l| bars.layer(l)),
         ) {
             if raw.state == State::Press {
@@ -2377,6 +2388,7 @@ impl Runtime {
         self.taken.clear();
         self.kb.reset();
         self.layer = None;
+        self.sym = false;
         self.paused = true;
         self.s.paused = true;
         self.tell_front(false, now);
@@ -2398,6 +2410,7 @@ impl Runtime {
         self.retheme();
         self.kb.reset();
         self.layer = None;
+        self.sym = false;
         self.paused = false;
         self.s.paused = false;
         self.dirty = true;

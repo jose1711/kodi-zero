@@ -338,21 +338,16 @@ impl Session {
             Call::Check(event, check) => {
                 let value = &v["value"];
                 match check {
-                    Check::Enabled if value != true => cx.toast_tone(
-                        Tone::Warning,
-                        "Enable Kodi EventServer in Settings > Services > Control",
-                    ),
-                    Check::Interfaces if value != true => cx.toast_tone(
-                        Tone::Warning,
-                        "Allow remote control from other systems in Kodi",
-                    ),
+                    Check::Enabled | Check::Interfaces if value != true => {
+                        cx.toast_tone(Tone::Warning, check.advice())
+                    }
                     Check::Port => {
                         let Some(port) = value
                             .as_u64()
                             .and_then(|n| u16::try_from(n).ok())
                             .filter(|p| *p > 0)
                         else {
-                            cx.toast_tone(Tone::Warning, "Check Kodi EventServer port");
+                            cx.toast_tone(Tone::Warning, check.advice());
                             return Ok(());
                         };
                         let mut addr = self.socket.peer_addr()?;
@@ -936,6 +931,15 @@ impl Client {
             addr,
             auth: self.http_auth.clone(),
         })
+    }
+
+    /// Runs beside the main connection, within the limit of HTTP requests.
+    pub fn background<T: Send + 'static>(
+        &self,
+        cx: &mut Cx,
+        run: impl FnOnce(std::sync::Weak<UnixStream>) -> T + Send + 'static,
+    ) -> io::Result<http::Worker<T>> {
+        self.http.spawn(cx, run)
     }
 
     /// Both replies belong to the same item. An older one is dropped.

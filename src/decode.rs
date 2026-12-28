@@ -1,4 +1,5 @@
 use crate::art::{MAX_BYTES, SIZE};
+use crate::screen::LIMIT;
 use gh0st_app::gfx::{color::rgb, Image};
 use std::io::{self, Read, Write};
 use zune_jpeg::{
@@ -10,9 +11,9 @@ fn allowed(w: usize, h: usize) -> bool {
     (1..=4096).contains(&w) && (1..=4096).contains(&h) && w * h <= 4_194_304
 }
 
-fn decode(data: &[u8], background: bool) -> Option<Image> {
-    // Kodi already constrained the width. Preserve portrait height for cropping.
-    let side_limit = |w: usize, h: usize| if background { w.max(h) } else { SIZE };
+/// The longer side has at most `side` pixels, or as many as Kodi sent.
+fn decode(data: &[u8], side: Option<usize>) -> Option<Image> {
+    let side_limit = |w: usize, h: usize| side.unwrap_or(w.max(h));
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         let w = u32::from_be_bytes(data.get(16..20)?.try_into().ok()?) as usize;
         let h = u32::from_be_bytes(data.get(20..24)?.try_into().ok()?) as usize;
@@ -71,7 +72,8 @@ fn decode(data: &[u8], background: bool) -> Option<Image> {
     })
 }
 
-pub fn decode_art(background: bool) -> Option<()> {
+/// Runs in a process of its own, named by its first argument.
+pub fn decode_art(mode: &str) -> Option<()> {
     let mut data = Vec::new();
     io::stdin()
         .take(MAX_BYTES as u64 + 1)
@@ -80,10 +82,20 @@ pub fn decode_art(background: bool) -> Option<()> {
     if data.len() > MAX_BYTES {
         return None;
     }
-    let image = decode(&data, background)?;
-    if background {
+    if mode == "--decode-fanart" {
+        // Kodi already constrained the width. Keep the height for cropping.
+        let image = decode(&data, None)?;
         return io::stdout().write_all(&crate::fanart::render(&image)).ok();
     }
+    if mode == "--decode-screen" {
+        let image = decode(&data, None).filter(|i| i.w.max(i.h) as usize <= LIMIT)?;
+        let mut out = Vec::with_capacity(4 + image.px.len() * 2);
+        for n in [image.w as u16, image.h as u16].iter().chain(&image.px) {
+            out.extend(n.to_le_bytes());
+        }
+        return io::stdout().write_all(&out).ok();
+    }
+    let image = decode(&data, Some(SIZE))?;
     let mut out = vec![image.w as u8, image.h as u8];
     for (pixel, a) in image.px.into_iter().zip(image.alpha) {
         out.extend(pixel.to_le_bytes());
@@ -98,18 +110,18 @@ mod tests {
     #[test]
     fn jpeg_and_png_keep_aspect_and_bad_dimensions_are_rejected() {
         let jpeg = include_bytes!("../tests/data/ridge.jpg");
-        let img = decode(jpeg, false).unwrap();
+        let img = decode(jpeg, Some(SIZE)).unwrap();
         assert_eq!((img.w, img.h), (84, 47));
         let mut jpg = jpeg.to_vec();
         let sof = jpg.windows(2).position(|w| w == [255, 192]).unwrap();
         jpg[sof + 5..sof + 9].fill(255);
-        assert!(decode(&jpg, false).is_none());
-        assert!(decode(&[255, 216, 1, 2, 3, 255, 217], false).is_none());
-        assert!(decode(&jpeg[..150], false).is_none());
+        assert!(decode(&jpg, Some(SIZE)).is_none());
+        assert!(decode(&[255, 216, 1, 2, 3, 255, 217], Some(SIZE)).is_none());
+        assert!(decode(&jpeg[..150], Some(SIZE)).is_none());
         let mut png = include_bytes!("../icon.png").to_vec();
-        let img = decode(&png, false).unwrap();
+        let img = decode(&png, Some(SIZE)).unwrap();
         assert_eq!((img.w, img.h), (84, 84));
         png[16..24].fill(255);
-        assert!(decode(&png, false).is_none());
+        assert!(decode(&png, Some(SIZE)).is_none());
     }
 }

@@ -5,6 +5,9 @@ use super::*;
 /// Linux input codes, as the keyboard driver sends them.
 const FN: u16 = 389;
 const F4: u16 = 62;
+const SYM: u16 = 383;
+/// What the driver sends for 4 to 8 under Sym.
+const SYMBOLS: [u16; 5] = [40, 41, 43, 51, 52];
 
 fn bar(ui: &mut Driver) -> Vec<u16> {
     ui.frame().pixels()[150 * 320..].to_vec()
@@ -197,6 +200,48 @@ fn a_tapped_fn_and_the_drivers_function_keys_work() {
         f.ui.keys(&format!("{name}+8"));
         assert!(f.ui.menu_open(), "{name}");
     }
+}
+
+#[test]
+fn sym_brings_the_functions_of_zeros_own_screen() {
+    for (n, said) in [(0, None), (2, Some("Nothing to go back to"))] {
+        let mut f = Fake::new();
+        let mut p = f.connect();
+        f.ui.listen().shell_hello(&["5", "keys"]);
+        let plain = bar(&mut f.ui);
+        // Tapped, it stays down until the next key.
+        f.ui.shell_key(SYM, 1);
+        assert!(bar(&mut f.ui) != plain);
+        screen(&mut f.ui, "layer-sym");
+        f.ui.shell_key(SYMBOLS[n], 1)
+            .shell_key(SYM, 0)
+            .shell_key(SYMBOLS[n], 0);
+        assert!(bar(&mut f.ui) == plain);
+        match said {
+            Some(_) => assert!(f.ui.toast().is_some()),
+            // Without a player it is Kodi's own info.
+            None => assert_eq!(p.recv("Input.Info")["params"], json!({})),
+        }
+        p.quiet();
+    }
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    f.ui.listen().shell_hello(&["5", "keys"]);
+    f.ui.shell_key(SYM, 1).shell_key(SYMBOLS[4], 1);
+    f.ui.shell_key(SYM, 0).shell_key(SYMBOLS[4], 0);
+    assert!(f.ui.menu_open());
+    // Without Sym the same codes are only symbols, also in a text field.
+    f.ui.keys("esc")
+        .shell_key(SYMBOLS[1], 1)
+        .shell_key(SYMBOLS[1], 0);
+    assert_eq!(f.ui.title(), "Kodi Zero");
+    f.ui.keys("t");
+    f.ui.shell_key(SYM, 1).shell_key(SYMBOLS[1], 1);
+    f.ui.shell_key(SYM, 0)
+        .shell_key(SYMBOLS[1], 0)
+        .keys("enter");
+    assert_eq!(p.recv("Input.SendText")["params"]["text"], "%");
+    p.quiet();
 }
 
 #[test]

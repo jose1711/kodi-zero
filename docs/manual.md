@@ -75,16 +75,17 @@ another set. **8** is always the menu.
 | **Fn**, what plays | Subtitles | Audio track | Go to time | Play queue |
 | **Ctrl**, tools | Debug mode | Codec info | Kodi log | Update the video library |
 | **Alt**, the TV | TV on | TV standby | Sleep timer | TV and power |
+| **Sym**, Zero's screen | Details of what plays | [TV screen](#tv-screen-on-zero) | Previous channel or item | Camera to TV |
 
-Tap Shift, Fn or Ctrl and then the digit, or hold them together. The keyboard
-keeps those three for the next key. Alt has to be held. The sets are there
+Tap Shift, Fn, Ctrl or Sym and then the digit, or hold them together. The
+keyboard keeps those four for the next key. Alt has to be held. The sets are there
 while Kodi is online and no text is being typed. The same actions are in
 menu 8.
 
 **Debug mode** switches Kodi's debug log together with its overlay on the TV,
 and the same key switches it off. **Codec info** works during playback.
 
-Your own commands can take any of these 16 places, see `key` below.
+Your own commands can take any of these 20 places, see `key` below.
 
 ## Custom commands
 
@@ -108,7 +109,7 @@ like any other row. Write them on the device into `~/.local/share/kodi-zero/sett
 | `method`, `params` | A method of the [Kodi JSON-RPC API](https://kodi.wiki/view/JSON-RPC_API) and its parameters, if any |
 | `builtin` | Instead of a method, a [built-in function](https://kodi.wiki/view/List_of_built-in_functions) |
 | `confirm` | `true` asks for a second Enter |
-| `key` | Puts the command on **4** to **7** under Shift, Fn, Ctrl or Alt, for example `Ctrl+7`. It replaces what is [there](#more-actions-on-4-to-7). Seven or eight letters of the name fit, so a short name is best |
+| `key` | Puts the command on **4** to **7** under Shift, Fn, Ctrl, Alt or Sym, for example `Ctrl+7`. It replaces what is [there](#more-actions-on-4-to-7). Seven or eight letters of the name fit, so a short name is best |
 
 The app reads the file when it starts and whenever it returns to the front,
 also after the screen was off. It never writes to it. A row with a mistake is
@@ -449,6 +450,30 @@ song, without their timing. For a TV channel the details describe the current
 programme. When another item starts, its details replace the old ones.
 
 While nothing plays, **I** opens Kodi's info for the selected item on the TV.
+
+## TV screen on Zero
+
+Press **Shift+S**, or **Sym** and **5**, to see Kodi's screen on Zero, for
+example to control Kodi from another room.
+
+| Key | Action |
+| --- | --- |
+| R X D G, F, Z, C, H, I, O | Control Kodi as on the remote. A new picture follows |
+| Space, S, J, L, V, B, M, N | Playback, volume and subtitles, as on the remote |
+| 1 to 9 | Look closer at one of nine parts, 1 is the top left |
+| 0 | The whole screen |
+| Tab | Take a new picture |
+| Esc | Leave |
+
+It is a picture and not a video. A new one comes about two seconds after the
+last key, and a dot in the corner says that it is on its way. When Kodi asks
+for text, the remote opens so that you can type.
+
+Kodi has to allow control over HTTP and by EventServer, as for the
+[TV buttons](#tv-power-and-sleep-timer). It keeps one picture, `kodi-zero.png`,
+in its folder for temporary files and overwrites it each time. While the
+screensaver dims the TV, the picture is dark too. Some devices leave a playing
+video out of the picture, so only the menus over it are visible.
 
 ## Cover or key pad
 

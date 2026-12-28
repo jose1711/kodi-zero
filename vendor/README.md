@@ -104,4 +104,11 @@ F4 to F8 count as well. 8 stays the menu. A page's own commands come first,
 and while a page is typing the modifiers only type. Help lists the sets.
 Pages without such chips work as before.
 
+## Chips under Sym
+
+[sym-chips.patch](sym-chips.patch) adds Sym to those modifiers. The SDK's key
+does not say that Sym is down, so the runtime remembers its code 383. The
+driver sends Sym and 4 to 8 as the symbols `$ % ^ & *` on codes 40, 41, 43,
+51 and 52. They count as digits only while Sym is down.
+
 Apply all patches in the order given here.

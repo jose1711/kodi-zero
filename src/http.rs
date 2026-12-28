@@ -195,6 +195,54 @@ fn request(
     transfer(peer, path, body, false, deadline, live).map(|body| body.bytes)
 }
 
+/// When Kodi's file was saved, as Kodi writes it. Also a reply without the
+/// file itself, which Kodi gives while it writes the file, tells that.
+pub fn modified(
+    peer: &Peer,
+    path: &str,
+    deadline: Instant,
+    live: impl Fn() -> bool,
+) -> Result<Option<String>, Error> {
+    let left = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|_| live())
+            .ok_or(Error::Http)
+    };
+    let mut stream = TcpStream::connect_timeout(&peer.addr, left()?.min(Duration::from_secs(3)))
+        .map_err(|_| Error::NoConnection)?;
+    stream.set_write_timeout(Some(left()?))?;
+    let auth = peer.auth.as_ref();
+    let auth = auth.map_or(String::new(), |a| format!("Authorization: {a}\r\n"));
+    let addr = peer.addr;
+    stream.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{auth}Connection: close\r\n\r\n")
+            .as_bytes(),
+    )?;
+    let mut data = Vec::new();
+    let mut buf = [0; 1024];
+    let end = loop {
+        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            break end;
+        }
+        stream.set_read_timeout(Some(left()?))?;
+        let n = stream.read(&mut buf)?;
+        if n == 0 || data.len() > HEADER {
+            return Err(Error::Http);
+        }
+        data.extend_from_slice(&buf[..n]);
+    };
+    let header = String::from_utf8_lossy(&data[..end]);
+    let mut lines = header.lines();
+    if lines.next().and_then(|l| l.split_whitespace().nth(1)) == Some("401") {
+        return Err(Error::Login);
+    }
+    Ok(lines
+        .filter_map(|l| l.split_once(':'))
+        .find(|(key, _)| key.eq_ignore_ascii_case("last-modified"))
+        .map(|(_, value)| value.trim().to_owned()))
+}
+
 pub fn log_tail(
     peer: &Peer,
     path: &str,

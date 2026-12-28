@@ -243,7 +243,7 @@ impl Remote {
     /// True when the id belongs to such a chip. A row that wants a second
     /// Enter in the menu asks here.
     pub(crate) fn custom_chip(&mut self, id: u32, cx: &mut Cx) -> bool {
-        let Some(n) = id.checked_sub(CHIP).filter(|n| *n < 16) else {
+        let Some(n) = id.checked_sub(CHIP).filter(|n| *n < 20) else {
             return false;
         };
         let place = Some((Layer::ALL[n as usize / 4], (n % 4) as u8 + 4));
@@ -326,7 +326,7 @@ mod tests {
             json!({"name":"A","builtin":"x".repeat(991)}),
             json!({"name":"A","builtin":"C","confirm":"yes"}),
             json!({"name":"A","builtin":"C","key":"Ctrl+8"}),
-            json!({"name":"A","builtin":"C","key":"Sym+4"}),
+            json!({"name":"A","builtin":"C","key":"Meta+4"}),
             json!({"name":"A","builtin":"C","key":"4"}),
             json!({"name":"A","builtin":"C","key":4}),
         ] {

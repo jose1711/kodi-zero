@@ -219,6 +219,14 @@ impl Check {
         };
         rpc("Settings.GetSettingValue", json!({"setting":name}))
     }
+
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::Enabled => "Enable Kodi EventServer in Settings > Services > Control",
+            Self::Interfaces => "Allow remote control from other systems in Kodi",
+            Self::Port => "Check Kodi EventServer port",
+        }
+    }
 }
 
 enum Item {

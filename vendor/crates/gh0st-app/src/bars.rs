@@ -110,18 +110,25 @@ impl Chip {
 }
 
 /// A modifier that puts other chips over keys 4 to 7 while it is down. The
-/// keyboard driver keeps a tapped Shift, Fn or Ctrl down until the next key,
-/// so a tap is enough for those.
+/// keyboard driver keeps a tapped Shift, Fn, Ctrl or Sym down until the next
+/// key, so a tap is enough for those.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     Shift,
     Fn,
     Ctrl,
     Alt,
+    Sym,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 4] = [Layer::Shift, Layer::Fn, Layer::Ctrl, Layer::Alt];
+    pub const ALL: [Layer; 5] = [
+        Layer::Shift,
+        Layer::Fn,
+        Layer::Ctrl,
+        Layer::Alt,
+        Layer::Sym,
+    ];
 
     /// As printed on its key.
     pub fn name(self) -> &'static str {
@@ -130,16 +137,19 @@ impl Layer {
             Layer::Fn => "Fn",
             Layer::Ctrl => "Ctrl",
             Layer::Alt => "Alt",
+            Layer::Sym => "Sym",
         }
     }
 
     /// The one modifier that is down. Two at once are no layer.
-    pub(crate) fn held(k: &gh0st_core::keys::Key) -> Option<Layer> {
-        match (k.shift, k.fn_, k.ctrl, k.alt) {
-            (true, false, false, false) => Some(Layer::Shift),
-            (false, true, false, false) => Some(Layer::Fn),
-            (false, false, true, false) => Some(Layer::Ctrl),
-            (false, false, false, true) => Some(Layer::Alt),
+    /// A key does not carry Sym, so the caller keeps track of it.
+    pub(crate) fn held(k: &gh0st_core::keys::Key, sym: bool) -> Option<Layer> {
+        match (k.shift, k.fn_, k.ctrl, k.alt, sym) {
+            (true, false, false, false, false) => Some(Layer::Shift),
+            (false, true, false, false, false) => Some(Layer::Fn),
+            (false, false, true, false, false) => Some(Layer::Ctrl),
+            (false, false, false, true, false) => Some(Layer::Alt),
+            (false, false, false, false, true) => Some(Layer::Sym),
             _ => None,
         }
     }
@@ -168,7 +178,7 @@ pub struct Bars {
     /// Keys 4 to 7. A chip on 4 takes it from Back; Esc stays Back.
     pub(crate) chips: [Option<Chip>; 4],
     /// What stands there instead while a modifier is down, by [`Layer`].
-    pub(crate) layers: [[Option<Chip>; 4]; 4],
+    pub(crate) layers: [[Option<Chip>; 4]; 5],
     /// The menu chip on 8.
     pub(crate) menu: bool,
     /// The hint bar while typing.

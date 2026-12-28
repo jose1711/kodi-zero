@@ -128,7 +128,7 @@ pub(crate) fn encode(s: &str) -> String {
     out
 }
 
-fn image_path(url: &str) -> String {
+pub(crate) fn image_path(url: &str) -> String {
     let image = if url.starts_with("image://") {
         encode(url)
     } else {
@@ -221,7 +221,7 @@ impl Artwork for Image {
 
 // A decoder panic must not abort the remote. Use the same executable in
 // helper mode, with an anonymous socket and only the image bytes as input.
-fn isolated(
+pub(crate) fn isolated(
     exe: &Path,
     mode: &str,
     bytes: &[u8],
