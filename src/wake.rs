@@ -237,7 +237,7 @@ mod tests {
             "010000000001",
             "z20000000011",
             "1234",
-            "á:bb:cc:dd:ee:ff",
+            "é:bb:cc:dd:ee:ff",
         ] {
             assert!(Mac::parse(s).is_none());
         }

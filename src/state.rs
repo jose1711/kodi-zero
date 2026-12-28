@@ -440,14 +440,14 @@ mod tests {
     #[test]
     fn strip_only_kodi_formatting() {
         let v = json!(
-            "[B][I]Ľad[/I][/B][CR][COLOR red]žltý[/COLOR][TABS 2][LIGHT] kôň[/LIGHT] [AD] [1080p]"
+            "[B][I]Café[/I][/B][CR][COLOR red]crème[/COLOR][TABS 2][LIGHT] brûlée[/LIGHT] [AD] [1080p]"
         );
-        assert_eq!(label(&v), "Ľad žltý kôň [AD] [1080p]");
+        assert_eq!(label(&v), "Café crème brûlée [AD] [1080p]");
         assert_eq!(
             label(&json!(
-                "[UPPERCASE]Aa[/UPPERCASE][LOWERCASE]Č[/LOWERCASE][CAPITALIZE]ď[/CAPITALIZE]"
+                "[UPPERCASE]Aa[/UPPERCASE][LOWERCASE]É[/LOWERCASE][CAPITALIZE]é[/CAPITALIZE]"
             )),
-            "AaČď"
+            "AaÉé"
         );
         assert_eq!(
             label(&json!("[TABS x] [COLORFUL] [B2] [AD] [")),
@@ -530,9 +530,9 @@ mod tests {
     #[test]
     fn episode_music_channel_and_missing_metadata() {
         let ep =
-            Media::from(&json!({"showtitle":"Tajomstvo","title":"Kľúč","season":1,"episode":5}));
-        assert_eq!(ep.title, "Tajomstvo");
-        assert_eq!(ep.detail, "S01E05  Kľúč");
+            Media::from(&json!({"showtitle":"Secrets","title":"Déjà vu","season":1,"episode":5}));
+        assert_eq!(ep.title, "Secrets");
+        assert_eq!(ep.detail, "S01E05  Déjà vu");
         let song = Media::from(&json!({"label":"Song","artist":["A",null,"B"]}));
         assert_eq!(song.title, "Song");
         assert_eq!(song.detail, "A, B");
@@ -544,20 +544,20 @@ mod tests {
     }
     #[test]
     fn channel_detail_only_uses_a_distinct_programme_title() {
-        for (title, detail) in [("", ""), ("Rádio", ""), ("Ľudové piesne", "Ľudové piesne")] {
+        for (title, detail) in [("", ""), ("Radio", ""), ("Folk songs", "Folk songs")] {
             let m = Media::from(
-                &json!({"type":"channel","channel":"Rádio","label":"Other","title":title}),
+                &json!({"type":"channel","channel":"Radio","label":"Other","title":title}),
             );
-            assert_eq!(m.title, "Rádio");
+            assert_eq!(m.title, "Radio");
             assert_eq!(m.detail, detail);
         }
     }
     #[test]
     fn both_password_types_are_masked() {
         for kind in ["password", "numericpassword", "keyboard"] {
-            let field = Input::from(&json!({"type":kind,"title":"Field","value":"šč"}));
+            let field = Input::from(&json!({"type":kind,"title":"Field","value":"éñ"}));
             assert_eq!(field.field.is_masked(), kind != "keyboard");
-            assert_eq!(field.field.text(), "šč");
+            assert_eq!(field.field.text(), "éñ");
             assert_eq!(field.title, "Field");
         }
     }

@@ -345,7 +345,7 @@ mod tests {
     fn search_encodes_utf8_and_reserved_characters() {
         let mut b = Browser::default();
         b.start(Load::Root {
-            query: Some("Žltá & +".into()),
+            query: Some("Café & +".into()),
             first: None,
         });
         let req = b
@@ -353,7 +353,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             req["params"]["directory"],
-            "plugin://plugin.video.youtube/kodion/search/query/?q=%C5%BDlt%C3%A1%20%26%20%2B"
+            "plugin://plugin.video.youtube/kodion/search/query/?q=Caf%C3%A9%20%26%20%2B"
         );
     }
 

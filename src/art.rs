@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn raw_and_image_urls_are_encoded_exactly_once_per_layer() {
-        assert_eq!(image_path("https://a.invalid/č x?y=%"),"/image/image%3A%2F%2Fhttps%253A%252F%252Fa.invalid%252F%25C4%258D%2520x%253Fy%253D%2525%2F");
+        assert_eq!(image_path("https://a.invalid/é x?y=%"),"/image/image%3A%2F%2Fhttps%253A%252F%252Fa.invalid%252F%25C3%25A9%2520x%253Fy%253D%2525%2F");
         assert_eq!(
             image_path("image://a%20b/"),
             "/image/image%3A%2F%2Fa%2520b%2F"

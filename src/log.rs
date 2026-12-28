@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn unbroken_line_wraps_without_loss_and_scroll_clamps() {
-        let text = "Žlť12345".repeat(1500);
+        let text = "Café1234".repeat(1500);
         let t = Theme::default();
         let mut v = Viewer {
             rows: rows(text.as_bytes(), false),

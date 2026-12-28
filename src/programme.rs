@@ -105,13 +105,13 @@ mod tests {
             "2026-12-01 12:60:00",
             "2026-11-31 00:00:00",
             "2026-12-30 22:12:60",
-            "2026-01-01 12:22:š",
+            "2026-01-01 12:22:é",
         ] {
             assert_eq!(utc(s), None);
         }
-        let mut v = json!({"title":"[B]Ľad[/B]","starttime":"2026-12-26 07:45:00","endtime":"2026-12-26 09:10:00","progresspercentage":84});
+        let mut v = json!({"title":"[B]Café[/B]","starttime":"2026-12-26 07:45:00","endtime":"2026-12-26 09:10:00","progresspercentage":84});
         let p = Programme::parse(&v).unwrap();
-        assert_eq!(p.title, "Ľad");
+        assert_eq!(p.title, "Café");
         assert!(!p.current(p.start - 1));
         assert!(p.current(p.start));
         assert!(!p.current(p.end));

@@ -359,7 +359,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_split_of_escaped_utf8_and_adjacent_frames() {
-        let a = json!({"label":"Žltý kôň } \" { \\", "data":[{"b":"č"}]});
+        let a = json!({"label":"Crème brûlée } \" { \\", "data":[{"b":"é"}]});
         let data = format!(" {a}{{}}\n{a}");
         for i in 0..=data.len() {
             let mut f = Frames::default();

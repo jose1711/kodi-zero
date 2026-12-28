@@ -155,8 +155,8 @@ mod tests {
     #[test]
     fn ansi_control_and_invalid_encoded_bytes() {
         assert_eq!(
-            message("\x1b[32mŽilina\x1b[0m\x00\x1b]0;title\x07 OK"),
-            "Žilina OK"
+            message("\x1b[32mCafé\x1b[0m\x00\x1b]0;title\x07 OK"),
+            "Café OK"
         );
         assert_eq!(message("a%1B%5B31mb%0d%00%ff"), "ab�");
         assert_eq!(message("Open /movie/user/pass/7"), "Open /movie/***");

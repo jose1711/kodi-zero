@@ -516,7 +516,7 @@ mod tests {
             ("Kodi (elf)", "elf"),
             ("Kodi ()", "Kodi ()"),
             ("Kodi", "Kodi"),
-            (" Obývačka\n", "Obývačka"),
+            (" Café\n", "Café"),
             ("Kodi (elf) #2", "Kodi (elf) #2"),
         ] {
             assert_eq!(title(raw), shown);

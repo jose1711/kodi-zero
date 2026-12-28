@@ -6,11 +6,11 @@ const WIDE: &[u8] = include_bytes!("../data/ridge.jpg");
 
 fn sample() -> Value {
     json!({"favourites":[
-        {"title":" [B]Červené údolie[/B]","type":"media","path":"plugin://demo/1","thumbnail":"https://example.invalid/sunset.jpg"},
-        {"title":"[COLOR=orange]Filmové novinky[/COLOR]","type":"window","window":"videos","windowparameter":"plugin://demo/films"},
-        {"title":"Šíry svet hôr","type":"media","path":"plugin://demo/2","thumbnail":"image://ridge/"},
-        {"title":"[I]Červené leto[/I]","type":"media","path":"plugin://demo/3"},
-        {"title":"Detské rozprávky","type":"window","window":"addonbrowser"}
+        {"title":" [B]Red Valley[/B]","type":"media","path":"plugin://demo/1","thumbnail":"https://example.invalid/sunset.jpg"},
+        {"title":"[COLOR=orange]New Films[/COLOR]","type":"window","window":"videos","windowparameter":"plugin://demo/films"},
+        {"title":"Mountain World","type":"media","path":"plugin://demo/2","thumbnail":"image://ridge/"},
+        {"title":"[I]Red Summer[/I]","type":"media","path":"plugin://demo/3"},
+        {"title":"Fairy Tales","type":"window","window":"addonbrowser"}
     ]})
 }
 
@@ -29,8 +29,7 @@ fn large_split_favourites_type_while_loading_and_slow_launch() {
         req["params"]["properties"],
         json!(["window", "path", "thumbnail", "windowparameter"])
     );
-    let mut rows =
-        vec![json!({"type":"media","title":"Červená líška","path":"x".repeat(420)}); 334];
+    let mut rows = vec![json!({"type":"media","title":"Red Squirrel","path":"x".repeat(420)}); 334];
     rows.push(json!({"type":"media","title":"Fox","path":"https://example.invalid/fox"}));
     let data = json!({"id":req["id"],"result":{"favourites":rows}}).to_string();
     assert!(data.len() > 128 * 1024);
@@ -137,7 +136,7 @@ fn video(f: &mut Fake, p: &mut Peer, art: Value) {
         "Player.GetProperties",
         json!({"speed":0,"time":{"minutes":34},"totaltime":{"hours":1,"minutes":29}}),
     );
-    let params=p.answer("Player.GetItem",json!({"item":{"type":"episode","showtitle":"Cesty Slovenskom a príbehy z horských dolín","season":2,"episode":5,"title":"Údolie pod štítmi","art":art}}));
+    let params=p.answer("Player.GetItem",json!({"item":{"type":"episode","showtitle":"Journeys and Tales from the Mountain Valleys","season":2,"episode":5,"title":"The Valley below the Peaks","art":art}}));
     for field in ["art", "thumbnail", "fanart"] {
         assert!(params["properties"]
             .as_array()
@@ -272,7 +271,7 @@ fn youtube_query_edits_at_cursor_then_results_page_to_only_the_final_preview() {
     ]}));
     f.ui.pump(20);
     let files: Vec<_> = (0..20).map(|i|json!({
-        "label": format!("Hory a doliny na Slovensku počas všetkých ročných období {i}"),
+        "label": format!("Hills and valleys of the north in all four seasons {i}"),
         "filetype":"file", "file":format!("plugin://plugin.video.youtube/play/?video_id={i}"),
         "thumbnail":format!("image://film{i}/")
     })).collect();
@@ -281,7 +280,7 @@ fn youtube_query_edits_at_cursor_then_results_page_to_only_the_final_preview() {
         params["directory"],
         "plugin://plugin.video.youtube/kodion/search/query/?q=abcd"
     );
-    f.ui.pump(20).keys("t\ntype hory\nenter").wait(170);
+    f.ui.pump(20).keys("t\ntype hills\nenter").wait(170);
     let before = body(&mut f.ui);
     respond(web.request("film0%2F HTTP"), WIDE);
     wait_change(&mut f.ui, &before);
@@ -317,7 +316,7 @@ fn favourites_preview_search_and_latest_only() {
     respond(web.request("ridge%2F HTTP"), WIDE);
     wait_change(&mut f.ui, &before);
     screen(&mut f.ui, "favourites-preview");
-    f.ui.keys("t\ntype cervene");
+    f.ui.keys("t\ntype red");
     screen(&mut f.ui, "favourites-filter");
     f.ui.keys("type xxx");
     screen(&mut f.ui, "favourites-no-match");
@@ -456,11 +455,11 @@ fn addon_logo_layout_and_fallback() {
     f.ui.keys("e");
     let params = p.video_addons(
         json!({"addons":[
-            {"addonid":"plugin.video.demo","name":"Televízny archív","enabled":true,"thumbnail":"image://demo%2Ficon.png/"},
-            {"addonid":"plugin.video.cinema","name":"Kino","enabled":true},
-            {"addonid":"plugin.video.live","name":"Naživo","enabled":true,"thumbnail":"image://bad/"},
-            {"addonid":"plugin.video.docs","name":"Dokumentárne filmy","enabled":true},
-            {"addonid":"plugin.video.shows","name":"Seriály","enabled":true}
+            {"addonid":"plugin.video.demo","name":"TV archive","enabled":true,"thumbnail":"image://demo%2Ficon.png/"},
+            {"addonid":"plugin.video.cinema","name":"Movies","enabled":true},
+            {"addonid":"plugin.video.live","name":"On air","enabled":true,"thumbnail":"image://bad/"},
+            {"addonid":"plugin.video.docs","name":"Documentaries","enabled":true},
+            {"addonid":"plugin.video.shows","name":"Series","enabled":true}
         ]}),
     );
     assert_eq!(
@@ -512,17 +511,17 @@ fn addon_logo_layout_and_fallback() {
 #[test]
 fn addon_list_uses_thumbnail_cache_and_preserves_selection() {
     let (mut f, _hosts, mut p, web) = Web::new();
-    f.ui.keys("q\ntype tatry\nenter");
+    f.ui.keys("q\ntype peaks\nenter");
     p.video_addons(
         json!({"addons":[{"addonid":"plugin.video.youtube","name":"YouTube","enabled":true}]}),
     );
     f.ui.pump(20);
     web.answer("Files.GetDirectory",json!({"files":[
-        {"filetype":"directory","label":"Playlisty","file":"plugin://plugin.video.youtube/lists/"},
-        {"filetype":"file","label":"Na hrebeni Tatier – zimný prechod cez dolinu a návrat po západe slnka s Ľubošom","file":"plugin://plugin.video.youtube/play/?video_id=top","thumbnail":"image://ridge/"},
-        {"filetype":"file","label":"Zima v horách","file":"plugin://plugin.video.youtube/play/?video_id=snow"},
-        {"filetype":"directory","label":"Kanály","file":"plugin://plugin.video.youtube/channels/"},
-        {"filetype":"file","label":"Štrbské pleso z výšky – čo všetko uvidíte na chodníku pred príchodom prvých lúčov ranného slnka?","file":"plugin://plugin.video.youtube/play/?video_id=lake","thumbnail":"image://ridge/"}
+        {"filetype":"directory","label":"Playlists","file":"plugin://plugin.video.youtube/lists/"},
+        {"filetype":"file","label":"On the High Peaks ridge – a winter crossing of the valley and the way back after sunset with Luke","file":"plugin://plugin.video.youtube/play/?video_id=top","thumbnail":"image://ridge/"},
+        {"filetype":"file","label":"Winter in the mountains","file":"plugin://plugin.video.youtube/play/?video_id=snow"},
+        {"filetype":"directory","label":"Channels","file":"plugin://plugin.video.youtube/channels/"},
+        {"filetype":"file","label":"Crystal Lake from above – what will you see on the trail before the first rays of the morning sun?","file":"plugin://plugin.video.youtube/play/?video_id=lake","thumbnail":"image://ridge/"}
     ]}));
     f.ui.pump(15).keys("down").wait(170);
     let before = body(&mut f.ui);

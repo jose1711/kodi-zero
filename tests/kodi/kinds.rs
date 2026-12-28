@@ -11,17 +11,17 @@ fn addon(id: &str, name: &str) -> Value {
 
 fn video() -> Value {
     json!({"addons":[
-        addon("plugin.video.kino", "Kino"),
-        addon("plugin.video.shows", "Seriály"),
+        addon("plugin.video.movies", "Movies"),
+        addon("plugin.video.shows", "Series"),
         addon("plugin.video.youtube", "YouTube")
     ]})
 }
 
 fn music() -> Value {
     json!({"addons":[
-        addon("plugin.audio.hudba", "Hudba"),
-        addon("plugin.audio.radio", "Kino rádio"),
-        addon("plugin.audio.news", "Správy")
+        addon("plugin.audio.jukebox", "Jukebox"),
+        addon("plugin.audio.radio", "Movies on air"),
+        addon("plugin.audio.news", "Sport news")
     ]})
 }
 
@@ -54,16 +54,16 @@ fn tab_cycles_kinds_and_keeps_text_and_selection_across_a_folder() {
     let (mut f, mut p, web) = start();
     f.ui.keys("e");
     load(&mut f, &mut p, video(), music());
-    // Hudba, Kino, Kino rádio, Seriály, Správy, YouTube
+    // Jukebox, Movies, Movies on air, Series, Sport news, YouTube
     assert_eq!(page(f.ui.keys("down\ndown"), 2), 4);
     screen(&mut f.ui, "addons-all");
-    assert_eq!(page(f.ui.keys("tab"), 1), 3); // still Kino rádio
+    assert_eq!(page(f.ui.keys("tab"), 1), 3); // still Movies on air
     screen(&mut f.ui, "addons-music");
-    assert_eq!(page(f.ui.keys("tab"), 0), 3); // Kino, not in Music
+    assert_eq!(page(f.ui.keys("tab"), 0), 3); // Movies, not in Music
     screen(&mut f.ui, "addons-video");
     page(f.ui.keys("tab"), 1);
 
-    assert_eq!(page(f.ui.keys("t\ntype kino\nenter"), 0), 2);
+    assert_eq!(page(f.ui.keys("t\ntype movies\nenter"), 0), 2);
     assert_eq!(page(f.ui.keys("tab"), 0), 1);
     let root = frame(&mut f.ui);
     p.quiet();
@@ -80,7 +80,10 @@ fn tab_cycles_kinds_and_keeps_text_and_selection_across_a_folder() {
     f.ui.keys("esc");
     assert!(frame(&mut f.ui) == root);
     assert_eq!(
-        page(f.ui.keys("backspace\nbackspace\nbackspace\nbackspace"), 0),
+        page(
+            f.ui.keys("backspace\nbackspace\nbackspace\nbackspace\nbackspace\nbackspace"),
+            0
+        ),
         3
     );
     // The kind also survives leaving and loading the root again.
@@ -89,7 +92,7 @@ fn tab_cycles_kinds_and_keeps_text_and_selection_across_a_folder() {
     f.ui.keys("enter");
     assert_eq!(
         web.post(DIR).0["params"]["directory"],
-        "plugin://plugin.audio.hudba/"
+        "plugin://plugin.audio.jukebox/"
     );
 }
 

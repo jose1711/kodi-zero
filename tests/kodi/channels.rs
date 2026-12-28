@@ -8,14 +8,14 @@ const OPEN: &str = "Player.Open";
 fn sample() -> Value {
     let rows: Vec<_> = (1..=134).rev().map(|n| {
         let name = match n {
-            1 => "Jednotka".into(),
-            2 => "Dvojka".into(),
-            3 => "Šport".into(),
-            4 => "Novinky".into(),
-            5 => "Detský svet".into(),
-            17 => "ČT24".into(),
-            24 => "Príroda HD".into(),
-            _ => format!("Kanál {n}"),
+            1 => "City One".into(),
+            2 => "City Two".into(),
+            3 => "Sport".into(),
+            4 => "News".into(),
+            5 => "Kids".into(),
+            17 => "Café TV".into(),
+            24 => "Nature HD".into(),
+            _ => format!("Channel {n}"),
         };
         json!({"channelnumber":n,"subchannelnumber":0,"channelid":600+n,"label":name,"hidden":false})
     }).collect();
@@ -87,7 +87,7 @@ fn names_prefix_order_pages_and_empty_filter() {
     p.quiet();
 
     let (mut f, _peer, web) = start();
-    f.ui.keys("9\nt\ntype ct24\nenter");
+    f.ui.keys("9\nt\ntype cafe\nenter");
     loaded(&mut f, &web);
     screen(&mut f.ui, "channels-name");
     assert_eq!(page(&mut f.ui, 0), 1);
@@ -233,7 +233,7 @@ fn esc_during_open_does_not_close_reopened_panel_or_replay() {
     f.ui.keys("enter\nesc\nh");
     let (req, s) = web.post(OPEN);
     p.recv("Input.Home");
-    f.ui.keys("9\nt\ntype ct24");
+    f.ui.keys("9\nt\ntype cafe");
     loaded(&mut f, &web);
     respond(
         s,
@@ -282,7 +282,7 @@ fn fullscreen(classic: bool, kind: &str, live: bool) -> (Fake, Peer) {
     p.answer("Player.GetProperties", json!({"speed":1,"live":live}));
     p.answer(
         "Player.GetItem",
-        json!({"item":{"type":kind,"channel":"ČT24","title":"ČT24"}}),
+        json!({"item":{"type":kind,"channel":"Café TV","title":"Café TV"}}),
     );
     f.ui.pump(20);
     (f, p)
@@ -386,12 +386,12 @@ fn missing_exact_number_never_tunes_a_longer_suggestion_by_itself() {
 
 fn stations() -> Value {
     json!({"channels":[
-        {"channelnumber":2,"channelid":802,"label":"Hudobná vlna"},
-        {"channelnumber":1,"channelid":801,"label":"Rádio Hory"},
-        {"channelnumber":3,"channelid":803,"label":"Džez"},
-        {"channelnumber":4,"channelid":804,"label":"Rádio 4"},
-        {"channelnumber":5,"channelid":805,"label":"Naživo","hidden":true},
-        {"channelnumber":6,"channelid":806,"label":"Telka","channeltype":"tv"}
+        {"channelnumber":2,"channelid":802,"label":"Music Wave"},
+        {"channelnumber":1,"channelid":801,"label":"Mountain Radio"},
+        {"channelnumber":3,"channelid":803,"label":"Jazz"},
+        {"channelnumber":4,"channelid":804,"label":"Radio 4"},
+        {"channelnumber":5,"channelid":805,"label":"Live","hidden":true},
+        {"channelnumber":6,"channelid":806,"label":"Telly","channeltype":"tv"}
     ]})
 }
 
@@ -421,7 +421,7 @@ fn tab_clears_input_and_late_tv_cannot_replace_radio() {
     assert_eq!(f.ui.title(), "Radio");
     assert_eq!(page(&mut f.ui, 3), 4);
     assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
-    f.ui.pump(20).keys("t\ntype hudobna");
+    f.ui.pump(20).keys("t\ntype wave");
     assert_eq!(page(&mut f.ui, 0), 1);
     f.ui.keys("tab\n4");
     loaded(&mut f, &web);
@@ -433,7 +433,7 @@ fn radio_names_numbers_empty_and_return_to_tv() {
     let (mut f, _p, web) = start();
     f.ui.keys("9");
     loaded(&mut f, &web);
-    f.ui.keys("t\ntype ct24\ntab");
+    f.ui.keys("t\ntype cafe\ntab");
     assert_eq!(web.answer(GET, stations())["channelgroupid"], "allradio");
     f.ui.pump(20);
     assert_eq!(page(&mut f.ui, 0), 4);
@@ -506,9 +506,9 @@ fn radio_player(classic: bool, pvr: bool, window: i64, minutes: u32) -> (Fake, P
         0
     );
     let item = if pvr {
-        json!({"type":"channel","channel":"Rádio Hory","title":"Iný názov"})
+        json!({"type":"channel","channel":"Mountain Radio","title":"Another title"})
     } else {
-        json!({"type":"unknown","label":"Rádio Hory"})
+        json!({"type":"unknown","label":"Mountain Radio"})
     };
     assert_eq!(
         p.answer("Player.GetItem", json!({"item":item}))["playerid"],
@@ -610,13 +610,13 @@ fn show(title: &str) -> Value {
 
 fn on_air() -> Value {
     json!({"channels":[
-        {"channelnumber":1,"channelid":601,"label":"Jednotka","broadcastnow":show("Čarovné Vianoce")},
-        {"channelnumber":2,"channelid":602,"label":"Dvojka","broadcastnow":show("Zimné príbehy z horských dolín")},
-        {"channelnumber":3,"channelid":603,"label":"Šport","broadcastnow":show("Hokej – finále")},
-        {"channelnumber":4,"channelid":604,"label":"Regióny","broadcastnow":show("Ráno doma")},
-        {"channelnumber":5,"channelid":605,"label":"Šport Extra","broadcastnow":show("Lyžovanie")},
-        {"channelnumber":6,"channelid":606,"label":"Dokumentárny kanál s mimoriadne dlhým názvom","broadcastnow":show("Život na Zemi – Čo skrývajú najhlbšie jaskyne vo Vysokých Tatrách a ako ich skúmajú vedci")},
-        {"channelnumber":7,"channelid":607,"label":"Novinky","broadcastnow":null}
+        {"channelnumber":1,"channelid":601,"label":"City One","broadcastnow":show("A Magical Christmas")},
+        {"channelnumber":2,"channelid":602,"label":"City Two","broadcastnow":show("Winter Tales from the Mountain Valleys")},
+        {"channelnumber":3,"channelid":603,"label":"Sport","broadcastnow":show("Ice Hockey – Final")},
+        {"channelnumber":4,"channelid":604,"label":"Regions","broadcastnow":show("Morning at Home")},
+        {"channelnumber":5,"channelid":605,"label":"Sport Extra","broadcastnow":show("Skiing")},
+        {"channelnumber":6,"channelid":606,"label":"Documentary channel with an unusually long name","broadcastnow":show("Life on Earth – What the deepest caves under the High Peaks hide and how scientists explore them")},
+        {"channelnumber":7,"channelid":607,"label":"News","broadcastnow":null}
     ]})
 }
 
@@ -646,7 +646,7 @@ fn current_programme_uses_strip_and_only_channel_names_are_searchable() {
     screen(&mut f.ui, "now-missing");
     assert_eq!(page(f.ui.keys("t\ntype sport"), 0), 2);
     screen(&mut f.ui, "now-filter");
-    f.ui.keys("backspace\nbackspace\nbackspace\nbackspace\nbackspace\ntype hokej\nenter");
+    f.ui.keys("backspace\nbackspace\nbackspace\nbackspace\nbackspace\ntype hockey\nenter");
     assert!(!f
         .ui
         .hits()
@@ -662,8 +662,8 @@ fn radio_programme_and_damaged_entries_do_not_change_tuning() {
     loaded(&mut f, &web);
     f.ui.keys("tab");
     let mut data = stations();
-    data["channels"][1]["broadcastnow"] = show("Vysílání 08:00 - 10:00");
-    data["channels"][0]["broadcastnow"] = show("Ľudové piesne");
+    data["channels"][1]["broadcastnow"] = show("Programme 08:00 - 10:00");
+    data["channels"][0]["broadcastnow"] = show("Folk Songs");
     data["channels"][2]["broadcastnow"] = json!({"title":"Bad","starttime":"bad","endtime":null});
     data["channels"][3]["broadcastnow"] = show("Future");
     data["channels"][3]["broadcastnow"]["starttime"] = json!("2026-12-26 09:00:00");
@@ -692,7 +692,7 @@ fn programme_end_refreshes_once_without_losing_filter_or_selection() {
     assert_eq!(page(&mut f.ui, 1), 2);
     peer.keep_alive(&mut f.ui, 8);
     let mut fresh = on_air();
-    fresh["channels"][4]["broadcastnow"] = json!({"title":"Beh na lyžiach","starttime":"2026-12-26 09:10:00","endtime":"2026-12-26 09:11:00"});
+    fresh["channels"][4]["broadcastnow"] = json!({"title":"Cross-country Skiing","starttime":"2026-12-26 09:10:00","endtime":"2026-12-26 09:11:00"});
     fresh["channels"].as_array_mut().unwrap().reverse();
     assert!(body(&mut f.ui) == expired);
     assert_eq!(web.answer(GET, fresh.clone())["channelgroupid"], "alltv");
@@ -732,7 +732,7 @@ fn channels_at_http_limit_ignore_large_plot_fields_and_reject_oversize() {
     let (req, s) = web.post(GET);
     let mut channels = sample();
     for row in channels["channels"].as_array_mut().unwrap() {
-        row["broadcastnow"] = show("Dokument");
+        row["broadcastnow"] = show("Documentary");
         row["broadcastnow"]["plot"] = json!("x".repeat(1400));
     }
     let mut msg = json!({"id":req["id"],"result":channels}).to_string();

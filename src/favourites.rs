@@ -496,17 +496,17 @@ mod tests {
     fn search_folds_words_and_keeps_distinct_targets_on_refresh() {
         let mut f = Catalogue::default();
         let data = json!({"favourites":[
-            {"type":"media","title":"  [B][COLOR=lime][I]Čierny[/I][/COLOR] [LIGHT]kôň[/LIGHT][/B] [AD]","path":"plugin://a"},
-            {"type":"media","title":"Čierny kôň [AD]","path":"plugin://b"},
-            {"type":"window","title":"Iné","window":"videos"}
+            {"type":"media","title":"  [B][COLOR=lime][I]Crème[/I][/COLOR] [LIGHT]brûlée[/LIGHT][/B] [AD]","path":"plugin://a"},
+            {"type":"media","title":"Crème brûlée [AD]","path":"plugin://b"},
+            {"type":"window","title":"Other","window":"videos"}
         ]});
         f.open();
         f.update(&data);
-        for c in "kon cierNY".chars() {
+        for c in "brulee creME".chars() {
             f.key(Key::Char(c));
         }
         assert_eq!(f.rows().count(), 2);
-        assert_eq!(f.selected().unwrap().title, "Čierny kôň [AD]");
+        assert_eq!(f.selected().unwrap().title, "Crème brûlée [AD]");
         f.key(Key::Down);
         let mut changed = data.clone();
         changed["favourites"].as_array_mut().unwrap().reverse();
@@ -515,7 +515,10 @@ mod tests {
             f.selected().unwrap().request()["params"]["item"]["file"],
             "plugin://b"
         );
-        assert_eq!(fold("ŽLUŤOUČKÝ kôň a\u{301}"), "zlutoucky kon a");
+        assert_eq!(
+            fold("ČĎĽŇŘŠŤŽ Crème BRÛLÉE a\u{301}"),
+            "cdlnrstz creme brulee a"
+        );
     }
 
     #[test]
@@ -535,10 +538,10 @@ mod tests {
             {"channelnumber":240,"channelid":6,"label":"Later"},
             {"channelnumber":24,"subchannelnumber":10,"channelid":33,"label":"Regional"},
             {"channelnumber":24,"subchannelnumber":2,"channelid":99,"label":"Local"},
-            {"channelnumber":24,"channelid":65,"label":"ČT24"}
+            {"channelnumber":24,"channelid":65,"label":"Café TV"}
         ]});
         list.update_channels(Kind::Video, &fresh);
-        assert_eq!(list.selected().unwrap().title, "24  ČT24");
+        assert_eq!(list.selected().unwrap().title, "24  Café TV");
         list.channel_key(Key::Down);
         list.update_channels(Kind::Video, &fresh);
         assert_eq!(list.selected().unwrap().title, "24.2  Local");

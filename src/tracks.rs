@@ -375,9 +375,9 @@ mod tests {
                 "https://example.invalid/list.m3u8?key=1",
                 "",
             ),
-            ("Leto.mkv", "smb://nas/filmy/Leto.mkv", "Leto.mkv"),
-            ("JOJ | [B]Film[/B]", "plugin://demo/?id=5", "JOJ | Film"),
-            ("Čo? Áno & nie", "/media/7.mp4", "Čo? Áno & nie"),
+            ("Summer.mkv", "smb://nas/films/Summer.mkv", "Summer.mkv"),
+            ("TV | [B]Film[/B]", "plugin://demo/?id=5", "TV | Film"),
+            ("What? Yes & no", "/media/7.mp4", "What? Yes & no"),
         ] {
             assert_eq!(shown(&json!(label), file), want);
         }
@@ -387,8 +387,8 @@ mod tests {
     fn track_labels_name_what_kodi_knows() {
         for (v, want) in [
             (
-                json!({"language":"slo","name":"Slovenské"}),
-                "Slovak · Slovenské",
+                json!({"language":"fre","name":"Français"}),
+                "French · Français",
             ),
             (
                 json!({"language":"unk","name":"AAC ","channels":2}),

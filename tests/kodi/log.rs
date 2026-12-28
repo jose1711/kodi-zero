@@ -53,7 +53,7 @@ fn demo() -> String {
         .map(|i| entry(i, "info", &format!("Opening video {i}")))
         .collect::<String>();
     data += &entry(23, "warning", "Stream buffer low");
-    data += &entry(24, "info", "Playing Šíre pláne");
+    data += &entry(24, "info", "Playing Wide Open Plains");
     data += &entry(25, "error", "Script failed");
     data +=
         "Traceback (most recent call last)\n  File demo.py, line 27\nValueError: Unknown station\n";
@@ -172,7 +172,7 @@ fn empty_filter_long_line_and_invalid_utf8() {
     wait_change(d, &loading);
     screen(d, "log-empty");
     d.keys("f");
-    let mut data = entry(5, "info", &format!("{} end", "Bratislava123".repeat(90))).into_bytes();
+    let mut data = entry(5, "info", &format!("{} end", "Mountain12345".repeat(90))).into_bytes();
     data.extend_from_slice(b"Bad byte: \xff\n");
     tail(get(&web, CORE), &data);
     wait_change(d, &loading);

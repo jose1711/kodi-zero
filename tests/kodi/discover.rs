@@ -104,10 +104,10 @@ fn first_run_connects_to_a_found_kodi() {
     let (mut f, net, file, kodi) = first_run();
     let app = net.asked();
     screen(&mut f.ui, "found-searching");
-    net.answer(app, "Kodi (Obývačka)", kodi, Some(8123));
-    net.answer(app, "Spálňa", 9090, None);
+    net.answer(app, "Kodi (Living room)", kodi, Some(8123));
+    net.answer(app, "Study", 9090, None);
     // The same answer again adds nothing.
-    net.answer(app, "Spálňa", 9090, None);
+    net.answer(app, "Study", 9090, None);
     f.ui.pump(30);
     screen(&mut f.ui, "found");
     // The selection went to the first Kodi. Enter fills the form, Enter saves.
@@ -119,7 +119,7 @@ fn first_run_connects_to_a_found_kodi() {
     assert_eq!(saved[0]["host"], "127.0.0.1");
     assert_eq!(saved[0]["port"], kodi);
     assert_eq!(saved[0]["http_port"], 8123);
-    assert_eq!(saved[0]["name"], "Obývačka");
+    assert_eq!(saved[0]["name"], "Living room");
     f.connect();
     // Nobody asks once the list is closed.
     f.ui.wait(500);

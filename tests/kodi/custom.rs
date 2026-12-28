@@ -54,7 +54,7 @@ const LAST: &str = "8\nup\nup\nup";
 #[test]
 fn a_method_runs_from_the_end_of_the_menu_and_an_error_is_shown() {
     let (mut f, mut p, _files) = start(&json!([
-        {"name":"Spustiť skript","method":"Addons.ExecuteAddon",
+        {"name":"Run a script","method":"Addons.ExecuteAddon",
          "params":{"addonid":"script.demo","params":{"a":"1"}}},
         {"name":"Clean library","method":"VideoLibrary.Clean","confirm":true},
         {"name":"Update library","method":"VideoLibrary.Scan"},
@@ -87,7 +87,7 @@ fn a_method_runs_from_the_end_of_the_menu_and_an_error_is_shown() {
 
 #[test]
 fn a_builtin_goes_through_eventserver_after_its_check() {
-    let run = r#"RunScript(script.demo,"á b")"#;
+    let run = r#"RunScript(script.demo,"é b")"#;
     let (mut f, mut p, _files) = start(&json!([{"name":"Demo","builtin":run}]));
     let s = udp();
     f.ui.keys(LAST).keys("enter");

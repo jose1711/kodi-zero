@@ -173,7 +173,7 @@ fn running_sync(f: &mut Fake, p: &mut Peer) {
     );
     p.answer(
         "Player.GetItem",
-        json!({"item":{"title":"Podvečer v horách","art":{"thumb":"wide","fanart":"colour"}}}),
+        json!({"item":{"title":"Mountain Sunset","art":{"thumb":"wide","fanart":"colour"}}}),
     );
     f.ui.pump(15);
 }
@@ -266,7 +266,7 @@ fn radio_uses_cover_and_fanart_in_parallel() {
     p.answer("Player.GetProperties", json!({"speed":1,"live":true}));
     p.answer(
         "Player.GetItem",
-        json!({"item":{"type":"channel","label":"Rádio Hory","thumbnail":"logo","fanart":"hills"}}),
+        json!({"item":{"type":"channel","label":"Mountain Radio","thumbnail":"logo","fanart":"hills"}}),
     );
     f.ui.pump(20).wait(170);
     let plain = body(&mut f.ui);
@@ -308,12 +308,12 @@ fn start_station(f: &mut Fake, p: &mut Peer, radio: bool, item: Value) {
 #[test]
 fn station_logos_contrast_and_leave_name_and_keys_readable() {
     for (case, radio, title, mark) in [
-        ("tv", false, "Jednotka", DARK_MARK),
-        ("radio", true, "Rádio Hory", LIGHT_MARK),
+        ("tv", false, "City One", DARK_MARK),
+        ("radio", true, "Mountain Radio", LIGHT_MARK),
         (
             "long",
             false,
-            "Dokumentárny kanál – Príbehy z ďalekých krajín",
+            "Documentary channel – Stories from faraway lands",
             DARK_MARK,
         ),
     ] {
@@ -362,7 +362,7 @@ fn station_logos_contrast_and_leave_name_and_keys_readable() {
 fn classic_only_logo_leaves_plain_background_and_avoids_thumbnail_request() {
     let (mut f, _hosts, mut p, web) = Web::new();
     f.ui.keys("tab");
-    start_station(&mut f, &mut p, false, station("Kanál 2", "icon", "icon"));
+    start_station(&mut f, &mut p, false, station("Channel 2", "icon", "icon"));
     let plain = body(&mut f.ui);
     f.ui.wait(170);
     respond(web.request("icon%2F HTTP"), DARK_MARK);
@@ -378,7 +378,7 @@ fn classic_only_logo_leaves_plain_background_and_avoids_thumbnail_request() {
 #[test]
 fn scheduled_item_refresh_replaces_programme_but_keeps_station_logo() {
     let (mut f, _hosts, mut p, web) = Web::new();
-    start_station(&mut f, &mut p, false, station("Hory", "mark", "first"));
+    start_station(&mut f, &mut p, false, station("Hills", "mark", "first"));
     let plain = body(&mut f.ui);
     f.ui.wait(170);
     respond(web.request("mark%2F HTTP"), DARK_MARK);
@@ -393,7 +393,7 @@ fn scheduled_item_refresh_replaces_programme_but_keeps_station_logo() {
         p.gui(12005);
         f.ui.pump(10);
     }
-    station_sync(&mut f, &mut p, false, station("Hory", "mark", "second"));
+    station_sync(&mut f, &mut p, false, station("Hills", "mark", "second"));
     assert!(body(&mut f.ui) == logo);
     p.quiet();
     f.ui.wait(420);
@@ -446,8 +446,8 @@ fn broken_station_icon_falls_back_to_thumbnail_in_standard_layout() {
 #[test]
 fn compact_classic_logo_yields_to_long_station_name_and_menu() {
     for (name, long) in [
-        ("Jednotka", false),
-        ("Dokumentárny kanál – Príbehy z ďalekých krajín", true),
+        ("City One", false),
+        ("Documentary channel – Stories from faraway lands", true),
     ] {
         let (mut f, _hosts, mut p, web) = Web::new();
         f.ui.keys("tab");
@@ -478,8 +478,8 @@ fn compact_classic_logo_yields_to_long_station_name_and_menu() {
 #[test]
 fn playing_station_has_programme_line_below_name_in_both_layouts() {
     let (mut f, _hosts, mut peer, web) = Web::new();
-    let mut item = station("Jednotka", "station", "");
-    item["item"]["title"] = json!("Čarovné Vianoce v starom meste");
+    let mut item = station("City One", "station", "");
+    item["item"]["title"] = json!("A Magical Christmas in the Old Town");
     start_station(&mut f, &mut peer, false, item);
     let before = body(&mut f.ui);
     f.ui.wait(170);

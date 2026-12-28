@@ -142,7 +142,7 @@ impl Peer {
     }
 
     fn gui(&mut self, id: i64) {
-        self.answer("GUI.GetProperties",json!({"currentwindow":{"id":id,"label":"Filmy"},"currentcontrol":{"label":"Kŕdeľ ďatľov učí koňa spievať"}}));
+        self.answer("GUI.GetProperties",json!({"currentwindow":{"id":id,"label":"Films"},"currentcontrol":{"label":"A flock of woodpeckers teaches a horse to sing"}}));
     }
 
     fn keep_alive(&mut self, ui: &mut Driver, seconds: usize) {
@@ -239,9 +239,9 @@ fn split_utf8_joined_messages_and_text_lifecycle() {
         "{}{}{}",
         json!({"id":gui["id"],"result":{}}),
         json!({"id":active["id"],"result":[]}),
-        json!({"method":"Input.OnInputRequested","params":{"data":{"type":"keyboard","title":"Hľadať film","value":"Žilina "}}})
+        json!({"method":"Input.OnInputRequested","params":{"data":{"type":"keyboard","title":"Search for a film","value":"Café "}}})
     );
-    let split = msg.find('Ž').unwrap() + 1;
+    let split = msg.find('é').unwrap() + 1;
     p.write(&msg.as_bytes()[..split]);
     f.ui.pump(20);
     assert_eq!(f.ui.title(), "Kodi Zero");
@@ -252,7 +252,7 @@ fn split_utf8_joined_messages_and_text_lifecycle() {
     f.ui.keys("type fxzc8\nspace\nenter");
     assert_eq!(
         p.answer("Input.SendText", json!("OK")),
-        json!({"text":"Žilina fxzc8 ","done":true})
+        json!({"text":"Café fxzc8 ","done":true})
     );
     p.notify(
         "Input.OnInputRequested",
@@ -446,7 +446,7 @@ fn remote_screens_routing_and_player_updates() {
     d.pump(20);
     let params=p.answer("Player.GetProperties",json!({"speed":1,"time":{"minutes":21,"seconds":45},"totaltime":{"minutes":49,"seconds":37}}));
     assert_eq!(params["playerid"], 1);
-    p.answer("Player.GetItem",json!({"item":{"showtitle":"Tajomstvá starého mesta","season":2,"episode":3,"title":"Kľúč od zamknutých dverí v podkroví"}}));
+    p.answer("Player.GetItem",json!({"item":{"showtitle":"Secrets of the Old Town","season":2,"episode":3,"title":"The Key to the Locked Door in the Attic"}}));
     d.pump(20);
     screen(d, "video");
     assert_eq!(chip_slots(d), [4, 5, 6, 7, 8]);
@@ -472,7 +472,7 @@ fn remote_screens_routing_and_player_updates() {
     );
     p.answer(
         "Player.GetItem",
-        json!({"item":{"artist":["Štefan a priatelia"],"title":"Cez hory a doliny"}}),
+        json!({"item":{"artist":["Stephen and Friends"],"title":"Over Hills and Valleys"}}),
     );
     d.pump(20);
     screen(d, "music");
@@ -508,7 +508,7 @@ fn live_channel_then_long_selection_after_stop() {
     );
     p.answer(
         "Player.GetItem",
-        json!({"item":{"type":"channel","channel":"Kanál 7","title":"Správy z regiónov"}}),
+        json!({"item":{"type":"channel","channel":"Channel 7","title":"News from the Regions"}}),
     );
     d.pump(20);
     screen(d, "live");
@@ -516,7 +516,7 @@ fn live_channel_then_long_selection_after_stop() {
     assert_eq!(p.answer("Player.Stop", json!("OK"))["playerid"], 1);
     p.notify("Player.OnStop", json!({}));
     d.pump(20).wait(150);
-    p.answer("GUI.GetProperties",json!({"currentwindow":{"id":10000,"label":"Dokumentárne filmy a prírodopisné seriály"},"currentcontrol":{"label":"Pozorovanie vzácnych živočíchov v chránených oblastiach Nízkych Tatier počas letných mesiacov"}}));
+    p.answer("GUI.GetProperties",json!({"currentwindow":{"id":10000,"label":"Documentaries and nature series"},"currentcontrol":{"label":"Watching rare animals in the protected areas of the Low Mountains during the summer months"}}));
     p.answer("Player.GetActivePlayers", json!([]));
     d.pump(20);
     screen(d, "long-selection");
@@ -842,17 +842,17 @@ fn osd_and_music_menu_prioritize_selection_and_keep_playback() {
         (
             12901,
             "video",
-            "Ovládanie videa",
-            "Zvuk a titulky",
-            "Tajomstvá starého mesta",
+            "Video controls",
+            "Audio and subtitles",
+            "Secrets of the Old Town",
             "video-osd",
         ),
         (
             10502,
             "audio",
-            "Hudba",
-            "Obľúbené skladby",
-            "Cez hory a doliny",
+            "Music",
+            "Favourite songs",
+            "Over Hills and Valleys",
             "music-menu",
         ),
     ] {
@@ -919,9 +919,9 @@ fn slow_addon_then_response_resumes_polling_on_same_socket() {
     assert!(f.listener.accept().is_err());
 }
 
-const LIVING: &str = "Obývačka";
-const LONG: &str = "Spálňa na poschodí pri veľkej knižnici a čitateľskom kresle";
-const STUDY: &str = "Pracovňa";
+const LIVING: &str = "Living room";
+const LONG: &str = "Bedroom upstairs by the big bookcase and the reading chair";
+const STUDY: &str = "Study";
 
 struct Hosts {
     file: std::path::PathBuf,
@@ -1173,7 +1173,7 @@ fn rename_step_and_add_keep_socket_but_editing_active_port_reconnects() {
     let (mut f, hosts) = Hosts::start(&[LIVING, STUDY], 0);
     let mut p = f.connect();
     f.ui.keys("p\nenter\ntab\ntab\nspace\ntype TV\nenter");
-    assert_eq!(f.ui.title(), "Obývačka TV");
+    assert_eq!(f.ui.title(), "Living room TV");
     f.ui.keys("6\nbackspace\nbackspace\ntype 42\nenter");
     assert_eq!(hosts.saved()["step"], 42);
     let addr = hosts.sockets[1].local_addr().unwrap();
@@ -1212,7 +1212,7 @@ fn save_error_retains_current_connection_and_unsaved_form() {
     assert_eq!(hosts.saved()["instances"][0]["name"], LIVING);
     fs::remove_dir(blocked).unwrap();
     f.ui.keys("enter");
-    assert_eq!(hosts.saved()["instances"][0]["name"], "Obývačkaabc");
+    assert_eq!(hosts.saved()["instances"][0]["name"], "Living roomabc");
 }
 
 #[test]

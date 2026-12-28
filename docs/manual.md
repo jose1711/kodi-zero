@@ -320,7 +320,7 @@ Type a number and press **F**. For example, **9 → 2 → 4 → F**
 tunes channel 24 in the current list. Exact matches come first, followed by numbers starting
 with those digits. If the exact number is missing, use R/X to pick
 a suggestion. Press **T** and type a name to filter without accents or case
-(`ct24` finds `ČT24`).
+(`cafe` finds `Café TV`).
 
 You can type while the list loads. Press F when the channel is visible.
 An early F without a selection is ignored. The list refreshes on each
@@ -360,7 +360,7 @@ or forwards it.
 ## Favourites and artwork
 
 Press **0** or choose **8 → Favourites**. After **T**, type words
-from a title in any order. Case and Slovak accents are ignored.
+from a title in any order. Case and accents are ignored.
 F plays a file or opens a folder and Z returns.
 The list refreshes on each visit and stays in memory until you switch Kodi.
 The maximum JSON reply is 1 MiB. A plug-in item can still launch via

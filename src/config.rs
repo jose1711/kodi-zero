@@ -251,7 +251,7 @@ mod tests {
         }
         let mut cfg = Config::parse(" demo.invalid ", "9090", "15").unwrap();
         cfg.pins = vec!["TvOn".into(), "Log".into()];
-        cfg.instances[0].login("Jožo", " a:\"b ").unwrap();
+        cfg.instances[0].login("Zoë", " a:\"b ").unwrap();
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path), Some(cfg));
         let mode = fs::metadata(&path).unwrap().permissions().mode();
@@ -293,7 +293,7 @@ mod tests {
             {"host":"one.invalid","port":9090},
             {"host":"bad host","port":1234},
             {"host":"two.invalid","port":0},
-            {"host":"three.invalid","port":7777,"name":"  Čítacia izba  "}
+            {"host":"three.invalid","port":7777,"name":"  Reading café  "}
         ]});
         for (index, expected) in [(4, 1), (3, 0), (99, 0), (-1, 0)] {
             data["active"] = index.into();
@@ -302,7 +302,7 @@ mod tests {
             assert_eq!(cfg.instances.len(), 2);
             assert_eq!(cfg.active, expected);
             assert_eq!(cfg.instances[0].label(), "one.invalid");
-            assert_eq!(cfg.instances[1].label(), "Čítacia izba");
+            assert_eq!(cfg.instances[1].label(), "Reading café");
             assert_eq!(cfg.step, 10);
         }
         fs::remove_file(path).unwrap();
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn full_list_round_trips_with_long_unicode_names_and_limits() {
         let path = std::env::temp_dir().join(format!("limit-{}.json", std::process::id()));
-        let name = "Ľščť".repeat(16);
+        let name = "Éçñü".repeat(16);
         let host = "a".repeat(240);
         let k = Instance::parse(&host, "9090", &name).unwrap();
         assert!(Instance::parse(&host, "9090", &(name + "a")).is_err());

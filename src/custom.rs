@@ -232,7 +232,7 @@ mod tests {
             json!({"name":"A","method":"A.B","params":"x"}),
             json!({"name":"A","builtin":"C","params":{}}),
             json!({"name":"A","builtin":"C\0D"}),
-            json!({"name":"A","builtin":"ľ".repeat(496)}),
+            json!({"name":"A","builtin":"é".repeat(496)}),
             json!({"name":"A","builtin":"x".repeat(991)}),
             json!({"name":"A","builtin":"C","confirm":"yes"}),
         ] {

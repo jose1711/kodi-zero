@@ -9,32 +9,32 @@ fn addons(enabled: bool) -> Value {
     json!({"addons":[
         {"addonid":"script.video.news","name":"Script","enabled":true},
         {"addonid":"plugin.program.demo","name":"Program","enabled":true},
-        {"addonid":"plugin.video.cinema","name":"[B]Kino[/B]","enabled":true},
+        {"addonid":"plugin.video.cinema","name":"[B]Movies[/B]","enabled":true},
         {"addonid":"plugin.video.disabled","name":"Disabled","enabled":false},
         {"addonid":"plugin.video.youtube","name":"YouTube","enabled":enabled},
-        {"addonid":"plugin.video.archive","name":"Televízny archív","enabled":true},
-        {"addonid":"plugin.video.docs","name":"Dokumentárne filmy","enabled":true},
-        {"addonid":"plugin.video.shows","name":"Seriály","enabled":true}
+        {"addonid":"plugin.video.archive","name":"TV archive","enabled":true},
+        {"addonid":"plugin.video.docs","name":"Documentaries","enabled":true},
+        {"addonid":"plugin.video.shows","name":"Series","enabled":true}
     ]})
 }
 
 fn menu() -> Value {
     json!({"files":[
-        {"filetype":"directory","label":"Nové videá","file":format!("{YT}new/")},
-        {"filetype":"directory","label":"Obľúbené videá","file":format!("{YT}liked/")},
-        {"filetype":"directory","label":"Playlisty","file":format!("{YT}playlists/")},
-        {"filetype":"file","label":"Prepnúť používateľa","file":format!("{YT}users/switch/")},
-        {"filetype":"file","label":"Odhlásiť sa","file":format!("{YT}sign/out/")}
+        {"filetype":"directory","label":"New videos","file":format!("{YT}new/")},
+        {"filetype":"directory","label":"Liked videos","file":format!("{YT}liked/")},
+        {"filetype":"directory","label":"Playlists","file":format!("{YT}playlists/")},
+        {"filetype":"file","label":"Switch user","file":format!("{YT}users/switch/")},
+        {"filetype":"file","label":"Sign out","file":format!("{YT}sign/out/")}
     ]})
 }
 
 fn results() -> Value {
     json!({"files":[
-        {"filetype":"directory","label":"Kanály","file":format!("{YT}channels/")},
-        {"filetype":"directory","label":"Playlisty","file":format!("{YT}lists/")},
-        {"filetype":"file","label":"[COLOR=red]Vysoké Tatry[/COLOR] – zimný prechod cez dolinu a návrat po západe slnka","file":format!("{YT}play/?video_id=sample"),"duration":120},
-        {"filetype":"file","label":"Štrbské pleso z výšky","file":format!("{YT}play/?video_id=second")},
-        {"filetype":"directory","label":"Túry s Ľubom","file":format!("{YT}channel/")}
+        {"filetype":"directory","label":"Channels","file":format!("{YT}channels/")},
+        {"filetype":"directory","label":"Playlists","file":format!("{YT}lists/")},
+        {"filetype":"file","label":"[COLOR=red]High Peaks[/COLOR] – a winter crossing of the valley and the way back after sunset","file":format!("{YT}play/?video_id=sample"),"duration":120},
+        {"filetype":"file","label":"Crystal Lake from above","file":format!("{YT}play/?video_id=second")},
+        {"filetype":"directory","label":"Hikes with Luke","file":format!("{YT}channel/")}
     ]})
 }
 
@@ -89,7 +89,7 @@ fn nested_back_restores_filter_selection_and_launch_resumes() {
     f.ui.pump(20);
     assert_eq!(f.ui.title(), "YouTube");
     screen(&mut f.ui, "youtube-menu");
-    f.ui.keys("t\ntype videa\nenter\nx");
+    f.ui.keys("t\ntype videos\nenter\nx");
     let parent = list_frame(&mut f.ui);
     f.ui.keys("enter");
     assert_eq!(
@@ -105,7 +105,7 @@ fn nested_back_restores_filter_selection_and_launch_resumes() {
         web.answer(DIR, results())["directory"],
         format!("{YT}liked/")
     );
-    f.ui.pump(20).keys("t\ntype ples\nenter");
+    f.ui.pump(20).keys("t\ntype lake\nenter");
     let selected = list_frame(&mut f.ui);
     f.ui.keys("f");
     assert_eq!(f.ui.title(), "Kodi Zero");
@@ -114,7 +114,7 @@ fn nested_back_restores_filter_selection_and_launch_resumes() {
         json!({"item":{"file":format!("{YT}play/?video_id=second")}})
     );
     f.ui.keys("e");
-    assert_eq!(f.ui.title(), "Obľúbené videá");
+    assert_eq!(f.ui.title(), "Liked videos");
     assert!(list_frame(&mut f.ui) == selected);
     f.ui.keys("enter");
     assert_eq!(f.ui.toast(), Some("Already opening an item"));
@@ -142,7 +142,7 @@ fn cancel_drops_old_response_even_during_another_load() {
     assert!(web.0.accept().is_err());
     reply(next, json!({"files":[]}));
     f.ui.pump(20);
-    assert_eq!(f.ui.title(), "Kino");
+    assert_eq!(f.ui.title(), "Movies");
     screen(&mut f.ui, "addon-empty");
     f.ui.keys("enter\nesc\nesc");
     assert_eq!(f.ui.title(), "Kodi Zero");
@@ -156,7 +156,7 @@ fn slow_directory_allows_remote_and_only_one_request() {
     f.ui.keys("enter");
     let req = web.post(DIR);
     p.keep_alive(&mut f.ui, 31);
-    f.ui.keys("enter\nt\ntype nove videa").wait(1000);
+    f.ui.keys("enter\nt\ntype new videos").wait(1000);
     assert_eq!(f.ui.status().as_deref(), Some("Online"));
     p.gui(10000);
     p.answer("Player.GetActivePlayers", json!([]));
@@ -186,11 +186,11 @@ fn cancelled_slow_plugin_does_not_cause_reconnect_or_change_screen() {
 #[test]
 fn youtube_query_sends_only_on_confirmation_and_opens_play_without_dialog() {
     let (mut f, mut p, web) = start();
-    f.ui.keys("q\ntype tatry");
+    f.ui.keys("q\ntype peaks");
     screen(&mut f.ui, "youtube-query");
     p.quiet();
     assert!(web.0.accept().is_err());
-    f.ui.keys("esc\nq\ntype tatry");
+    f.ui.keys("esc\nq\ntype peaks");
     p.quiet();
     assert!(web.0.accept().is_err());
     f.ui.keys("enter");
@@ -198,7 +198,7 @@ fn youtube_query_sends_only_on_confirmation_and_opens_play_without_dialog() {
     f.ui.pump(20);
     assert_eq!(
         web.answer(DIR, results())["directory"],
-        format!("{YT}kodion/search/query/?q=tatry")
+        format!("{YT}kodion/search/query/?q=peaks")
     );
     f.ui.pump(20).keys("down\ndown");
     assert_eq!(f.ui.title(), "YouTube results");
@@ -273,7 +273,7 @@ fn thousand_files_filter_and_launch_last_match() {
     let (mut f, _p, web) = root();
     f.ui.keys("down\ndown\nenter");
     let (req, mut stream) = web.post(DIR);
-    let files:Vec<_>=(0..1000).map(|i|json!({"filetype":"file","file":format!("plugin://plugin.video.cinema/play/{i}"),"label":format!("[B]Príbeh číslo {i}[/B]"),"thumbnail":""})).collect();
+    let files:Vec<_>=(0..1000).map(|i|json!({"filetype":"file","file":format!("plugin://plugin.video.cinema/play/{i}"),"label":format!("[B]Story number {i}[/B]"),"thumbnail":""})).collect();
     let data = json!({"id":req["id"],"result":{"files":files}}).to_string();
     write!(
         stream,
@@ -298,7 +298,7 @@ fn thousand_files_filter_and_launch_last_match() {
     }
     let page = super::paging::page(&mut f.ui, 0);
     super::paging::page(f.ui.keys("right"), page);
-    f.ui.keys("t\ntype 999 pribeh\nenter\nenter");
+    f.ui.keys("t\ntype 999 story\nenter\nenter");
     assert_eq!(
         web.post("Player.Open").0["params"]["item"]["file"],
         "plugin://plugin.video.cinema/play/999"
@@ -312,14 +312,14 @@ fn tv_keyboard_submits_into_same_pending_folder() {
     let req = web.post(DIR);
     p.notify(
         "Input.OnInputRequested",
-        json!({"title":"Hľadať film","value":"Čaj "}),
+        json!({"title":"Search for a film","value":"Café "}),
     );
     f.ui.pump(20);
     screen(&mut f.ui, "addon-keyboard");
     f.ui.keys("type fox\nenter");
     assert_eq!(
         p.answer("Input.SendText", json!("OK")),
-        json!({"text":"Čaj fox","done":true})
+        json!({"text":"Café fox","done":true})
     );
     p.notify("Input.OnInputFinished", Value::Null);
     f.ui.pump(15).wait(300);
@@ -394,7 +394,7 @@ fn keyboard_notification_racing_cancel_closes_once_without_interrupting_a_new_fo
 #[test]
 fn old_filtered_root_does_not_hide_youtube_from_quick_search() {
     let (mut f, _p, web) = root();
-    f.ui.keys("t\ntype kino\nenter\nenter");
+    f.ui.keys("t\ntype movies\nenter\nenter");
     web.answer(DIR,json!({"files":[{"filetype":"file","label":"Track","file":"plugin://plugin.video.cinema/play/1"}]}));
     f.ui.pump(20).keys("enter");
     web.answer("Player.Open", json!("OK"));
@@ -534,7 +534,7 @@ fn disconnect_and_pause_reject_stale_http_results() {
         f.ui.pump(20);
         reply(new, json!({"files":[]}));
         f.ui.pump(20);
-        assert_eq!(f.ui.title(), "Kino");
+        assert_eq!(f.ui.title(), "Movies");
         next.quiet();
     }
 }
@@ -683,7 +683,7 @@ fn shared_tcp_dispatcher_stays_free_during_http_directory() {
     assert_eq!(text["params"], json!({"text":"fox","done":true}));
     reply(held, results());
     f.ui.pump(20);
-    assert_eq!(f.ui.title(), "Kino");
+    assert_eq!(f.ui.title(), "Movies");
     assert!(web.0.accept().is_err());
     stop.send(()).unwrap();
     server.join().unwrap();
@@ -713,9 +713,9 @@ fn typing_ahead_filters_the_new_level_without_sending_stop_or_space() {
 #[test]
 fn early_query_filter_survives_addon_preflight_and_is_not_in_the_url() {
     let (mut f, mut peer, web) = start();
-    f.ui.keys("q\ntype trip\nenter\nt\ntype strbske");
+    f.ui.keys("q\ntype trip\nenter\nt\ntype crystal");
     peer.video_addons(addons(true));
-    f.ui.pump(20).keys("space\ntype pleso");
+    f.ui.pump(20).keys("space\ntype lake");
     let held = web.post(DIR);
     assert_eq!(
         held.0["params"]["directory"],
@@ -735,7 +735,7 @@ const RADIO: &str = "plugin://plugin.audio.radio/";
 
 fn music() -> Value {
     json!({"addons":[
-        {"addonid":"plugin.audio.radio","name":"Rádiá","enabled":true},
+        {"addonid":"plugin.audio.radio","name":"Radio","enabled":true},
         {"addonid":"plugin.audio.disabled","name":"Off","enabled":false},
         {"addonid":"plugin.picture.demo","name":"Pictures","enabled":true},
         {"addonid":"plugin.program.demo","name":"Program","enabled":true}
@@ -753,9 +753,9 @@ fn mixed_addons_merge_sort_deduplicate_and_browse_music() {
     // Reverse the replies and include an add-on reported under both types.
     let mut both = music();
     both["addons"].as_array_mut().unwrap().extend([
-        json!({"addonid":"plugin.video.cinema","name":"Kino","enabled":true}),
+        json!({"addonid":"plugin.video.cinema","name":"Movies","enabled":true}),
         json!({"addonid":"plugin.video.youtube","name":"YouTube","enabled":true}),
-        json!({"addonid":"plugin.audio.music","name":"Hudba","enabled":true}),
+        json!({"addonid":"plugin.audio.music","name":"Jukebox","enabled":true}),
     ]);
     for (req, result) in [(audio, music()), (video, both)] {
         peer.write(
@@ -824,14 +824,14 @@ fn either_addon_query_can_fail_independently() {
 fn audio_search_folder_sends_text_or_cancels_the_same_request() {
     for cancel in [false, true] {
         let (mut f, mut p, web) = start();
-        f.ui.keys("e\nt\ntype radia");
+        f.ui.keys("e\nt\ntype radio");
         p.answer(ADDONS, addons(true));
         p.answer(ADDONS, music());
         f.ui.pump(20).keys("enter\nenter");
         let path = format!("{RADIO}search/");
         web.answer(
             DIR,
-            json!({"files":[{"filetype":"directory","label":"Hľadať","file":path}]}),
+            json!({"files":[{"filetype":"directory","label":"Search","file":path}]}),
         );
         f.ui.pump(20).keys("enter");
         let held = web.post(DIR);
@@ -855,7 +855,7 @@ fn audio_search_folder_sends_text_or_cancels_the_same_request() {
             json!({"files":[{"filetype":"file","label":"Rock","file":format!("{RADIO}rock/")}]}),
         );
         f.ui.pump(25);
-        assert_eq!(f.ui.title(), if cancel { "Rádiá" } else { "Hľadať" });
+        assert_eq!(f.ui.title(), if cancel { "Radio" } else { "Search" });
         assert!(web.0.accept().is_err());
         p.quiet();
     }

@@ -1165,13 +1165,13 @@ mod tests {
                 client.connected(socket.try_clone().unwrap(), cx).unwrap();
                 client.state.online = true;
                 let mut input = Input::manual();
-                input.field.set("Návrh");
+                input.field.set("Résumé");
                 client.state.input = Some(input);
                 // Force EPIPE without a race against reading the peer's FIN.
                 socket.shutdown(Shutdown::Write).unwrap();
                 client.submit(cx);
                 assert!(!client.state.online);
-                assert_eq!(client.state.input.as_ref().unwrap().field.text(), "Návrh");
+                assert_eq!(client.state.input.as_ref().unwrap().field.text(), "Résumé");
                 client.stop(cx);
             }
         }

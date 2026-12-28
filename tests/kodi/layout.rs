@@ -90,7 +90,7 @@ fn video() -> (Fake, Hosts, Peer) {
         "Player.GetProperties",
         json!({"speed":1,"time":{"hours":1,"minutes":20},"totaltime":{"hours":2,"minutes":49}}),
     );
-    p.answer("Player.GetItem",json!({"item":{"showtitle":"Tajomstvá Tatier","title":"Cesta do doliny","season":2,"episode":3}}));
+    p.answer("Player.GetItem",json!({"item":{"showtitle":"Secrets of the Peaks","title":"The Road to the Valley","season":2,"episode":3}}));
     f.ui.pump(20);
     (f, hosts, p)
 }
@@ -160,7 +160,7 @@ fn classic_video_routes_pad_to_seek_and_osd() {
         "Player.GetProperties",
         json!({"speed":0,"time":{"minutes":7},"totaltime":{"minutes":44}}),
     );
-    p.answer("Player.GetItem",json!({"item":{"title":"Najkrajšie miesta v slovenských horách a dolinách","showtitle":"Tajomstvá slovenských národných parkov","season":3,"episode":5}}));
+    p.answer("Player.GetItem",json!({"item":{"title":"The most beautiful places in the mountains and valleys","showtitle":"Secrets of the National Parks","season":3,"episode":5}}));
     f.ui.pump(20);
     screen(&mut f.ui, "classic-long");
     for (key, value) in [

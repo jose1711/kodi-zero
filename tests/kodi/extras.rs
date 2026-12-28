@@ -11,8 +11,8 @@ fn channel(f: &mut Fake, web: &Web, number: u32) {
     web.answer(
         "PVR.GetChannels",
         json!({"channels":[
-            {"channelnumber":1,"channelid":71,"label":"Jednotka"},
-            {"channelnumber":2,"channelid":72,"label":"Dvojka"}
+            {"channelnumber":1,"channelid":71,"label":"City One"},
+            {"channelnumber":2,"channelid":72,"label":"City Two"}
         ]}),
     );
     f.ui.pump(20).keys("f");
@@ -50,7 +50,7 @@ impl Player {
 
     pub(super) fn poll(&mut self, v: &Value) -> bool {
         let result = match v["method"].as_str().unwrap() {
-            "GUI.GetProperties" => json!({"currentwindow":{"id":10025,"label":"Filmy"}}),
+            "GUI.GetProperties" => json!({"currentwindow":{"id":10025,"label":"Films"}}),
             "Player.GetActivePlayers" if self.props.is_null() => json!([]),
             "Player.GetActivePlayers" => json!([{"playerid":1,"type":"video"}]),
             PROPS if v["params"]["properties"][0] == "speed" => self.props.clone(),
@@ -134,7 +134,7 @@ fn k_swaps_the_last_two_channels_and_the_list_survives_a_restart() {
     channel(&mut f, &web, 1);
     channel(&mut f, &web, 2);
     let mut p = Player::new(p);
-    p.plays(&mut f, json!({"speed":1}), "Dvojka");
+    p.plays(&mut f, json!({"speed":1}), "City Two");
     for id in [71, 72, 71] {
         f.ui.keys("k");
         assert_eq!(opened(&mut f, &web)["channelid"], id);
@@ -153,7 +153,7 @@ fn k_swaps_the_last_two_channels_and_the_list_survives_a_restart() {
     f.ui.keys("shift+h");
     screen(&mut f.ui, "recent");
     paging::page(&mut f.ui, 0);
-    f.ui.keys("t\ntype dvoj\nenter\nf");
+    f.ui.keys("t\ntype two\nenter\nf");
     assert_eq!(opened(&mut f, &web)["channelid"], 72);
     p.no_command();
 }
@@ -165,9 +165,9 @@ fn history_keeps_videos_but_no_folders_or_confirmed_actions() {
     p.answer(
         "Favourites.GetFavourites",
         json!({"favourites":[
-            {"title":"Priečinok","type":"window","window":"videos"},
-            {"title":"[B]Horský film[/B]","type":"media","path":"plugin://demo/film"},
-            {"title":"Odhlásiť","type":"media","path":"plugin://plugin.video.youtube/sign/out/"}
+            {"title":"Folder","type":"window","window":"videos"},
+            {"title":"[B]Mountain Film[/B]","type":"media","path":"plugin://demo/film"},
+            {"title":"Sign out","type":"media","path":"plugin://plugin.video.youtube/sign/out/"}
         ]}),
     );
     f.ui.pump(20).keys("f");
@@ -188,7 +188,7 @@ fn history_keeps_videos_but_no_folders_or_confirmed_actions() {
     assert_eq!(action, "plugin://plugin.video.youtube/sign/out/");
     let all = saved(&hosts);
     let items = all.as_object().unwrap().values().next().unwrap();
-    assert_eq!(items[0]["title"], "Horský film");
+    assert_eq!(items[0]["title"], "Mountain Film");
     assert_eq!(items.as_array().unwrap().len(), 1);
 
     // Deleting the Kodi deletes its history.
@@ -205,7 +205,7 @@ fn subtitles_and_audio_are_picked_from_a_list() {
     p.plays(&mut f, film(600, 1), "Film");
     let subs = json!({"subtitleenabled":true,"currentsubtitle":{"index":1},"subtitles":[
         {"index":0,"language":"eng","name":"English"},
-        {"index":1,"language":"slo","name":"Slovenské"},
+        {"index":1,"language":"fre","name":"Français"},
         {"index":2,"language":"cze","name":"","isforced":true}
     ]});
     f.ui.keys("shift+n");
@@ -254,8 +254,8 @@ fn q_adds_to_the_queue_and_the_queue_plays_a_chosen_item() {
     let (mut f, _hosts, p, web) = Web::new();
     let mut p = Player::new(p);
     let list = json!({"favourites":[
-        {"title":"Druhý diel","type":"media","path":"plugin://demo/2"},
-        {"title":"Priečinok","type":"window","window":"videos"}
+        {"title":"Part Two","type":"media","path":"plugin://demo/2"},
+        {"title":"Folder","type":"window","window":"videos"}
     ]});
     f.ui.keys("0");
     p.answer(&mut f, "Favourites.GetFavourites", list.clone());
@@ -264,7 +264,7 @@ fn q_adds_to_the_queue_and_the_queue_plays_a_chosen_item() {
     f.ui.keys("x\nq");
     assert_eq!(f.ui.toast(), Some("Only a video or a song can be queued"));
     f.ui.keys("z");
-    p.plays(&mut f, film(60, 1), "Prvý diel");
+    p.plays(&mut f, film(60, 1), "Part One");
     f.ui.keys("0");
     p.answer(&mut f, "Favourites.GetFavourites", list);
     f.ui.pump(20).keys("d\nq");
@@ -279,7 +279,7 @@ fn q_adds_to_the_queue_and_the_queue_plays_a_chosen_item() {
         &mut f,
         "Playlist.GetItems",
         json!({"items":[
-            {"title":"Prvý diel","label":"Prvý diel","file":"plugin://demo/1"},
+            {"title":"Part One","label":"Part One","file":"plugin://demo/1"},
             {"title":"","label":"2","file":"plugin://demo/2"}
         ]}),
     );
@@ -400,7 +400,7 @@ fn timer_for_the_end_follows_pause_seek_and_stop() {
             cancelled(&s);
             assert_eq!(f.ui.toast(), Some("Sleep timer cancelled"));
         }
-        p.plays(&mut f, film(5, 1), "Ďalší film");
+        p.plays(&mut f, film(5, 1), "Next film");
         power::quiet(&s);
     }
 }
@@ -446,7 +446,7 @@ fn end_timer_never_outlives_what_it_waits_for() {
                 if case == 1 {
                     p.props = Value::Null;
                 } else {
-                    p.title = "Iný film";
+                    p.title = "Another film";
                 }
                 for _ in 0..6 {
                     p.idle(&mut f);
@@ -467,7 +467,7 @@ fn end_timer_refuses_the_edge_of_a_possible_live_stream() {
     let mut p = Player::new(p);
     let props = json!({"speed":1,"time":{"minutes":33,"seconds":7},
         "totaltime":{"minutes":33,"seconds":40}});
-    p.plays(&mut f, props, "Kanál");
+    p.plays(&mut f, props, "Channel");
     panel(&mut f, &mut p);
     f.ui.keys("x\nx\nx\nf\nd\nx\nx\nx\nx\nf");
     assert_eq!(f.ui.toast(), Some("Needs a playing video with a known end"));
@@ -481,7 +481,7 @@ fn k_returns_to_the_last_item_when_something_else_plays_or_the_launch_failed() {
     channel(&mut f, &web, 2);
     let mut p = Player::new(p);
     let other = json!({"title":"Film","file":"/media/film.mkv","mediapath":"/media/film.mkv"});
-    let two = json!({"type":"channel","id":72,"channel":"Dvojka","title":"Správy"});
+    let two = json!({"type":"channel","id":72,"channel":"City Two","title":"News"});
     p.item = Some(other);
     p.plays(&mut f, film(60, 1), "");
     f.ui.keys("k");
@@ -520,10 +520,10 @@ fn queue_is_read_around_the_current_item() {
     let mut p = Player::new(p);
     let mut props = film(60, 1);
     props["position"] = json!(250);
-    p.plays(&mut f, props, "Pieseň 251");
+    p.plays(&mut f, props, "Song 251");
     f.ui.keys("shift+q");
     let items: Vec<_> = (230..330)
-        .map(|i| json!({"title":format!("Pieseň {}", i + 1),"file":format!("/m/{i}.mp3")}))
+        .map(|i| json!({"title":format!("Song {}", i + 1),"file":format!("/m/{i}.mp3")}))
         .collect();
     let asked = p.answer(&mut f, "Playlist.GetItems", json!({"items":items}));
     assert_eq!(asked["limits"], json!({"start":230,"end":330}));
