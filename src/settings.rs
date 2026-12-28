@@ -19,6 +19,7 @@ pub enum Panel {
     Pick,
     Details,
     Screen,
+    Explorer,
     Log,
     Learn,
     Camera,
@@ -357,6 +358,7 @@ impl Remote {
             | Panel::Pick
             | Panel::Details
             | Panel::Screen
+            | Panel::Explorer
             | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
@@ -396,6 +398,10 @@ impl Remote {
             }
             Panel::Camera => {
                 self.camera_off(cx);
+                Panel::Remote
+            }
+            Panel::Explorer => {
+                self.explorer.stop(cx);
                 Panel::Remote
             }
             Panel::Screen => {

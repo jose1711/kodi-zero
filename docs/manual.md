@@ -75,7 +75,7 @@ another set. **8** is always the menu.
 | **Fn**, what plays | Subtitles | Audio track | Go to time | Play queue |
 | **Ctrl**, tools | Debug mode | Codec info | Kodi log | Update the video library |
 | **Alt**, the TV | TV on | TV standby | Sleep timer | TV and power |
-| **Sym**, Zero's screen | Details of what plays | [TV screen](#tv-screen-on-zero) | Previous channel or item | Camera to TV |
+| **Sym**, on Zero | [Details of what plays](#details-of-what-plays) | [TV screen](#tv-screen-on-zero) | [RPC explorer](#rpc-explorer) | [Camera to TV](#camera-to-tv) |
 
 Tap Shift, Fn, Ctrl or Sym and then the digit, or hold them together. The
 keyboard keeps those four for the next key. Alt has to be held. The sets are there
@@ -474,6 +474,30 @@ Kodi has to allow control over HTTP and by EventServer, as for the
 in its folder for temporary files and overwrites it each time. While the
 screensaver dims the TV, the picture is dark too. Some devices leave a playing
 video out of the picture, so only the menus over it are visible.
+
+## RPC explorer
+
+Press **Shift+R**, or **Sym** and **6**, for a list of every JSON-RPC method
+that the connected Kodi has. **T** filters it and **F** opens a method: what it
+does, what it takes and which permission it needs. **F** again runs it.
+
+Type the parameters as `name=value` with spaces between them. The needed ones
+are already there.
+
+| Write | Kodi gets |
+| --- | --- |
+| `playerid=1 properties=title,year` | `{"playerid": 1, "properties": ["title", "year"]}` |
+| `limits.end=20` | `{"limits": {"end": 20}}` |
+| `item.file="/films/Long Valley.mkv"` | `{"item": {"file": "/films/Long Valley.mkv"}}` |
+| `{"playerid": 1}` | The same JSON |
+
+The answer opens in lines, **R** and **X** move by a line, **D** and **G** by a
+page. An answer may have 1 MiB, so limit long lists. Only methods that read run
+at once. All others ask first, because they may change or delete something in
+Kodi. The explorer keeps what you typed until the app closes. A method that
+you use often can become one of your [custom commands](#custom-commands).
+
+Kodi has to allow control over HTTP.
 
 ## Cover or key pad
 

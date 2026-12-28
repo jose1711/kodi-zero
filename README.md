@@ -17,6 +17,7 @@ A keyboard remote for Kodi 21 on the M5Stack CardputerZero.
 - TV over HDMI-CEC, or over infrared with codes learned from the TV remote
 - Wake on LAN, suspend, shutdown and reboot
 - Kodi's screen shown on Zero, to control it from another room
+- Every JSON-RPC method of Kodi to read about, run and see the answer
 - Zero's own camera shown on the TV (not on CardputerZero Lite, which has none)
 - Finds Kodi on the local network by itself
 - Several Kodi instances and a viewer of the Kodi log

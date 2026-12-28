@@ -1358,6 +1358,9 @@ mod details;
 #[path = "kodi/screen.rs"]
 mod tv_screen;
 
+#[path = "kodi/explorer.rs"]
+mod explorer;
+
 #[path = "kodi/layout.rs"]
 mod layout;
 

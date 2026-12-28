@@ -38,6 +38,7 @@ enum Target {
     Directory(String, Kind),
     File(String),
     Window(String, String),
+    Method(String),
 }
 
 #[derive(Clone)]
@@ -105,6 +106,10 @@ impl Entry {
             format!("{number}.{sub}  {}", entry.title)
         };
         Some(entry)
+    }
+
+    pub fn method(name: &str) -> Self {
+        Self::new(name.into(), &Value::Null, Target::Method(name.into()))
     }
 
     pub fn current(&self, now: i64) -> Option<&crate::programme::Programme> {
@@ -250,6 +255,7 @@ impl Entry {
             Target::Channel { .. } => 0,
             Target::File(path) | Target::Directory(path, _) => path.capacity(),
             Target::Window(a, b) => a.capacity() + b.capacity(),
+            Target::Method(name) => name.capacity(),
         };
         target + self.title.capacity() + self.thumbnail.capacity() + self.folded.capacity()
     }
@@ -263,6 +269,7 @@ impl Entry {
             Target::Channel { id, .. } => rpc("Player.Open", json!({"item":{"channelid":id}})),
             Target::Directory(path, kind) => directory(path, *kind),
             Target::File(path) => rpc("Player.Open", json!({"item":{"file":path}})),
+            Target::Method(name) => rpc(name, json!({})),
             Target::Window(window, param) => {
                 let mut args = json!({"window":window});
                 if !param.is_empty() {

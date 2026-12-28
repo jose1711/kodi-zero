@@ -91,7 +91,16 @@ impl Error {
 /// What Kodi says about a custom command that it did not take.
 pub fn refusal(error: &Value) -> String {
     let why = error["message"].as_str().unwrap_or("Command rejected");
-    let why: String = why.chars().take(80).collect();
+    let mut why: String = why.chars().take(80).collect();
+    // Which value is wrong, and in what way.
+    let stack = &error["data"]["stack"];
+    let inner = &stack["property"];
+    let reason = inner["message"].as_str().or(stack["message"].as_str());
+    if let Some(reason) = reason {
+        let name = inner["name"].as_str().or(stack["name"].as_str());
+        let name = name.map_or(String::new(), |n| format!("{n}: "));
+        why.extend(format!(" {name}{reason}").chars().take(120));
+    }
     format!("Kodi: {why}")
 }
 
@@ -508,6 +517,19 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_names_the_wrong_value() {
+        let mut e = serde_json::json!({"code":-32602,"message":"Invalid params."});
+        assert_eq!(refusal(&e), "Kodi: Invalid params.");
+        e["data"]["stack"] = serde_json::json!({"name":"playerid","message":"Invalid type"});
+        assert_eq!(refusal(&e), "Kodi: Invalid params. playerid: Invalid type");
+        e["data"]["stack"]["property"]["message"] = "Not in the list".into();
+        assert_eq!(
+            refusal(&e),
+            "Kodi: Invalid params. playerid: Not in the list"
+        );
+    }
     use std::net::{Ipv4Addr, TcpListener};
 
     #[test]

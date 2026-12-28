@@ -205,7 +205,7 @@ fn streams(kind: Kind, v: &Value) -> String {
 }
 
 /// Text in lines, as the add-on or the file has them.
-fn prose(v: &Value) -> Vec<String> {
+pub(crate) fn prose(v: &Value) -> Vec<String> {
     let raw: String = v.as_str().unwrap_or("").chars().take(PROSE).collect();
     let mut lines: Vec<String> = Vec::new();
     for line in plain(&raw, '\n').lines() {
@@ -390,7 +390,7 @@ fn at_most(max: usize, mut lines: Vec<String>) -> Vec<String> {
     lines
 }
 
-fn column(t: &Theme) -> Rect {
+pub(crate) fn column(t: &Theme) -> Rect {
     let area = Bars::top().content(t);
     Rect::new(
         area.x + t.m.margin,
