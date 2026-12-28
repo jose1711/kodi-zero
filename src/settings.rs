@@ -21,6 +21,7 @@ pub enum Panel {
     Screen,
     Explorer,
     Intercom,
+    Fanart,
     Log,
     Learn,
     Camera,
@@ -195,6 +196,7 @@ impl Remote {
             self.logo.clear(cx);
             self.poster.clear(cx);
             self.background.clear(cx);
+            self.gallery.clear(cx);
             if let Some(k) = next.current() {
                 self.client.http_changed(k, cx);
             }
@@ -361,6 +363,7 @@ impl Remote {
             | Panel::Screen
             | Panel::Explorer
             | Panel::Intercom
+            | Panel::Fanart
             | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
@@ -413,6 +416,11 @@ impl Remote {
             Panel::Screen => {
                 self.screen.close(cx);
                 Panel::Remote
+            }
+            // It was opened from the details or from the remote.
+            Panel::Fanart if self.client.state.details.is_some() => {
+                self.panel = Panel::Details;
+                return self.follow_details(cx);
             }
             Panel::Details => {
                 self.client.state.details = None;

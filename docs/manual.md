@@ -451,6 +451,22 @@ programme. When another item starts, its details replace the old ones.
 
 While nothing plays, **I** opens Kodi's info for the selected item on the TV.
 
+## Fanart on the whole display
+
+Press **Shift+F** on the remote or in the details to see the fanart of what
+plays on the whole display, without the dimming of the background. It works
+also with the fanart background switched off.
+
+| Key | Action |
+| --- | --- |
+| D or G | The other pictures that Kodi has: thumbnail and poster |
+| 0 | Hide the line with the keys or show it again |
+| Space, S, J, L, V, B, M | Play or pause, stop, seek, volume and mute, as on the remote |
+| Z | Back |
+
+A wide picture loses a little at the edges to fill the display, a poster is
+shown whole. The pictures come over Kodi's HTTP server.
+
 ## TV screen on Zero
 
 Press **Shift+S**, or **Sym** and **5**, to see Kodi's screen on Zero, for
@@ -459,11 +475,16 @@ example to control Kodi from another room.
 | Key | Action |
 | --- | --- |
 | R X D G, F, Z, C, H, I, O | Control Kodi as on the remote. A new picture follows |
-| Space, S, J, L, V, B, M, N | Playback, volume and subtitles, as on the remote |
+| Space, J, L, V, B, M, N | Playback, volume and subtitles, as on the remote |
 | 1 to 9 | Look closer at one of nine parts, 1 is the top left |
 | 0 | The whole screen. Pressed there, it hides the line with the keys or shows it again |
+| A | Take new pictures one after another, about one a second. **A** again stops it |
+| S | Save the picture on Zero in `Pictures/Kodi`, up to 1920 pixels wide |
 | Tab | Take a new picture |
 | Esc | Leave |
+
+**S** does not stop the film here. Take care with **A** on battery: the display
+stays on until you stop it, leave or lose the connection.
 
 It is a picture and not a video. A new one comes about two seconds after the
 last key, and a dot in the corner says that it is on its way. When Kodi asks
@@ -471,7 +492,9 @@ for text, the remote opens so that you can type.
 
 Kodi has to allow control over HTTP and by EventServer, as for the
 [TV buttons](#tv-power-and-sleep-timer). It keeps one picture, `kodi-zero.png`,
-in its folder for temporary files and overwrites it each time. While the
+and overwrites it each time: in memory (`/dev/shm`) on Linux, otherwise in its
+folder for temporary files, where **A** takes a picture only every five seconds
+or so. While the
 screensaver dims the TV, the picture is dark too. Some devices leave a playing
 video out of the picture, so only the menus over it are visible.
 

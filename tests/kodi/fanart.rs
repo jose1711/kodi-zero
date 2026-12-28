@@ -495,3 +495,58 @@ fn playing_station_has_programme_line_below_name_in_both_layouts() {
         f.ui.keys("tab");
     }
 }
+
+#[test]
+fn shift_f_shows_the_pictures_of_what_plays_alone() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    toggle(&mut f.ui);
+    // Nothing plays yet.
+    f.ui.keys("shift+f");
+    assert_eq!(f.ui.toast(), Some("Nothing playing"));
+    f.ui.keys("tab");
+    video(&mut f, &mut p, json!({"fanart":"scene","poster":"cover"}));
+    let remote = body(&mut f.ui);
+    f.ui.keys("shift+f").wait(10);
+    let loading = body(&mut f.ui);
+    respond(web.request("scene%2F?width=640&height=640 HTTP"), WIDE);
+    wait_change(&mut f.ui, &loading);
+    shot(&mut f.ui, "gallery-scene");
+    let scene = body(&mut f.ui);
+
+    // 0 hides the keys, and the same picture is there without them.
+    f.ui.keys("0");
+    shot(&mut f.ui, "gallery-bare");
+    f.ui.keys("0");
+    assert!(scene == body(&mut f.ui));
+
+    f.ui.keys("g").wait(10);
+    let loading = body(&mut f.ui);
+    respond(web.request("cover%2F?width=640&height=640 HTTP"), POSTER);
+    wait_change(&mut f.ui, &loading);
+    shot(&mut f.ui, "gallery-poster");
+    // Both are kept, and the last leads to the first.
+    f.ui.keys("g").wait(10);
+    assert!(scene == body(&mut f.ui));
+    f.ui.keys("d\nd").wait(10);
+    assert!(scene == body(&mut f.ui));
+    assert!(web.0.accept().is_err());
+
+    f.ui.keys("z");
+    assert!(remote == body(&mut f.ui));
+}
+
+#[test]
+fn a_picture_that_fails_gives_way_to_the_next() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    toggle(&mut f.ui);
+    f.ui.keys("tab");
+    video(&mut f, &mut p, json!({"fanart":"broken","poster":"cover"}));
+    f.ui.keys("shift+f").wait(10);
+    let loading = body(&mut f.ui);
+    respond(
+        web.request("broken%2F?width=640&height=640 HTTP"),
+        b"nonsense",
+    );
+    respond(web.request("cover%2F?width=640&height=640 HTTP"), POSTER);
+    wait_change(&mut f.ui, &loading);
+}

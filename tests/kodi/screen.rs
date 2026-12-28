@@ -4,26 +4,24 @@ use super::power::{action, quiet, udp};
 use super::*;
 use std::net::UdpSocket;
 
-const SHOT: &str = "TakeScreenshot(special://temp/kodi-zero.png,sync)";
-const PATH: &str =
-    "GET /image/image%3A%2F%2Fspecial%253A%252F%252Ftemp%252Fkodi-zero.png%2F?width=";
+const MEMORY: &str = "/dev/shm/kodi-zero.png";
+const DISK: &str = "special://temp/kodi-zero.png";
+const LABEL: &str = "Window(home).Property(kodizero)";
 const FIRST: &[u8] = include_bytes!("../data/ridge.jpg");
 const SECOND: &[u8] = include_bytes!("../data/sunset.jpg");
 
-fn saved(mut stream: TcpStream, status: &str, time: &str) {
-    write!(
-        stream,
-        "HTTP/1.1 {status}\r\nLast-Modified: {time}\r\nContent-Length: 0\r\n\r\n"
-    )
-    .unwrap();
+fn fail(mut stream: TcpStream, status: &str) {
+    write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").unwrap();
 }
 
-fn get(web: &Web, width: u32) -> TcpStream {
+fn get(web: &Web, file: &str, width: u32) -> TcpStream {
     let (header, reader) = web.accept();
-    assert!(
-        header.starts_with(&format!("{PATH}{width} HTTP")),
-        "{header}"
-    );
+    let path = match file {
+        MEMORY => "%252Fdev%252Fshm%252Fkodi-zero.png",
+        _ => "special%253A%252F%252Ftemp%252Fkodi-zero.png",
+    };
+    let want = format!("GET /image/image%3A%2F%2F{path}%2F?width={width} HTTP");
+    assert!(header.starts_with(&want), "{header}");
     reader.into_inner()
 }
 
@@ -40,17 +38,25 @@ fn settings(web: &Web, kodi: &UdpSocket) {
     }
 }
 
-/// Kodi's side of one picture, saved at `time` after `before`.
-fn shoot(web: &Web, kodi: &UdpSocket, before: &str, time: &str, picture: &[u8]) {
-    settings(web, kodi);
-    saved(get(web, 2), "200 OK", before);
-    assert_eq!(action(kodi), SHOT);
-    // Still the old one, then a file that is being written.
-    saved(get(web, 2), "200 OK", before);
-    saved(get(web, 2), "500 Internal Server Error", time);
-    let stream = get(web, 640);
-    saved(stream, "500 Internal Server Error", time);
-    respond(get(web, 640), picture);
+/// The commands for one picture, up to the moment the old one is gone.
+fn shutter(web: &Web, kodi: &UdpSocket, file: &str) {
+    assert_eq!(action(kodi), format!("TakeScreenshot({file})"));
+    let mark = action(kodi);
+    let mark = mark.strip_prefix("SetProperty(kodizero,").unwrap();
+    let mark = mark.strip_suffix(",home)").unwrap();
+    // Not yet: the mark is still the one of the last picture.
+    for (n, seen) in ["", "older", mark].into_iter().enumerate() {
+        let asked = web.answer("XBMC.GetInfoLabels", json!({ LABEL: seen }));
+        assert_eq!(asked, json!({"labels":[LABEL]}), "{n}");
+    }
+}
+
+/// Kodi's side of one picture.
+fn shoot(web: &Web, kodi: &UdpSocket, picture: &[u8]) {
+    shutter(web, kodi, MEMORY);
+    // A file that is being written.
+    fail(get(web, MEMORY, 640), "500 Internal Server Error");
+    respond(get(web, MEMORY, 640), picture);
 }
 
 fn whole(ui: &mut Driver) -> Vec<u16> {
@@ -72,7 +78,8 @@ fn the_screen_is_shown_controlled_and_enlarged() {
     f.ui.keys("shift+s");
     screen(&mut f.ui, "screen-taking");
     let taking = whole(&mut f.ui);
-    shoot(&web, &kodi, "Mon, 1", "Mon, 2", FIRST);
+    settings(&web, &kodi);
+    shoot(&web, &kodi, FIRST);
     wait(&mut f.ui, &taking);
     let first = whole(&mut f.ui);
     if std::env::var_os("KODI_SHOTS").is_some() {
@@ -95,7 +102,7 @@ fn the_screen_is_shown_controlled_and_enlarged() {
     assert!(web.0.accept().is_err());
     f.ui.wait(300);
     let waiting = whole(&mut f.ui);
-    shoot(&web, &kodi, "Mon, 2", "Mon, 3", SECOND);
+    shoot(&web, &kodi, SECOND);
     wait(&mut f.ui, &waiting);
     let second = whole(&mut f.ui);
     assert!(second != first);
@@ -112,8 +119,9 @@ fn a_part_of_a_large_picture_fills_the_screen() {
     let kodi = udp();
     f.ui.keys("shift+s");
     let taking = whole(&mut f.ui);
+    settings(&web, &kodi);
     // The icon is square and larger than the screen of Zero.
-    shoot(&web, &kodi, "", "Mon, 2", include_bytes!("../../icon.png"));
+    shoot(&web, &kodi, include_bytes!("../../icon.png"));
     wait(&mut f.ui, &taking);
     let all = whole(&mut f.ui);
     f.ui.keys("1");
@@ -137,7 +145,8 @@ fn what_is_wrong_is_said_and_tab_tries_again() {
     quiet(&kodi);
     let refused = whole(&mut f.ui);
     f.ui.keys("tab");
-    shoot(&web, &kodi, "Mon, 1", "Mon, 2", FIRST);
+    settings(&web, &kodi);
+    shoot(&web, &kodi, FIRST);
     wait(&mut f.ui, &refused);
     assert_eq!(f.ui.toast(), None);
 }
@@ -171,4 +180,126 @@ fn a_question_for_text_leads_to_the_remote() {
     );
     f.ui.pump(20).keys("type abc\nenter");
     assert_eq!(p.recv("Input.SendText")["params"]["text"], "abc");
+}
+
+/// Opens the screen and answers for the first picture.
+fn opened() -> (Fake, Hosts, Peer, Web, UdpSocket) {
+    let (mut f, hosts, p, web) = Web::new();
+    let kodi = udp();
+    f.ui.keys("shift+s");
+    let taking = whole(&mut f.ui);
+    settings(&web, &kodi);
+    shoot(&web, &kodi, FIRST);
+    wait(&mut f.ui, &taking);
+    (f, hosts, p, web, kodi)
+}
+
+#[test]
+fn a_kodi_without_that_folder_uses_its_own() {
+    let (mut f, _hosts, _p, web) = Web::new();
+    let kodi = udp();
+    f.ui.keys("shift+s");
+    let taking = whole(&mut f.ui);
+    settings(&web, &kodi);
+    shutter(&web, &kodi, MEMORY);
+    fail(get(&web, MEMORY, 640), "404 Not Found");
+    shutter(&web, &kodi, DISK);
+    respond(get(&web, DISK, 640), FIRST);
+    wait(&mut f.ui, &taking);
+    // It is remembered.
+    let first = whole(&mut f.ui);
+    f.ui.keys("tab");
+    shutter(&web, &kodi, DISK);
+    respond(get(&web, DISK, 640), SECOND);
+    wait(&mut f.ui, &first);
+}
+
+#[test]
+fn pictures_come_by_themselves_until_a_stops_them() {
+    let (mut f, _hosts, mut p, web, kodi) = opened();
+    assert!(!f.ui.awake());
+    f.ui.keys("a");
+    assert!(f.ui.awake());
+    let mut before = whole(&mut f.ui);
+    for picture in [SECOND, FIRST, SECOND] {
+        shoot(&web, &kodi, picture);
+        wait(&mut f.ui, &before);
+        before = whole(&mut f.ui);
+        quiet(&kodi);
+        f.ui.wait(800);
+    }
+    // One more is on its way, and the last.
+    f.ui.keys("a");
+    assert!(!f.ui.awake());
+    // The dot shows now.
+    let before = whole(&mut f.ui);
+    shoot(&web, &kodi, FIRST);
+    wait(&mut f.ui, &before);
+    f.ui.wait(2000);
+    quiet(&kodi);
+    assert!(web.0.accept().is_err());
+
+    // Trouble stops it too, and so does leaving.
+    f.ui.keys("a");
+    shutter(&web, &kodi, MEMORY);
+    fail(get(&web, MEMORY, 640), "401 Unauthorized");
+    let end = Instant::now() + Duration::from_secs(3);
+    while f.ui.awake() {
+        assert!(Instant::now() < end);
+        f.ui.pump(10);
+    }
+    assert!(f.ui.toast().is_some());
+    f.ui.keys("a");
+    assert!(f.ui.awake());
+    f.ui.keys("esc");
+    assert!(!f.ui.awake());
+    p.no_command();
+}
+
+#[test]
+fn s_keeps_the_picture_in_full_size_and_does_not_stop_the_film() {
+    let (mut f, hosts, mut p, web, _kodi) = opened();
+    let folder = hosts.file.with_extension("home").join("Pictures/Kodi");
+    let png = include_bytes!("../../icon.png");
+    f.ui.keys("s");
+    respond(get(&web, MEMORY, 1920), png);
+    let end = Instant::now() + Duration::from_secs(3);
+    while f.ui.toast().is_none() {
+        assert!(Instant::now() < end);
+        f.ui.pump(10);
+    }
+    assert_eq!(f.ui.toast(), Some("Saved in Pictures/Kodi"));
+    let files: Vec<_> = fs::read_dir(&folder).unwrap().flatten().collect();
+    assert_eq!(files.len(), 1);
+    let name = files[0].file_name().into_string().unwrap();
+    assert!(
+        name.starts_with("kodi-20") && name.ends_with(".png"),
+        "{name}"
+    );
+    assert_eq!(fs::read(files[0].path()).unwrap(), png);
+    p.no_command();
+
+    // Half a picture is not kept.
+    f.ui.wait(5000).keys("s");
+    respond(get(&web, MEMORY, 1920), &png[..png.len() / 2]);
+    let end = Instant::now() + Duration::from_secs(3);
+    while f.ui.toast() != Some("Cannot read the picture from Kodi") {
+        assert!(Instant::now() < end);
+        f.ui.pump(10);
+    }
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    fs::remove_dir_all(hosts.file.with_extension("home")).unwrap();
+}
+
+#[test]
+fn a_lost_connection_lets_the_display_go_dark() {
+    let (mut f, _hosts, p, _web, _kodi) = opened();
+    f.ui.keys("a");
+    assert!(f.ui.awake());
+    drop(p);
+    let end = Instant::now() + Duration::from_secs(3);
+    while f.ui.awake() {
+        assert!(Instant::now() < end);
+        f.ui.pump(10);
+    }
 }

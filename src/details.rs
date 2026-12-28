@@ -11,7 +11,8 @@ use gh0st_app::prelude::*;
 use serde_json::{json, Value};
 
 /// The keys that keep their meaning while the details are open.
-pub const KEYS: [KeyAction; 8] = [
+pub const KEYS: [KeyAction; 9] = [
+    KeyAction::Fanart,
     KeyAction::Info,
     KeyAction::Play,
     KeyAction::Stop,

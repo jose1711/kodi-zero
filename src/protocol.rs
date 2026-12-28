@@ -113,6 +113,7 @@ pub enum KeyAction {
     TvScreen,
     Explorer,
     Intercom,
+    Fanart,
 }
 
 impl KeyAction {
@@ -293,7 +294,7 @@ pub fn route(
         | Switch | Browse | Channels | Addons | Youtube | TvLouder | TvQuieter | LearnLouder
         | LearnQuieter | TvMute | TvPower | TvInput | LearnMute | LearnPower | LearnInput
         | Recent | Previous | Jump | Subtitles | Tracks | Queue | Camera | TvScreen | Explorer
-        | Intercom => return None,
+        | Intercom | Fanart => return None,
     };
     Some(rpc(input, json!({})))
 }

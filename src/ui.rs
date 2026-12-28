@@ -562,6 +562,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         Panel::Screen => return app.draw_screen(ui),
         Panel::Explorer => return app.draw_explorer(ui),
         Panel::Intercom => return app.draw_intercom(ui),
+        Panel::Fanart => return app.draw_gallery(ui),
         Panel::Recent => return recent(app, ui),
         Panel::Log => return app.client.log.draw(state.online, ui),
         Panel::Found => return app.discover.draw(cfg, ui),

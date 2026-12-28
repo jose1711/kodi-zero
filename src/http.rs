@@ -13,6 +13,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 pub const MAX_BYTES: usize = 1024 * 1024;
+const LARGE: usize = 12 * MAX_BYTES;
 const HEADER: usize = 8192;
 const MAX_WORKERS: usize = 4;
 /// The web server of the connected Kodi, with the login it asks for.
@@ -118,13 +119,13 @@ fn asks_login<'a>(mut lines: impl Iterator<Item = &'a str>) -> bool {
     })
 }
 
-fn length(header: &[u8], tail: bool) -> Result<(usize, bool), Error> {
+fn length(header: &[u8], tail: bool, most: usize) -> Result<(usize, bool), Error> {
     let mut lines = std::str::from_utf8(header)
         .map_err(|_| Error::Http)?
         .lines();
     let status = lines.next().and_then(|line| line.split_whitespace().nth(1));
     match (tail, status) {
-        (true, Some("404")) => return Err(Error::Missing),
+        (_, Some("404")) => return Err(Error::Missing),
         // Kodi also says 401 for a file outside its media sources, but asks for
         // a login only when that is what it wants.
         (true, Some("401")) if !asks_login(lines.clone()) => return Err(Error::Denied),
@@ -179,7 +180,7 @@ fn length(header: &[u8], tail: bool) -> Result<(usize, bool), Error> {
         return Ok((n, first != 0));
     }
     match len {
-        Some(n) if n > MAX_BYTES => Err(Error::Oversize),
+        Some(n) if n > most => Err(Error::Oversize),
         Some(n) if n > 0 => Ok((n, false)),
         _ => Err(Error::Framing),
     }
@@ -201,55 +202,17 @@ fn request(
     deadline: Instant,
     live: impl Fn() -> bool,
 ) -> Result<Vec<u8>, Error> {
-    transfer(peer, path, body, false, deadline, live).map(|body| body.bytes)
+    transfer(peer, path, body, false, MAX_BYTES, deadline, live).map(|body| body.bytes)
 }
 
-/// When Kodi's file was saved, as Kodi writes it. Also a reply without the
-/// file itself, which Kodi gives while it writes the file, tells that.
-pub fn modified(
+/// A picture to keep. It goes to a file and is never decoded here.
+pub fn get_large(
     peer: &Peer,
     path: &str,
     deadline: Instant,
     live: impl Fn() -> bool,
-) -> Result<Option<String>, Error> {
-    let left = || {
-        deadline
-            .checked_duration_since(Instant::now())
-            .filter(|_| live())
-            .ok_or(Error::Http)
-    };
-    let mut stream = TcpStream::connect_timeout(&peer.addr, left()?.min(Duration::from_secs(3)))
-        .map_err(|_| Error::NoConnection)?;
-    stream.set_write_timeout(Some(left()?))?;
-    let auth = peer.auth.as_ref();
-    let auth = auth.map_or(String::new(), |a| format!("Authorization: {a}\r\n"));
-    let addr = peer.addr;
-    stream.write_all(
-        format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{auth}Connection: close\r\n\r\n")
-            .as_bytes(),
-    )?;
-    let mut data = Vec::new();
-    let mut buf = [0; 1024];
-    let end = loop {
-        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
-            break end;
-        }
-        stream.set_read_timeout(Some(left()?))?;
-        let n = stream.read(&mut buf)?;
-        if n == 0 || data.len() > HEADER {
-            return Err(Error::Http);
-        }
-        data.extend_from_slice(&buf[..n]);
-    };
-    let header = String::from_utf8_lossy(&data[..end]);
-    let mut lines = header.lines();
-    if lines.next().and_then(|l| l.split_whitespace().nth(1)) == Some("401") {
-        return Err(Error::Login);
-    }
-    Ok(lines
-        .filter_map(|l| l.split_once(':'))
-        .find(|(key, _)| key.eq_ignore_ascii_case("last-modified"))
-        .map(|(_, value)| value.trim().to_owned()))
+) -> Result<Vec<u8>, Error> {
+    transfer(peer, path, None, false, LARGE, deadline, live).map(|body| body.bytes)
 }
 
 pub fn log_tail(
@@ -259,7 +222,7 @@ pub fn log_tail(
     live: impl Fn() -> bool,
 ) -> Result<(Vec<u8>, bool), Error> {
     let path = format!("/vfs/{}", crate::art::encode(path));
-    transfer(peer, &path, None, true, deadline, live).map(|b| (b.bytes, b.partial))
+    transfer(peer, &path, None, true, MAX_BYTES, deadline, live).map(|b| (b.bytes, b.partial))
 }
 
 fn transfer(
@@ -267,6 +230,7 @@ fn transfer(
     path: &str,
     body: Option<&[u8]>,
     tail: bool,
+    most: usize,
     deadline: Instant,
     live: impl Fn() -> bool,
 ) -> Result<Body, Error> {
@@ -347,7 +311,7 @@ fn transfer(
                 if end > HEADER {
                     return Err(Error::Http);
                 }
-                expected = Some(length(&data[..end], tail)?);
+                expected = Some(length(&data[..end], tail, most)?);
                 data.drain(..end + 4);
             } else if data.len() > HEADER {
                 return Err(Error::Http);
@@ -387,7 +351,11 @@ pub fn ask(
 ) -> Result<Value, Error> {
     let id = req["id"].as_u64();
     let body = req.to_string();
-    let bytes = request(peer, "/jsonrpc", Some(body.as_bytes()), deadline, &live)?;
+    let bytes = match request(peer, "/jsonrpc", Some(body.as_bytes()), deadline, &live) {
+        // Its words are about the log.
+        Err(Error::Missing) => return Err(Error::Http),
+        result => result?,
+    };
     if !live() {
         return Err(Error::Http);
     }
@@ -538,6 +506,7 @@ mod tests {
             length(
                 format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {r}").as_bytes(),
                 true,
+                MAX_BYTES,
             )
         };
         assert_eq!(span("50-131121/131122"), Ok((TAIL, true)));
@@ -554,17 +523,21 @@ mod tests {
         assert_eq!(
             length(
                 b"HTTP/1.1 206 Partial\r\nContent-Range: bytes 0-3/4\r\nContent-Length: 400",
-                true
+                true,
+                MAX_BYTES
             ),
             Err(Error::BadRange)
         );
-        assert_eq!(length(b"HTTP/1.1 403 Forbidden", true), Err(Error::Denied));
+        assert_eq!(
+            length(b"HTTP/1.1 403 Forbidden", true, MAX_BYTES),
+            Err(Error::Denied)
+        );
         let plain = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0";
         let asks = b"HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Basic realm=\"Kodi\"";
-        assert_eq!(length(plain, false), Err(Error::Login));
-        assert_eq!(length(plain, true), Err(Error::Denied));
+        assert_eq!(length(plain, false, MAX_BYTES), Err(Error::Login));
+        assert_eq!(length(plain, true, MAX_BYTES), Err(Error::Denied));
         for tail in [false, true] {
-            assert_eq!(length(asks, tail), Err(Error::Login));
+            assert_eq!(length(asks, tail, MAX_BYTES), Err(Error::Login));
         }
     }
 

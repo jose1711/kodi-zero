@@ -8,7 +8,7 @@ A keyboard remote for Kodi 21 on the M5Stack CardputerZero.
 | ![Favourites](docs/images/favourites-preview.png) | ![Add-ons](docs/images/addons.png) |
 | ![Details of a film](docs/images/details.png) | ![TV and power](docs/images/power.png) |
 
-- Remote with the title, time, progress, cover and dimmed fanart of what plays
+- Remote with the title, time, progress, cover and dimmed fanart of what plays, or the fanart alone on the whole display
 - Cast, plot, lyrics and stream details on Zero's own screen, not over the film
 - Add-ons, YouTube search, favourites, recently opened items and a play queue
 - TV and radio channels by number or name, with the current programme

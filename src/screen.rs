@@ -1,20 +1,30 @@
 //! Kodi's own screen on Zero, for controlling it from another room. Kodi
-//! saves a picture into one file in its folder for temporary files.
+//! saves a picture into one file, which it then serves over HTTP.
 use crate::{
     art::{image_path, isolated},
+    helper::secret,
     http::{self, Error, Peer},
     power::{send, Check},
-    protocol::KeyAction,
+    protocol::{rpc, KeyAction},
     settings::Panel,
     ui::line,
     Remote,
 };
 use gh0st_app::gfx::{Rect, Theme};
 use gh0st_app::prelude::*;
+use gh0st_app::rt::local_at;
+use serde_json::json;
+use std::fs;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const FILE: &str = "special://temp/kodi-zero.png";
+/// The memory of a Linux box, then the disk that every Kodi has.
+const FILES: [&str; 2] = ["/dev/shm/kodi-zero.png", "special://temp/kodi-zero.png"];
+const MARK: &str = "kodizero";
+/// Where a saved one goes, under the home folder.
+const FOLDER: &str = "Pictures/Kodi";
+const FULL: usize = 1920;
 /// The larger one is for looking closer. The smaller fits into one reply
 /// even when the larger does not.
 const WIDTHS: [usize; 2] = [640, 320];
@@ -22,37 +32,48 @@ pub const LIMIT: usize = 640;
 const PATIENCE: Duration = Duration::from_secs(10);
 /// Kodi draws first. A held key takes one picture at the end.
 const SETTLE: u64 = 600;
-/// The time of a file has whole seconds only.
-const APART: Duration = Duration::from_millis(1050);
+/// Between two pictures that come by themselves. The disk gets more rest.
+const PAUSE: [u64; 2] = [700, 5000];
 
 /// The keys that work in Kodi while its screen shows here.
-pub const KEYS: [KeyAction; 18] = {
+pub const KEYS: [KeyAction; 17] = {
     use KeyAction::*;
     [
-        Up, Down, Left, Right, Select, Back, Home, Context, Info, Osd, Play, Stop, Rewind, Forward,
+        Up, Down, Left, Right, Select, Back, Home, Context, Info, Osd, Play, Rewind, Forward,
         Quieter, Louder, Mute, Subtitle,
     ]
 };
 
-type Taken = Result<Picture, &'static str>;
+enum Done {
+    Taken(Picture, SocketAddr, usize),
+    Saved,
+}
+type Outcome = Result<Done, &'static str>;
 
 struct Picture {
     w: usize,
     h: usize,
     px: Vec<u16>,
     small: (usize, usize, Vec<u16>),
-    saved: Instant,
 }
 
 #[derive(Default)]
 pub struct Screen {
     pub helper: Option<PathBuf>,
-    worker: Option<http::Worker<Taken>>,
+    /// Stands in for the home folder in a simulator run.
+    pub home: Option<PathBuf>,
+    worker: Option<http::Worker<Outcome>>,
     picture: Option<Picture>,
     error: Option<&'static str>,
     due: Option<Timer>,
     // A key was pressed while a picture was on its way.
     again: bool,
+    // S waits for the picture on its way.
+    save: bool,
+    /// New pictures come by themselves.
+    auto: bool,
+    to: Option<SocketAddr>,
+    file: usize,
     // One of nine parts, from the top left. None is the whole screen.
     part: Option<usize>,
     // The line with the keys is hidden, for what lies under it.
@@ -60,7 +81,7 @@ pub struct Screen {
 }
 
 /// Averages what falls into a pixel, so that thin letters stay readable.
-fn shrink(px: &[u16], w: usize, h: usize, to: (usize, usize)) -> Vec<u16> {
+pub(crate) fn shrink(px: &[u16], w: usize, h: usize, to: (usize, usize)) -> Vec<u16> {
     let span = |i: usize, from: usize, to: usize| {
         let start = i * from / to;
         start..((i + 1) * from).div_ceil(to).clamp(start + 1, from)
@@ -86,7 +107,7 @@ fn shrink(px: &[u16], w: usize, h: usize, to: (usize, usize)) -> Vec<u16> {
 }
 
 /// The largest size of the same shape inside `room`.
-fn fit(w: usize, h: usize, room: (usize, usize)) -> (usize, usize) {
+pub(crate) fn fit(w: usize, h: usize, room: (usize, usize)) -> (usize, usize) {
     if w * room.1 >= h * room.0 {
         (room.0, (h * room.0 / w).max(1))
     } else {
@@ -94,78 +115,122 @@ fn fit(w: usize, h: usize, room: (usize, usize)) -> (usize, usize) {
     }
 }
 
-fn unpack(data: &[u8], saved: Instant) -> Option<Picture> {
+/// Width, height and pixels, as `--decode-screen` writes them.
+pub(crate) fn pixels(data: &[u8]) -> Option<(usize, usize, Vec<u16>)> {
     let (size, pixels) = data.split_at_checked(4)?;
     let w = u16::from_le_bytes([size[0], size[1]]) as usize;
     let h = u16::from_le_bytes([size[2], size[3]]) as usize;
     if !(1..=LIMIT).contains(&w) || !(1..=LIMIT).contains(&h) || pixels.len() != w * h * 2 {
         return None;
     }
-    let px: Vec<_> = pixels
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|p| u16::from_le_bytes(*p))
-        .collect();
+    let px = pixels.as_chunks::<2>().0.iter();
+    Some((w, h, px.map(|p| u16::from_le_bytes(*p)).collect()))
+}
+
+fn unpack(data: &[u8]) -> Option<Picture> {
+    let (w, h, px) = pixels(data)?;
     let t = Theme::default();
     let (sw, sh) = fit(w, h, (t.m.width as usize, t.m.height as usize));
     let small = (sw, sh, shrink(&px, w, h, (sw, sh)));
-    Some(Picture {
-        w,
-        h,
-        px,
-        small,
-        saved,
-    })
+    Some(Picture { w, h, px, small })
 }
 
-fn take(peer: &Peer, exe: &Path, last: Option<Instant>, live: impl Fn() -> bool + Copy) -> Taken {
-    let deadline = Instant::now() + PATIENCE;
-    let mut to = peer.addr;
+/// What a worker needs to talk to this Kodi.
+struct Way {
+    peer: Peer,
+    exe: PathBuf,
+    // EventServer, once its settings are read.
+    to: Option<SocketAddr>,
+    file: usize,
+}
+
+/// Asks Kodi for its settings, as every command over EventServer does.
+fn event_server(
+    way: &Way,
+    deadline: Instant,
+    live: impl Fn() -> bool + Copy,
+) -> Result<SocketAddr, &'static str> {
+    let mut to = way.peer.addr;
     for check in [Check::Enabled, Check::Interfaces, Check::Port] {
         let mut request = check.request();
         request["id"] = 1.into();
-        let v = http::ask(peer, &request, false, deadline, live).map_err(|e| e.message())?;
+        let v = http::ask(&way.peer, &request, false, deadline, live).map_err(|e| e.message())?;
         match (check, v["value"].as_u64().map(u16::try_from)) {
             (Check::Port, Some(Ok(port @ 1..))) => to.set_port(port),
             (Check::Enabled | Check::Interfaces, _) if v["value"] == true => {}
             _ => return Err(check.advice()),
         }
     }
-    let path = image_path(FILE);
-    let time = || http::modified(peer, &format!("{path}?width=2"), deadline, live);
-    if let Some(wait) = last.and_then(|t| APART.checked_sub(t.elapsed())) {
-        std::thread::sleep(wait);
+    Ok(to)
+}
+
+/// Kodi empties the file at once and fills it beside its own drawing, so the
+/// film does not stutter. It runs the commands in order: when the mark is
+/// there, the old picture is gone.
+fn shoot(
+    way: &Way,
+    to: SocketAddr,
+    deadline: Instant,
+    live: impl Fn() -> bool + Copy,
+) -> Result<(), &'static str> {
+    let mark = secret().map_err(|_| "Cannot read random numbers")?;
+    let file = FILES[way.file];
+    send(
+        &[
+            format!("TakeScreenshot({file})"),
+            format!("SetProperty({MARK},{mark},home)"),
+        ],
+        to,
+    )
+    .map_err(|_| "Could not send to EventServer")?;
+    let label = format!("Window(home).Property({MARK})");
+    let mut request = rpc("XBMC.GetInfoLabels", json!({"labels":[label]}));
+    request["id"] = 1.into();
+    loop {
+        std::thread::sleep(Duration::from_millis(80));
+        let v = http::ask(&way.peer, &request, false, deadline, live).map_err(|e| e.message())?;
+        if v[&label] == mark.as_str() {
+            return Ok(());
+        }
+        if !live() || Instant::now() + Duration::from_secs(5) > deadline {
+            return Err("Kodi took no picture. Is UDP to its EventServer blocked?");
+        }
     }
-    let before = time().map_err(|e| e.message())?;
+}
+
+fn take(mut way: Way, live: impl Fn() -> bool + Copy) -> Outcome {
+    let deadline = Instant::now() + PATIENCE;
+    let to = match way.to {
+        Some(to) => to,
+        None => event_server(&way, deadline, live)?,
+    };
     if !live() {
         return Err("");
     }
-    send(&[format!("TakeScreenshot({FILE},sync)")], to)
-        .map_err(|_| "Could not send to EventServer")?;
-    // Never show an old picture as a new one.
-    while time().map_err(|e| e.message())? == before {
-        if !live() || Instant::now() + Duration::from_secs(2) > deadline {
-            return Err("Kodi took no picture. Is UDP to its EventServer blocked?");
-        }
-        std::thread::sleep(Duration::from_millis(120));
-    }
-    let saved = Instant::now();
+    shoot(&way, to, deadline, live)?;
     let mut widths = WIDTHS.iter().peekable();
     while live() && Instant::now() < deadline {
         let Some(width) = widths.peek() else { break };
-        match http::get(peer, &format!("{path}?width={width}"), deadline, live) {
+        let path = image_path(FILES[way.file]);
+        match http::get(&way.peer, &format!("{path}?width={width}"), deadline, live) {
             Ok(bytes) => {
                 let limit = LIMIT * LIMIT * 2 + 4;
-                if let Some(picture) = isolated(exe, "--decode-screen", &bytes, deadline, limit)
-                    .ok()
-                    .and_then(|data| unpack(&data, saved))
+                if let Some(picture) =
+                    isolated(&way.exe, "--decode-screen", &bytes, deadline, limit)
+                        .ok()
+                        .and_then(|data| unpack(&data))
                 {
-                    return Ok(picture);
+                    return Ok(Done::Taken(picture, to, way.file));
                 }
             }
             Err(Error::Oversize) => {
                 widths.next();
+                continue;
+            }
+            // This Kodi has no such folder. The next one is on its disk.
+            Err(Error::Missing) if way.file + 1 < FILES.len() => {
+                way.file += 1;
+                shoot(&way, to, deadline, live)?;
                 continue;
             }
             Err(e @ (Error::Login | Error::NoConnection)) => return Err(e.message()),
@@ -177,6 +242,26 @@ fn take(peer: &Peer, exe: &Path, last: Option<Instant>, live: impl Fn() -> bool 
     Err("Cannot read the picture from Kodi")
 }
 
+/// Keeps the picture that shows, in the size Kodi drew it.
+fn save(way: Way, folder: &Path, name: &str, live: impl Fn() -> bool + Copy) -> Outcome {
+    const FAILED: &str = "Could not save the picture";
+    let deadline = Instant::now() + PATIENCE;
+    let path = image_path(FILES[way.file]);
+    let bytes = http::get_large(&way.peer, &format!("{path}?width={FULL}"), deadline, live)
+        .map_err(|_| "Cannot read the picture from Kodi")?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || !bytes.ends_with(b"IEND\xaeB`\x82") {
+        return Err("Cannot read the picture from Kodi");
+    }
+    fs::create_dir_all(folder).map_err(|_| FAILED)?;
+    let (file, part) = (folder.join(name), folder.join(format!(".{name}.part")));
+    let written = fs::write(&part, bytes).and_then(|()| fs::rename(&part, &file));
+    if written.is_err() {
+        let _ = fs::remove_file(part);
+        return Err(FAILED);
+    }
+    Ok(Done::Saved)
+}
+
 impl Screen {
     pub fn stop(&mut self, cx: &mut Cx) {
         if let Some(job) = self.worker.take() {
@@ -186,12 +271,19 @@ impl Screen {
             cx.cancel(t);
         }
         self.again = false;
+        self.save = false;
+        // The address may be another one next time.
+        self.to = None;
     }
 
     pub fn close(&mut self, cx: &mut Cx) {
         self.stop(cx);
+        if self.auto {
+            cx.keep_awake(false);
+        }
         *self = Self {
             helper: self.helper.take(),
+            home: self.home.take(),
             ..Self::default()
         };
     }
@@ -230,21 +322,81 @@ impl Remote {
             self.screen.again = true;
             return;
         }
+        if std::mem::take(&mut self.screen.save) {
+            // The picture that shows is still in Kodi.
+            self.screen.again = true;
+            return self.screen_save(cx);
+        }
+        self.screen_work(cx, |way, live| take(way, live));
+    }
+
+    fn screen_work(
+        &mut self,
+        cx: &mut Cx,
+        work: impl FnOnce(Way, &dyn Fn() -> bool) -> Outcome + Send + 'static,
+    ) {
         let exe = self.screen.helper.clone();
         let exe = exe.or_else(|| std::env::current_exe().ok());
         let (Some(peer), Some(exe)) = (self.client.http_peer(), exe) else {
             return;
         };
-        let last = self.screen.picture.as_ref().map(|p| p.saved);
-        let job = self.client.background(cx, move |live| {
-            take(&peer, &exe, last, || live.strong_count() > 0)
-        });
+        let way = Way {
+            peer,
+            exe,
+            to: self.screen.to,
+            file: self.screen.file,
+        };
+        let job = self
+            .client
+            .background(cx, move |live| work(way, &|| live.strong_count() > 0));
         self.screen.error = None;
         match job {
             Ok(job) => self.screen.worker = Some(job),
             Err(_) => self.screen.error = Some("HTTP busy. Press Tab to try again"),
         }
         cx.redraw();
+    }
+
+    fn screen_save(&mut self, cx: &mut Cx) {
+        if self.screen.picture.is_none() {
+            return;
+        }
+        if self.screen.worker.is_some() {
+            self.screen.save = true;
+            return;
+        }
+        let home = self.screen.home.clone();
+        let home = home.or_else(|| cx.data_dir().ancestors().nth(3).map(Path::to_owned));
+        let Some(home) = home else {
+            return;
+        };
+        let t = local_at(self.client.now());
+        let name = format!(
+            "kodi-{}-{:02}-{:02}-{:02}{:02}{:02}.png",
+            t.year,
+            t.month + 1,
+            t.day,
+            t.hour,
+            t.minute,
+            self.client.now().rem_euclid(60)
+        );
+        self.screen_work(cx, move |way, live| {
+            save(way, &home.join(FOLDER), &name, live)
+        });
+    }
+
+    pub(crate) fn screen_auto(&mut self, on: bool, cx: &mut Cx) {
+        if self.screen.auto != on {
+            self.screen.auto = on;
+            // Nobody presses a key while they watch.
+            cx.keep_awake(on);
+            cx.redraw();
+        }
+        if on {
+            self.screen_take(cx);
+        } else if let Some(t) = self.screen.due.take() {
+            cx.cancel(t);
+        }
     }
 
     /// A new picture once Kodi has had time to react to a key.
@@ -273,12 +425,29 @@ impl Remote {
             .try_recv()
             .unwrap_or(Err("Cannot read the picture from Kodi"))
         {
-            Ok(picture) => self.screen.picture = Some(picture),
-            Err(why) if self.screen.picture.is_some() => cx.toast_tone(Tone::Warning, why),
-            Err(why) => self.screen.error = Some(why),
+            Ok(Done::Taken(picture, to, file)) => {
+                self.screen.picture = Some(picture);
+                self.screen.to = Some(to);
+                self.screen.file = file;
+            }
+            Ok(Done::Saved) => cx.toast("Saved in Pictures/Kodi"),
+            Err(why) => {
+                self.screen.to = None;
+                self.screen.save = false;
+                self.screen_auto(false, cx);
+                if self.screen.picture.is_some() {
+                    cx.toast_tone(Tone::Warning, why);
+                } else {
+                    self.screen.error = Some(why);
+                }
+            }
         }
-        if std::mem::take(&mut self.screen.again) {
+        if std::mem::take(&mut self.screen.save) {
+            self.screen_save(cx);
+        } else if std::mem::take(&mut self.screen.again) {
             self.screen_take(cx);
+        } else if self.screen.auto && self.screen.due.is_none() {
+            self.screen.due = Some(cx.after(PAUSE[self.screen.file]));
         }
         cx.redraw();
         true
@@ -287,6 +456,8 @@ impl Remote {
     pub(crate) fn screen_key(&mut self, key: Key, cx: &mut Cx) {
         match key {
             Key::Tab => self.screen_take(cx),
+            Key::Char('a') => self.screen_auto(!self.screen.auto, cx),
+            Key::Char('s') => self.screen_save(cx),
             Key::Char(c @ '0'..='9') => {
                 self.screen.part(c);
                 cx.redraw();
@@ -305,12 +476,15 @@ impl Remote {
         if screen.picture.is_none() {
             return bars.hints([("Esc", "back"), ("Tab", "again")]);
         }
-        let zero = if screen.part.is_some() { "all" } else { "off" };
         bars.hints([
             ("Esc", "back"),
-            ("R X", "Kodi"),
-            ("1-9", "zoom"),
-            ("0", zero),
+            if screen.part.is_some() {
+                ("0", "all")
+            } else {
+                ("1-9", "zoom")
+            },
+            ("A", if screen.auto { "stop" } else { "auto" }),
+            ("S", "save"),
         ])
     }
 
@@ -350,7 +524,7 @@ impl Remote {
         let x = area.x + (area.w - w as i32) / 2;
         let y = area.y + (area.h - h as i32) / 2;
         c.blit565(x, y, w as i32, h as i32, stride, px);
-        if screen.worker.is_some() || screen.due.is_some() {
+        if !screen.auto && (screen.worker.is_some() || screen.due.is_some()) {
             // This picture is about to be replaced.
             let dot = Rect::new(area.right() - 11, area.y + 4, 7, 7);
             c.round_rect(dot, 3, t.c.accent);
@@ -379,20 +553,19 @@ mod tests {
 
     #[test]
     fn only_a_whole_frame_is_a_picture() {
-        let now = Instant::now();
         let mut data = vec![2, 0, 1, 0, 1, 2, 3, 4];
-        assert_eq!(unpack(&data, now).unwrap().px, [0x0201, 0x0403]);
+        assert_eq!(unpack(&data).unwrap().px, [0x0201, 0x0403]);
         data.pop();
-        assert!(unpack(&data, now).is_none());
-        assert!(unpack(&[0, 0, 0, 0], now).is_none() && unpack(&[1], now).is_none());
-        assert!(unpack(&[129, 2, 1, 0], now).is_none());
+        assert!(unpack(&data).is_none());
+        assert!(unpack(&[0, 0, 0, 0]).is_none() && unpack(&[1]).is_none());
+        assert!(unpack(&[129, 2, 1, 0]).is_none());
     }
 
     #[test]
     fn nine_parts_reach_every_edge() {
         let mut data = vec![128, 2, 104, 1];
         data.resize(4 + 640 * 360 * 2, 0);
-        let p = unpack(&data, Instant::now()).unwrap();
+        let p = unpack(&data).unwrap();
         let mut s = Screen::default();
         assert_eq!(s.corner(&p, (320, 170)), None);
         for (digit, want) in [('1', (0, 0)), ('5', (160, 95)), ('9', (320, 190))] {

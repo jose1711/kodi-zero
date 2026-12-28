@@ -204,6 +204,11 @@ fn screen(d: &mut Driver, name: &str) {
         d.frame().pixels().contains(&hex("#17b2e7")),
         "{name} missing Kodi blue"
     );
+    shot(d, name);
+}
+
+/// Also for a picture that hides the app's own colours.
+fn shot(d: &mut Driver, name: &str) {
     if std::env::var_os("KODI_SHOTS").is_some() {
         let dir = std::path::Path::new("dist/shots");
         fs::create_dir_all(dir).unwrap();
