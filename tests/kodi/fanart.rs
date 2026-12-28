@@ -536,6 +536,38 @@ fn shift_f_shows_the_pictures_of_what_plays_alone() {
 }
 
 #[test]
+fn the_dimmed_fanart_lies_under_every_page_of_the_details() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    f.ui.keys("tab");
+    video(&mut f, &mut p, json!({"fanart":"scene"}));
+    let remote = body(&mut f.ui);
+    f.ui.wait(410);
+    respond(web.request("scene%2F?width=320 HTTP"), WIDE);
+    wait_change(&mut f.ui, &remote);
+    f.ui.keys("i").pump(20);
+    let cast: Vec<_> = (0..9)
+        .map(|n| json!({"name":format!("Actor {n}"),"role":"Somebody"}))
+        .collect();
+    let item = json!({"title":"The Long Valley","year":1998,"rating":7.4,
+        "cast":cast,"plot":"A quiet valley and those who stayed. ".repeat(12)});
+    p.answer("Player.GetItem", json!({"item":item}));
+    p.answer("XBMC.GetInfoLabels", json!({}));
+    f.ui.pump(20);
+    // The top left corner has no text on any page.
+    let corner = |ui: &mut Driver| ui.frame().pixels()[24 * 320];
+    let mut seen = vec![];
+    for (keys, name) in [("", "facts"), ("x", "cast"), ("z\nf", "plot")] {
+        if !keys.is_empty() {
+            f.ui.keys(keys);
+        }
+        screen(&mut f.ui, &format!("details-fanart-{name}"));
+        seen.push(corner(&mut f.ui));
+    }
+    assert_ne!(seen[0], hex("#0a1218"));
+    assert!(seen.iter().all(|c| *c == seen[0]));
+}
+
+#[test]
 fn a_picture_that_fails_gives_way_to_the_next() {
     let (mut f, _hosts, mut p, web) = Web::new();
     toggle(&mut f.ui);

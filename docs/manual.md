@@ -412,7 +412,8 @@ All attempts for a preview share a four-second deadline.
 The app decodes images in an isolated copy of
 its own executable and holds at most eight small previews in RAM.
 
-Both views show dimmed artwork during playback and pause.
+Both views and the [details](#details-of-what-plays) show dimmed artwork during
+playback and pause.
 Use **8 → Fanart background** to turn it off or back on for all connections.
 It defaults to on. The remote asks Kodi for a 320-pixel-wide image, trying
 fanart first, then a thumbnail and finally a poster. It crops to fill the
@@ -433,7 +434,8 @@ a light backing. Programme changes use the existing playback refresh.
 
 Press **I** during playback and Zero shows the title, year, genre, rating,
 length, director and actors, with the picture and sound format on the last
-line. Nothing appears on the TV.
+line, over the dimmed fanart. **Shift+F** shows the
+[fanart alone](#fanart-on-the-whole-display). Nothing appears on the TV.
 
 | Key | Action |
 | --- | --- |
