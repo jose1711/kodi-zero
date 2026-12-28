@@ -104,6 +104,12 @@ pub enum KeyAction {
     Subtitles,
     Tracks,
     Queue,
+    Weather,
+    CodecInfo,
+    DebugInfo,
+    Library,
+    TvOff,
+    SleepTimer,
 }
 
 impl KeyAction {
@@ -139,6 +145,8 @@ pub enum Call {
     Volume,
     Capabilities,
     Check(crate::power::Event, crate::power::Check),
+    /// Kodi's debug mode: read it, then set the opposite.
+    Debug(Option<bool>),
     System,
     Favourites,
     Channels(Kind),
@@ -159,6 +167,8 @@ pub enum Call {
     /// Player.Open from the user's file.
     CustomOpen,
 }
+
+const DEBUG: &str = "debug.showloginfo";
 
 pub const VIDEO_WINDOW: i64 = 12005;
 pub const VISUALISATION: i64 = 12006;
@@ -266,10 +276,18 @@ pub fn route(
                 json!({"window":"subtitlesearch"}),
             ))
         }
-        Layout | Power | TvOn | Wake | Text | Settings | Switch | Browse | Channels | Addons
-        | Youtube | TvLouder | TvQuieter | LearnLouder | LearnQuieter | TvMute | TvPower
-        | TvInput | LearnMute | LearnPower | LearnInput | Recent | Previous | Jump | Subtitles
-        | Tracks | Queue | Camera => return None,
+        Weather => return Some(rpc("GUI.ActivateWindow", json!({"window":"weather"}))),
+        CodecInfo => {
+            return Some(rpc(
+                "Input.ExecuteAction",
+                json!({"action":"playerprocessinfo"}),
+            ))
+        }
+        Library => "VideoLibrary.Scan",
+        DebugInfo | TvOff | SleepTimer | Layout | Power | TvOn | Wake | Text | Settings
+        | Switch | Browse | Channels | Addons | Youtube | TvLouder | TvQuieter | LearnLouder
+        | LearnQuieter | TvMute | TvPower | TvInput | LearnMute | LearnPower | LearnInput
+        | Recent | Previous | Jump | Subtitles | Tracks | Queue | Camera => return None,
     };
     Some(rpc(input, json!({})))
 }
@@ -306,6 +324,11 @@ impl Call {
                 json!({"properties":["cansuspend","canshutdown","canreboot"]}),
             ),
             Self::Check(_, check) => check.request(),
+            Self::Debug(None) => rpc("Settings.GetSettingValue", json!({"setting":DEBUG})),
+            Self::Debug(Some(on)) => rpc(
+                "Settings.SetSettingValue",
+                json!({"setting":DEBUG,"value":on}),
+            ),
             Self::Subscribe => rpc(
                 "JSONRPC.SetConfiguration",
                 json!({"notifications":{"player":true,"input":true,"application":true}}),

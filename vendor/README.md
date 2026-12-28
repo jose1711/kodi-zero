@@ -95,4 +95,13 @@ Holding 8 for 0.7 s leaves only the pinned rows. The whole menu opens at once
 as before, and any other key ends the hold. Pages that pin nothing work as
 they did.
 
+## Chips under a modifier
+
+[modifier-chips.patch](modifier-chips.patch) adds `Bars::layer_chip`. While
+Shift, Fn, Ctrl or Alt alone is down, the bar shows that set of chips and keys
+4 to 7 run their commands. The driver sends Fn and a digit as F1 to F10, so
+F4 to F8 count as well. 8 stays the menu. A page's own commands come first,
+and while a page is typing the modifiers only type. Help lists the sets.
+Pages without such chips work as before.
+
 Apply all patches in the order given here.

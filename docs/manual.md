@@ -17,6 +17,11 @@ within the local network. It does not reach Kodi over a VPN, in another subnet
 or on Wi-Fi that isolates its clients. It uses multicast DNS and probes no
 addresses or ports.
 
+**Connection refused** means that the host answers but nothing accepts
+connections on the TCP port. Either Kodi is not running, or **Settings →
+Services → Control → Allow remote control from applications on other systems**
+is off. Kodi announces itself even then, so it still appears in the list.
+
 The app saves the IP address of a found Kodi. If the router gives it another
 one later, reserve the address in the router or change the host under **P**.
 
@@ -58,6 +63,29 @@ Press **6** on a row of the menu to pin it, and again to unpin it. Hold **8**
 for 0.7 seconds and only the pinned rows stay. A short press still opens the
 whole menu. These pins have nothing to do with Kodi's own favourites on **0**.
 
+## More actions on 4 to 7
+
+The bottom line shows what **4** to **7** do. Press a modifier and it shows
+another set. **8** is always the menu.
+
+| | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- |
+| | Back | Add-ons | Home | Play or pause, hold to stop |
+| **Shift**, places | Favourites | TV and radio | Home | Weather |
+| **Fn**, what plays | Subtitles | Audio track | Go to time | Play queue |
+| **Ctrl**, tools | Debug mode | Codec info | Kodi log | Update the video library |
+| **Alt**, the TV | TV on | TV standby | Sleep timer | TV and power |
+
+Tap Shift, Fn or Ctrl and then the digit, or hold them together. The keyboard
+keeps those three for the next key. Alt has to be held. The sets are there
+while Kodi is online and no text is being typed. The same actions are in
+menu 8.
+
+**Debug mode** switches Kodi's debug log together with its overlay on the TV,
+and the same key switches it off. **Codec info** works during playback.
+
+Your own commands can take any of these 16 places, see `key` below.
+
 ## Custom commands
 
 Your own rows appear in menu 8 under **Custom**, just above the last section,
@@ -70,7 +98,7 @@ like any other row. Write them on the device into `~/.local/share/kodi-zero/sett
   {"name": "Run my script", "method": "Addons.ExecuteAddon",
    "params": {"addonid": "script.example"}},
   {"name": "Open weather", "builtin": "ActivateWindow(weather)"},
-  {"name": "Reload skin", "builtin": "ReloadSkin()", "confirm": true}
+  {"name": "Skin", "builtin": "ReloadSkin()", "confirm": true, "key": "Ctrl+7"}
 ]
 ```
 
@@ -80,6 +108,7 @@ like any other row. Write them on the device into `~/.local/share/kodi-zero/sett
 | `method`, `params` | A method of the [Kodi JSON-RPC API](https://kodi.wiki/view/JSON-RPC_API) and its parameters, if any |
 | `builtin` | Instead of a method, a [built-in function](https://kodi.wiki/view/List_of_built-in_functions) |
 | `confirm` | `true` asks for a second Enter |
+| `key` | Puts the command on **4** to **7** under Shift, Fn, Ctrl or Alt, for example `Ctrl+7`. It replaces what is [there](#more-actions-on-4-to-7). Seven or eight letters of the name fit, so a short name is best |
 
 The app reads the file when it starts and whenever it returns to the front,
 also after the screen was off. It never writes to it. A row with a mistake is
@@ -228,7 +257,8 @@ Press **1** for TV and power or **2** to wake the TV and select Kodi's
 HDMI input. The panel also offers TV standby and toggle. Enable HDMI-CEC
 and allow remote control from other systems in Kodi. Before sending, Kodi
 Zero checks EventServer, remote access and the configured UDP port
-(normally 9777). A sent message confirms only local UDP transmission.
+(normally 9777). A sent message confirms only local UDP transmission. If Kodi
+does nothing, check that a firewall on its computer lets this UDP port in.
 
 Choose **Sleep timer** for 15, 30, 60 or 90 minutes. Kodi runs two named
 alarms, one to stop playback and one to put the TV on standby. They keep
@@ -348,8 +378,12 @@ tracebacks. **F** refreshes and jumps to the end. **Z** closes the panel.
 
 Kodi HTTP control must allow range requests to the log through VFS.
 The viewer checks the standard CoreELEC/LibreELEC, OSMC and Linux Kodi
-paths. It remembers the working path per connection in memory. It stops
-if the server ignores the range and never polls for updates.
+paths. If the log is in none of them, as on a desktop, it asks Kodi where its
+add-ons are and looks next to them. Kodi serves only files inside a media
+source, so there the folder with the log, or one above it, has to be a
+source of videos, music or pictures. It remembers the working path per
+connection in memory. It stops if the server ignores the range and never
+polls for updates.
 
 The worker masks URL credentials, query values, stream headers, IPTV
 credentials and sensitive fields before display. It may hide the rest
@@ -447,7 +481,9 @@ The remote shows **V** (quieter), **B** (louder), **M** (mute or unmute)
 and **1** (TV and power) whenever Kodi is online. The percentage is Kodi's
 volume. **MUTED** means sound is off even if the level is above zero.
 The app reads the level and mute state once per connection, then follows
-Kodi notifications, including changes from other remotes.
+Kodi notifications, including changes from other remotes. Kodi does not notify
+about a mute over HDMI-CEC, so after **M** the app reads the state again and
+**MUTED** may take up to two seconds to change.
 
 V and B move Kodi's level by 5% and Kodi shows the same level on the TV. They
 never touch the volume of the TV, so 100% is as loud as the TV is set. For

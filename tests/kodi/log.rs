@@ -129,6 +129,33 @@ fn paths_cache_only_in_instance_and_late_reply_is_ignored() {
 }
 
 #[test]
+fn a_desktop_kodi_tells_its_folder_and_it_is_remembered() {
+    let (mut f, _p, web) = start();
+    let d = &mut f.ui;
+    let loading = body(d);
+    for path in [CORE, OSMC, HOME, LIB] {
+        status(get(&web, path), 404);
+    }
+    let params = web.answer(
+        "Addons.GetAddons",
+        json!({"addons":[
+            {"addonid":"skin.estuary","path":"/usr/share/kodi/addons/skin.estuary"},
+            {"addonid":"plugin.demo","path":"/home/demo user/.kodi/addons/plugin.demo"},
+        ]}),
+    );
+    assert_eq!(params, json!({"enabled":"all","properties":["path"]}));
+    let own = "%2Fhome%2Fdemo%20user%2F.kodi%2Ftemp%2Fkodi.log";
+    tail(get(&web, own), demo().as_bytes());
+    wait_change(d, &loading);
+    let shown = body(d);
+    d.keys("f");
+    tail(get(&web, own), demo().as_bytes());
+    wait_change(d, &loading);
+    assert!(body(d) == shown);
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
 fn missing_denied_closed_and_ignored_range_are_distinct() {
     let (mut f, _p, web) = start();
     let d = &mut f.ui;
@@ -136,6 +163,7 @@ fn missing_denied_closed_and_ignored_range_are_distinct() {
     for path in [CORE, OSMC, HOME, LIB] {
         status(get(&web, path), 404);
     }
+    web.answer("Addons.GetAddons", json!({"addons":[]}));
     wait_change(d, &loading);
     screen(d, "log-missing");
     let missing = body(d);
@@ -145,6 +173,11 @@ fn missing_denied_closed_and_ignored_range_are_distinct() {
     screen(d, "log-denied");
     let denied = body(d);
     assert!(denied != missing);
+    // Kodi's answer for a file outside its media sources.
+    d.keys("f");
+    status(get(&web, CORE), 401);
+    wait_change(d, &loading);
+    assert!(body(d) == denied);
     d.keys("f");
     drop(get(&web, CORE));
     wait_change(d, &loading);

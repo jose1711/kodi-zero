@@ -613,10 +613,14 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
     let space = KeyHint::new("Space", if state.playing() { "pause" } else { "play" });
     if !state.online {
         let bottom = t.m.pill_h + 2 * t.m.margin_v;
+        // A host that is only waking up refuses for a while, too.
+        let refused = app.client.refused() && !app.client.waking();
         beside_preview(app, ui, bottom, |ui| {
             ui.space(t.m.margin_v);
             ui.heading(if app.client.waking() {
                 "Waiting for Kodi…"
+            } else if refused {
+                "Connection refused"
             } else if app.client.connecting() {
                 "Connecting…"
             } else {
@@ -629,7 +633,11 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
                 t.c.muted,
                 &format!("{}  ·  {}", active.host, active.port),
             );
-            ui.note(if cfg.classic {
+            ui.note(if refused && cfg.classic {
+                "Allow control from other systems in Kodi"
+            } else if refused {
+                "Is Kodi running? Allow control from other systems in its settings"
+            } else if cfg.classic {
                 "Offline. Keys dropped"
             } else {
                 "Commands are dropped while offline"

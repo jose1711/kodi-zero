@@ -79,7 +79,7 @@ impl Error {
             Self::Oversize => "Kodi HTTP reply exceeds 1 MiB",
             Self::Missing => "Kodi log not found (404)",
             Self::Login => "Kodi wants a login. Check HTTP user and password in P",
-            Self::Denied => "Log access denied",
+            Self::Denied => "Kodi does not share the log. Its folder has to be in a media source",
             Self::IgnoredRange => "Kodi ignored the range request",
             Self::BadRange => "Invalid log range",
             Self::Refused(_) => "Kodi rejected the command",
@@ -102,6 +102,13 @@ struct Body {
     partial: bool,
 }
 
+fn asks_login<'a>(mut lines: impl Iterator<Item = &'a str>) -> bool {
+    lines.any(|line| {
+        line.split_once(':')
+            .is_some_and(|(key, _)| key.eq_ignore_ascii_case("www-authenticate"))
+    })
+}
+
 fn length(header: &[u8], tail: bool) -> Result<(usize, bool), Error> {
     let mut lines = std::str::from_utf8(header)
         .map_err(|_| Error::Http)?
@@ -109,6 +116,9 @@ fn length(header: &[u8], tail: bool) -> Result<(usize, bool), Error> {
     let status = lines.next().and_then(|line| line.split_whitespace().nth(1));
     match (tail, status) {
         (true, Some("404")) => return Err(Error::Missing),
+        // Kodi also says 401 for a file outside its media sources, but asks for
+        // a login only when that is what it wants.
+        (true, Some("401")) if !asks_login(lines.clone()) => return Err(Error::Denied),
         (_, Some("401")) => return Err(Error::Login),
         (true, Some("403")) => return Err(Error::Denied),
         (true, Some("200")) => return Err(Error::IgnoredRange),
@@ -307,18 +317,25 @@ fn post(
 ) -> Result<Value, Error> {
     req["id"] = id.into();
     let deadline = Instant::now() + Duration::from_secs(90);
-    let bytes = request(
-        peer,
-        "/jsonrpc",
-        Some(req.to_string().as_bytes()),
-        deadline,
-        || live.strong_count() > 0,
-    )?;
-    if live.strong_count() == 0 {
+    ask(peer, &req, explain, deadline, || live.strong_count() > 0)
+}
+
+/// One JSON-RPC request. It must carry a numeric "id".
+pub fn ask(
+    peer: &Peer,
+    req: &Value,
+    explain: bool,
+    deadline: Instant,
+    live: impl Fn() -> bool,
+) -> Result<Value, Error> {
+    let id = req["id"].as_u64();
+    let body = req.to_string();
+    let bytes = request(peer, "/jsonrpc", Some(body.as_bytes()), deadline, &live)?;
+    if !live() {
         return Err(Error::Http);
     }
     let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
-    if value["id"].as_u64() != Some(id) {
+    if id.is_none() || value["id"].as_u64() != id {
         return Err(Error::Invalid);
     }
     if value.get("error").is_some() {
@@ -472,9 +489,12 @@ mod tests {
             Err(Error::BadRange)
         );
         assert_eq!(length(b"HTTP/1.1 403 Forbidden", true), Err(Error::Denied));
+        let plain = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0";
+        let asks = b"HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Basic realm=\"Kodi\"";
+        assert_eq!(length(plain, false), Err(Error::Login));
+        assert_eq!(length(plain, true), Err(Error::Denied));
         for tail in [false, true] {
-            let reply = length(b"HTTP/1.1 401 Unauthorized", tail);
-            assert_eq!(reply, Err(Error::Login));
+            assert_eq!(length(asks, tail), Err(Error::Login));
         }
     }
 

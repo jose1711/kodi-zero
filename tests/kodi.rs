@@ -637,6 +637,10 @@ fn volume_and_rpc_errors_are_visible() {
         p.answer("Application.SetMute", json!(true))["mute"],
         "toggle"
     );
+    p.notify(
+        "Application.OnVolumeChanged",
+        json!({"volume":100,"muted":true}),
+    );
     f.ui.pump(20);
     assert!(sound_row(&mut f.ui) != before);
     assert_eq!(f.ui.toast(), None);
@@ -649,6 +653,39 @@ fn volume_and_rpc_errors_are_visible() {
     );
     f.ui.pump(20);
     assert_eq!(f.ui.toast(), Some("Kodi rejected the command"));
+}
+
+#[test]
+fn a_mute_over_cec_is_read_later_because_the_answer_is_out_of_date() {
+    let mut f = Fake::new();
+    let mut p = f.connect();
+    let loud = sound_row(&mut f.ui);
+    let mut muted = None;
+    for now in [true, false, true, false] {
+        let before = sound_row(&mut f.ui);
+        f.ui.keys("m");
+        // Kodi 21 answers before the TV has it, and never notifies.
+        p.answer("Application.SetMute", json!(!now));
+        f.ui.pump(20);
+        assert!(sound_row(&mut f.ui) == before);
+        for state in [!now, now] {
+            f.ui.wait(1000);
+            p.volume(100, state);
+            p.no_command();
+            f.ui.pump(20);
+        }
+        let row = sound_row(&mut f.ui);
+        if now {
+            assert!(row != loud);
+            assert!(muted.get_or_insert_with(|| row.clone()) == &row);
+        } else {
+            assert!(row == loud);
+        }
+        // Then it stops asking.
+        f.ui.wait(1000).pump(5);
+        p.no_command();
+        f.ui.pump(20);
+    }
 }
 
 #[test]
@@ -1311,6 +1348,9 @@ mod custom;
 
 #[path = "kodi/login.rs"]
 mod login;
+
+#[path = "kodi/layers.rs"]
+mod layers;
 
 #[path = "kodi/layout.rs"]
 mod layout;

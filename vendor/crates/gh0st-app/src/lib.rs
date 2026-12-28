@@ -33,7 +33,7 @@ mod tiles;
 mod ui;
 pub mod watch;
 
-pub use bars::{Bars, Chip};
+pub use bars::{Bars, Chip, Layer};
 pub use command::{Command, Commands, Hit, Step};
 pub use dialog::{Answer, Dialog};
 pub use field::{Edit, TextField};
@@ -141,7 +141,7 @@ pub mod embed {
 pub mod prelude {
     pub use crate::{
         Action, Answer, Bars, Chip, Command, Commands, Cx, Dialog, Edit, Form, Grid, Header, Job,
-        JobEvent, Key, KeyHint, List, Page, Pointer, PointerKind, Row, Scroll, Search, Size, Sound,
+        JobEvent, Key, KeyHint, Layer, List, Page, Pointer, PointerKind, Row, Scroll, Search, Size, Sound,
         Step, Steps, Target, TextField, Timer, Tone, Ui, Watch,
     };
 }

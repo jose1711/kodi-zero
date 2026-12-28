@@ -11,6 +11,21 @@ pub(crate) fn digit_code(n: u8) -> u16 {
     }
 }
 
+/// The number key 4 to 8 a code stands for. The driver turns Fn and a digit
+/// into F1 to F10, so F4 to F8 count too.
+pub(crate) fn chip_key(code: u16) -> Option<u8> {
+    match code {
+        5..=9 => Some(code as u8 - 1),
+        62..=66 => Some(code as u8 - 58),
+        _ => None,
+    }
+}
+
+/// F4 to F8, which only Fn and a digit type.
+pub(crate) fn fn_digit(code: u16) -> bool {
+    (62..=66).contains(&code)
+}
+
 /// Movement a press means: the arrow codes and Fn+F/X/Z/C always, and the
 /// letters around F where `letters` move. R is up, X down, D left, G right.
 pub(crate) fn nav(k: &keys::Key, letters: bool) -> Option<keys::Nav> {

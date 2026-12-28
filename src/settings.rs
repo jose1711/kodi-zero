@@ -145,7 +145,7 @@ impl Editor {
                 }
             }
             if old.host == item.host && old.http_port == item.http_port && old.port == item.port {
-                item.log_root = old.log_root;
+                item.log_home = old.log_home.take();
             }
             item.ir = std::mem::take(&mut old.ir);
             *old = item;
@@ -363,7 +363,7 @@ impl Remote {
         cx.reset_interaction();
         self.filter = false;
         self.panel = match &self.panel {
-            Panel::Timer(_) => {
+            Panel::Timer(_) if self.timer_in_power => {
                 let mut list = List::new();
                 list.set_len(4);
                 list.select(3);

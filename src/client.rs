@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 // the SDK, even on failure. A cancelled attempt owns no future session.
 struct Attempt {
     signal: Arc<UnixStream>,
-    result: Receiver<TcpStream>,
+    // `None` means that the host answered but refused the port.
+    result: Receiver<Option<TcpStream>>,
 }
 
 impl Attempt {
@@ -29,15 +30,23 @@ impl Attempt {
         let addr = (cfg.host.clone(), cfg.port);
         std::thread::Builder::new().spawn(move || {
             if let Ok(addrs) = addr.to_socket_addrs() {
+                let mut refused = false;
                 for a in addrs.take(4) {
                     // Pause or a host change may have happened during DNS.
                     if alive.strong_count() == 0 {
                         break;
                     }
-                    if let Ok(s) = TcpStream::connect_timeout(&a, Duration::from_secs(2)) {
-                        let _ = tx.send(s);
-                        break;
+                    match TcpStream::connect_timeout(&a, Duration::from_secs(2)) {
+                        Ok(s) => {
+                            let _ = tx.send(Some(s));
+                            refused = false;
+                            break;
+                        }
+                        Err(e) => refused |= e.kind() == ErrorKind::ConnectionRefused,
                     }
+                }
+                if refused {
+                    let _ = tx.send(None);
                 }
             }
             drop(done);
@@ -59,6 +68,8 @@ struct Session {
     ticks: u8,
     silent_ticks: u8,
     sync_due: bool,
+    /// Ticks that still read the mute state after a change.
+    mute_checks: u8,
     expected_disconnect: u8,
     // A notification has no RPC id. Attribute it to Esc only while that
     // worker is still waiting and no other user action has intervened.
@@ -112,6 +123,10 @@ impl Session {
                 return Err(ErrorKind::TimedOut.into());
             }
             return Ok(());
+        }
+        if self.mute_checks > 0 {
+            self.mute_checks -= 1;
+            self.query(Call::Volume)?;
         }
         self.ticks = (self.ticks + 1) % 4;
         if self.ticks == 0 {
@@ -176,6 +191,8 @@ impl Session {
                     if v.get("error").is_some() {
                         if matches!(call, Call::Check(..)) {
                             cx.toast_tone(Tone::Warning, "Cannot check Kodi EventServer settings");
+                        } else if matches!(call, Call::Debug(_)) {
+                            cx.toast_tone(Tone::Warning, "Kodi cannot switch debug mode");
                         } else if call == Call::Capabilities {
                             cx.toast_tone(Tone::Warning, "Cannot check Kodi power options");
                         } else if call == Call::System {
@@ -300,6 +317,21 @@ impl Session {
                 cx.redraw();
             }
             Call::System => {}
+            Call::Debug(None) => match v["value"].as_bool() {
+                Some(on) => self.query(Call::Debug(Some(!on)))?,
+                None => cx.toast_tone(Tone::Warning, "Kodi cannot switch debug mode"),
+            },
+            Call::Debug(Some(on)) => {
+                if v != true {
+                    cx.toast_tone(Tone::Warning, "Kodi cannot switch debug mode");
+                } else {
+                    cx.toast(if on {
+                        "Debug mode on"
+                    } else {
+                        "Debug mode off"
+                    });
+                }
+            }
             Call::Check(event, check) => {
                 let value = &v["value"];
                 match check {
@@ -449,7 +481,10 @@ impl Session {
             Call::Press(KeyAction::Louder | KeyAction::Quieter) => {
                 update_volume(state, v, &Value::Null, cx);
             }
-            Call::Press(KeyAction::Mute) => update_volume(state, &Value::Null, v, cx),
+            // Over HDMI-CEC Kodi mutes the TV later: it answers with the state
+            // from before and sends no notification. Without CEC there is one.
+            // The first check may still come too early.
+            Call::Press(KeyAction::Mute) => self.mute_checks = 2,
             Call::Press(_) | Call::Text => schedule(refresh, cx),
         }
         Ok(())
@@ -488,6 +523,7 @@ pub struct Client {
     timer: Option<Timer>,
     refresh: Option<Timer>,
     failures: u8,
+    refused: bool,
     wake: Option<Timer>,
     pub last_ip: Option<std::net::Ipv4Addr>,
     http: http::Jobs,
@@ -554,6 +590,19 @@ impl Client {
         self.event(Event::Builtin, cx);
     }
 
+    /// Over the main connection: EventServer needs its own UDP port open and
+    /// never says whether the command arrived.
+    pub fn debug(&mut self, cx: &mut Cx) {
+        let running = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.pending.iter().any(|p| matches!(p.call, Call::Debug(_))));
+        if !running {
+            let call = Call::Debug(None);
+            self.command(call, call.query(), cx);
+        }
+    }
+
     pub fn event(&mut self, event: Event, cx: &mut Cx) {
         if self.checking() {
             cx.toast("Checking EventServer");
@@ -574,6 +623,12 @@ impl Client {
 
     pub fn connecting(&self) -> bool {
         self.attempt.is_some() || self.session.is_some() && !self.state.online
+    }
+
+    /// The last attempt reached the host, but nothing accepts connections on
+    /// the port. Kept during the next attempt, so that the advice stays.
+    pub fn refused(&self) -> bool {
+        self.refused
     }
 
     pub fn stop(&mut self, cx: &mut Cx) {
@@ -633,6 +688,7 @@ impl Client {
             sleep.changed(false, cx);
         }
         self.failures = 0;
+        self.refused = false;
         self.start(cfg, cx);
     }
 
@@ -659,12 +715,16 @@ impl Client {
                 && (self.http.custom()
                     || s.pending.iter().any(|p| {
                         p.call.custom()
-                            || matches!(p.call, Call::Press(_) | Call::Text | Call::Check(..))
+                            || matches!(
+                                p.call,
+                                Call::Press(_) | Call::Text | Call::Check(..) | Call::Debug(_)
+                            )
                     }))
         }) {
             cx.toast_tone(Tone::Warning, "Disconnected. Command unconfirmed");
         }
         self.stop(cx);
+        self.refused = false;
         self.timer = Some(cx.after(if self.waking() {
             2000
         } else {
@@ -685,6 +745,7 @@ impl Client {
             ticks: 0,
             silent_ticks: 0,
             sync_due: false,
+            mute_checks: 0,
             expected_disconnect: 0,
             cancelled: None,
         };
@@ -694,6 +755,7 @@ impl Client {
         self.watch = Some(cx.watch(s.socket.as_raw_fd()));
         self.timer = Some(cx.every(1000));
         self.session = Some(s);
+        self.refused = false;
         Ok(())
     }
 
@@ -708,12 +770,15 @@ impl Client {
         }
         if let Some(a) = self.attempt.take() {
             self.stop(cx);
-            if let Ok(s) = a.result.try_recv() {
+            let result = a.result.try_recv();
+            let refused = matches!(result, Ok(None));
+            if let Ok(Some(s)) = result {
                 if self.connected(s, cx).is_ok() {
                     return;
                 }
             }
             self.failed(cx);
+            self.refused = refused;
         } else if let Some(s) = &mut self.session {
             match s.read(&mut self.state, cx, &mut self.refresh) {
                 Ok(Some(req)) => self.load_folder(req, cx),
@@ -865,8 +930,12 @@ impl Client {
 
     pub fn load_log(&mut self, cfg: &Config, cx: &mut Cx) {
         if let Some(addr) = self.http_peer().filter(|_| self.state.online) {
-            self.log
-                .load(&self.http, addr, cfg.current().and_then(|k| k.log_root), cx);
+            self.log.load(
+                &self.http,
+                addr,
+                cfg.current().and_then(|k| k.log_home.clone()),
+                cx,
+            );
         }
     }
 

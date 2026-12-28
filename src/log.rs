@@ -1,11 +1,17 @@
-use crate::{http, redact};
+use crate::{http, protocol::rpc, redact};
 use gh0st_app::gfx::{widgets::scrollbar, Font, Rect, Theme};
 use gh0st_app::prelude::*;
+use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-// Directories on the Kodi server relative to its VFS root.
-// No local filesystem paths or user input enter the request.
-const ROOTS: [&str; 4] = ["storage", "home/osmc", "home/kodi", "var/lib/kodi"];
+// Where Kodi keeps its data on the usual boxes. A path on this device or
+// user input never enters the request.
+const HOMES: [&str; 4] = [
+    "/storage/.kodi",
+    "/home/osmc/.kodi",
+    "/home/kodi/.kodi",
+    "/var/lib/kodi/.kodi",
+];
 const MARK: i32 = 14;
 
 fn column(t: &Theme) -> Rect {
@@ -84,26 +90,65 @@ fn parse(data: &[u8], partial: bool, font: Font, width: i32) -> Vec<Row> {
     rows
 }
 
-type Tail = Result<(&'static str, Vec<Row>), http::Error>;
+/// Elsewhere, such as on a desktop, the data folder follows from where Kodi has
+/// its add-ons. Kodi does not serve special://logpath over HTTP.
+fn homes(addons: &Value) -> Vec<String> {
+    let mut homes: Vec<String> = Vec::new();
+    for addon in addons["addons"].as_array().into_iter().flatten() {
+        let Some((home, _)) = addon["path"]
+            .as_str()
+            .and_then(|p| p.rsplit_once("/addons/"))
+        else {
+            continue;
+        };
+        // Add-ons of the system lie next to the program.
+        if home.starts_with('/')
+            && !home.starts_with("/usr/")
+            && !HOMES.contains(&home)
+            && !homes.iter().any(|h| h == home)
+        {
+            homes.push(home.into());
+        }
+    }
+    homes.truncate(4);
+    homes
+}
+
+type Tail = Result<(String, Vec<Row>), http::Error>;
 
 fn fetch(
     peer: &http::Peer,
-    preferred: Option<&'static str>,
+    preferred: Option<String>,
     font: Font,
     width: i32,
     live: impl Fn() -> bool,
 ) -> Tail {
     let deadline = Instant::now() + Duration::from_secs(8);
-    let roots = preferred
-        .into_iter()
-        .chain(ROOTS.into_iter().filter(|p| Some(*p) != preferred));
-    for root in roots {
-        let file = format!("/{root}/.kodi/temp/kodi.log");
-        match http::log_tail(peer, &file, deadline, &live) {
+    let read = |home: String| {
+        let (data, partial) =
+            http::log_tail(peer, &format!("{home}/temp/kodi.log"), deadline, &live)?;
+        if !live() {
+            return Err(http::Error::Http);
+        }
+        Ok((home, parse(&data, partial, font, width)))
+    };
+    let usual = HOMES.iter().map(|h| h.to_string());
+    let usual = usual.filter(|h| Some(h) != preferred.as_ref());
+    for home in preferred.iter().cloned().chain(usual) {
+        match read(home) {
             Err(http::Error::Missing) => continue,
-            Err(e) => return Err(e),
-            Ok((data, partial)) if live() => return Ok((root, parse(&data, partial, font, width))),
-            _ => return Err(http::Error::Http),
+            done => return done,
+        }
+    }
+    let mut query = rpc(
+        "Addons.GetAddons",
+        json!({"enabled":"all","properties":["path"]}),
+    );
+    query["id"] = 1.into();
+    for home in homes(&http::ask(peer, &query, false, deadline, &live)?) {
+        match read(home) {
+            Err(http::Error::Missing) => continue,
+            done => return done,
         }
     }
     Err(http::Error::Missing)
@@ -142,7 +187,7 @@ impl Viewer {
         &mut self,
         jobs: &http::Jobs,
         peer: http::Peer,
-        preferred: Option<&'static str>,
+        preferred: Option<String>,
         cx: &mut Cx,
     ) {
         if self.worker.is_some() {
@@ -160,15 +205,15 @@ impl Viewer {
         }
     }
 
-    pub fn ready(&mut self, w: Watch, preferred: &mut Option<&'static str>, cx: &mut Cx) -> bool {
+    pub fn ready(&mut self, w: Watch, preferred: &mut Option<String>, cx: &mut Cx) -> bool {
         if !self.worker.as_ref().is_some_and(|job| job.watch == w) {
             return false;
         }
         cx.unwatch(w);
         if let Some(job) = self.worker.take() {
             match job.result.try_recv().unwrap_or(Err(http::Error::Http)) {
-                Ok((root, rows)) => {
-                    *preferred = Some(root);
+                Ok((home, rows)) => {
+                    *preferred = Some(home);
                     self.rows = rows;
                     self.filter(page(cx.theme()));
                 }
@@ -270,6 +315,30 @@ mod tests {
     fn rows(data: &[u8], partial: bool) -> Vec<Row> {
         let t = Theme::default();
         parse(data, partial, t.f.small, column(&t).w - MARK)
+    }
+
+    #[test]
+    fn the_data_folder_follows_from_the_addons() {
+        let paths = |paths: &[&str]| {
+            let addons: Vec<_> = paths.iter().map(|p| json!({"path":p})).collect();
+            homes(&json!({"addons":addons}))
+        };
+        assert_eq!(
+            paths(&[
+                "/usr/share/kodi/addons/skin.estuary",
+                "/home/user/.kodi/addons/plugin.a",
+                "/home/user/.kodi/addons/plugin.b/",
+                "/home/addons/.var/app/tv.kodi.Kodi/data/addons/plugin.c",
+                "/storage/.kodi/addons/plugin.d",
+                "special://xbmc/addons/plugin.e",
+                "",
+            ]),
+            [
+                "/home/user/.kodi",
+                "/home/addons/.var/app/tv.kodi.Kodi/data"
+            ]
+        );
+        assert!(homes(&Value::Null).is_empty());
     }
 
     #[test]

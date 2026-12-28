@@ -255,6 +255,12 @@ impl Remote {
         }
     }
 
+    pub(crate) fn timer_panel(&mut self, cx: &mut Cx) {
+        cx.reset_interaction();
+        self.panel = Panel::Timer(List::new());
+        self.timer_in_power = false;
+    }
+
     pub(crate) fn draw_power(&self, list: &List, ui: &mut Ui) {
         let rows: Vec<_> = if matches!(self.panel, Panel::Timer(_)) {
             TIMERS.iter().map(|(_, label)| Row::text(label)).collect()
@@ -294,8 +300,8 @@ impl Remote {
         match item {
             Some(Item::Wake) => self.wake(cx),
             Some(Item::Timer) => {
-                cx.reset_interaction();
-                self.panel = Panel::Timer(List::new());
+                self.timer_panel(cx);
+                self.timer_in_power = true;
             }
             Some(Item::Event(mut event)) => {
                 if let Event::Ending(_) = event {

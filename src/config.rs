@@ -24,8 +24,9 @@ pub struct Instance {
     pub user: String,
     pub password: String,
     pub mac: Option<Mac>,
-    // Runtime-only Kodi VFS root, deliberately omitted from settings.json.
-    pub log_root: Option<&'static str>,
+    // Kodi's data folder where the log was found, deliberately omitted from
+    // settings.json.
+    pub log_home: Option<String>,
     // Buttons of the TV this Kodi is connected to.
     pub ir: Codes,
 }
@@ -93,7 +94,7 @@ impl Instance {
             user: String::new(),
             password: String::new(),
             mac: None,
-            log_root: None,
+            log_home: None,
             ir: Codes::default(),
         })
     }

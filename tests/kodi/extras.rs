@@ -577,6 +577,8 @@ fn volume_keys_set_a_level_so_that_kodi_shows_it() {
     // A key also ends a mute, whoever keeps it.
     f.ui.keys("m");
     p.answer("Application.SetMute", json!(true));
+    let event = json!({"volume":100,"muted":true});
+    p.notify("Application.OnVolumeChanged", event);
     f.ui.pump(20).keys("v");
     let unmute = p.answer("Application.SetMute", json!(false));
     assert_eq!(unmute, json!({"mute":false}));

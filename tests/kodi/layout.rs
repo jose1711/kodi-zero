@@ -44,6 +44,43 @@ fn shared_layout_survives_switch_reload_and_offline_changes() {
 }
 
 #[test]
+fn a_refused_connection_gives_advice_until_kodi_accepts() {
+    let mut f = Fake::new();
+    let addr = f.listener.local_addr().unwrap();
+    let p = f.connect();
+    drop(p);
+    f.ui.pump(20);
+    let dropped = f.ui.frame().pixels()[25 * 320..120 * 320].to_vec();
+    // The port is closed from now on.
+    f.listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    f.ui.wait(1000);
+    let end = Instant::now() + Duration::from_secs(2);
+    let refused = loop {
+        f.ui.pump(20);
+        let now = f.ui.frame().pixels()[25 * 320..120 * 320].to_vec();
+        // Two lines of advice reach below the single line of the other states.
+        if now[72 * 320..].iter().any(|p| *p != now[0]) {
+            break now;
+        }
+        assert!(Instant::now() < end, "no advice");
+    };
+    assert_ne!(refused, dropped);
+    screen(&mut f.ui, "refused");
+    f.ui.keys("tab");
+    screen(&mut f.ui, "classic-refused");
+    f.ui.keys("tab");
+    // The next attempt does not make the advice blink.
+    for _ in 0..5 {
+        f.ui.wait(1000).pump(20);
+        assert!(f.ui.frame().pixels()[25 * 320..120 * 320] == refused[..]);
+    }
+    f.listener = TcpListener::bind(addr).unwrap();
+    f.listener.set_nonblocking(true).unwrap();
+    f.ui.wait(8000);
+    f.connect().quiet();
+}
+
+#[test]
 fn layout_change_cancels_held_keys_in_both_directions() {
     for setup in ["tab", ""] {
         let (mut f, _hosts) = Hosts::start(&[""], 0);

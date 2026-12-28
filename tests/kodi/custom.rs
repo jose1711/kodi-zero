@@ -86,6 +86,28 @@ fn a_method_runs_from_the_end_of_the_menu_and_an_error_is_shown() {
 }
 
 #[test]
+fn a_command_takes_a_place_in_the_bottom_line() {
+    let (mut f, mut p, _files) = start(&json!([
+        {"name":"Show notification","method":"A.Show","key":"Ctrl+7"},
+        {"name":"Clean","method":"VideoLibrary.Clean","confirm":true,"key":"shift+4"},
+    ]));
+    f.ui.keys("down ctrl");
+    screen(&mut f.ui, "layer-custom");
+    f.ui.keys("7\nup ctrl").pump(60);
+    p.answer("A.Show", json!("OK"));
+    f.ui.pump(20).keys("shift+4");
+    assert_eq!(f.ui.dialog().unwrap().0, "Clean?");
+    screen(&mut f.ui, "layer-custom-confirm");
+    f.ui.keys("esc\nshift+4").pump(20);
+    p.no_command();
+    f.ui.keys("enter").pump(60);
+    p.answer("VideoLibrary.Clean", json!("OK"));
+    // The other places keep their own actions.
+    f.ui.pump(20).keys("shift+6");
+    p.answer("Input.Home", json!("OK"));
+}
+
+#[test]
 fn a_builtin_goes_through_eventserver_after_its_check() {
     let run = r#"RunScript(script.demo,"é b")"#;
     let (mut f, mut p, _files) = start(&json!([{"name":"Demo","builtin":run}]));

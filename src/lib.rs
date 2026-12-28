@@ -93,6 +93,53 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (LearnMute, "Ctrl+m", "Learn TV mute"),
     (LearnPower, "Ctrl+p", "Learn TV power"),
     (LearnInput, "Ctrl+i", "Learn TV input"),
+    (TvOff, "", "TV standby"),
+    (SleepTimer, "", "Sleep timer"),
+    (Weather, "", "Weather"),
+    (Library, "", "Update video library"),
+    (CodecInfo, "", "Codec info"),
+    (DebugInfo, "", "Debug mode"),
+];
+
+/// What 4 to 7 do while a modifier is down: places, the item that plays,
+/// tools, and the TV. The user's own commands may replace any of them.
+const LAYERS: [(Layer, [(u32, &str); 4]); 4] = [
+    (
+        Layer::Shift,
+        [
+            (Browse as u32, "Favs"),
+            (Channels as u32, "TV"),
+            (Home as u32, "Home"),
+            (Weather as u32, "Weather"),
+        ],
+    ),
+    (
+        Layer::Fn,
+        [
+            (Subtitles as u32, "Subs"),
+            (Tracks as u32, "Audio"),
+            (Jump as u32, "Time"),
+            (Queue as u32, "Queue"),
+        ],
+    ),
+    (
+        Layer::Ctrl,
+        [
+            (DebugInfo as u32, "Debug"),
+            (CodecInfo as u32, "Codec"),
+            (LOG, "Log"),
+            (Library as u32, "Update"),
+        ],
+    ),
+    (
+        Layer::Alt,
+        [
+            (TvOn as u32, "TV on"),
+            (TvOff as u32, "TV off"),
+            (SleepTimer as u32, "Sleep"),
+            (Power as u32, "Power"),
+        ],
+    ),
 ];
 
 /// The TV button of a key, and whether the key learns or sends it.
@@ -162,6 +209,8 @@ pub struct Remote {
     camera: camera::Camera,
     history: recent::History,
     custom: custom::Custom,
+    /// The sleep timer was opened from TV and power and goes back there.
+    timer_in_power: bool,
     discover: discover::Discover,
     typing_guard: Option<Timer>,
     local_test: Option<wake::LocalTest>,
@@ -438,7 +487,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Adding one lists every Kodi that announces itself on this network. Use a trusted network. Keys and text go over plain TCP.")
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. Shift, Fn, Ctrl and Alt put other actions on 4 to 7, as the bottom line shows. Tap Shift, Fn or Ctrl first, or hold it. Alt has to be held. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Adding one lists every Kodi that announces itself on this network. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -521,7 +570,7 @@ impl Page for Remote {
             return;
         }
         if let Some(k) = self.config.instances.get_mut(self.config.active) {
-            if self.client.log.ready(w, &mut k.log_root, cx) {
+            if self.client.log.ready(w, &mut k.log_home, cx) {
                 return;
             }
         }
@@ -619,7 +668,14 @@ impl Page for Remote {
             } else {
                 Chip::new("play", "Play")
             };
-            return Bars::top()
+            let mut bars = Bars::top();
+            for (layer, chips) in LAYERS {
+                for (key, (id, word)) in (4..).zip(chips) {
+                    bars = bars.layer_chip(layer, key, Chip::new("", word).runs(id));
+                }
+            }
+            return self
+                .custom_chips(bars)
                 .chip(4, Chip::new("arrow-left", "Back").runs(Back as u32))
                 .chip(5, Chip::new("layout-grid", "Addons").runs(Addons as u32))
                 .chip(6, Chip::new("house", "Home").runs(Home as u32))
@@ -750,9 +806,12 @@ impl Page for Remote {
                 // The key stays and says why.
                 Camera if self.camera.absent => cmd.keys_only(),
                 Text | Power | Settings | Switch | Browse | Download | Addons | Youtube
-                | Channels | Recent | Queue | Subtitles | Tracks | Jump | Camera => cmd.opens(),
+                | Channels | Recent | Queue | Subtitles | Tracks | Jump | Camera | SleepTimer => {
+                    cmd.opens()
+                }
                 Layout | Home | Quieter | Louder | Mute | Play | TvOn | Wake | Earlier | Later
-                | TvLouder | TvQuieter | TvMute | TvPower | TvInput | Previous => cmd,
+                | TvLouder | TvQuieter | TvMute | TvPower | TvInput | Previous | TvOff
+                | Weather | Library | CodecInfo | DebugInfo => cmd,
                 Info | Osd | Context | Subtitle | SubOff | Audio => cmd,
                 _ => cmd.keys_only(),
             });
@@ -801,7 +860,7 @@ impl Page for Remote {
         {
             return;
         }
-        if self.run_custom(id, cx) {
+        if self.custom_chip(id, cx) || self.run_custom(id, cx) {
             return;
         }
         if id == LOG {
@@ -848,6 +907,9 @@ impl Page for Remote {
             }
             Power => self.power_panel(cx),
             TvOn => self.client.event(power::Event::On, cx),
+            TvOff => self.client.event(power::Event::Off, cx),
+            SleepTimer => self.timer_panel(cx),
+            DebugInfo => self.client.debug(cx),
             Wake => self.wake(cx),
             Addons => self.addons(None, cx),
             Youtube => self.youtube(cx),
@@ -880,6 +942,8 @@ impl Page for Remote {
             self.settings_answer(id, answer, cx);
         } else if matches!(self.panel, Panel::Power(_)) {
             self.power_answer(id, answer, cx);
+        } else if id == custom::CONFIRM {
+            self.custom_answer(answer, cx);
         } else if id == jump::JUMP {
             self.jump_answer(answer, cx);
         } else {

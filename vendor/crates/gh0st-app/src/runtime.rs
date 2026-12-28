@@ -1,7 +1,7 @@
 //! The page stack and everything that drives it: keys, timers, jobs, the
 //! frame. The device loop, the sim and the test driver all feed this.
 
-use crate::bars::{Bars, Chip};
+use crate::bars::{Bars, Chip, Layer};
 use crate::command::{Commands, Step};
 use crate::dialog::{self, Answer, Dialog};
 use crate::hit::{HitMap, Pointer, PointerKind, Scroller, Target};
@@ -237,6 +237,8 @@ pub(crate) struct Runtime {
     stack: Vec<Box<dyn Page>>,
     pub s: Shared,
     kb: Keyboard,
+    /// The modifier that is down, for the chips it changes.
+    layer: Option<Layer>,
     pub canvas: Canvas,
     timers: Vec<TimerEntry>,
     jobs: Vec<JobProc>,
@@ -361,6 +363,7 @@ impl Runtime {
             stack: vec![page],
             s,
             kb: Keyboard::load(),
+            layer: None,
             canvas: Canvas::new(t.m.width, t.m.height),
             timers: Vec::new(),
             jobs: Vec::new(),
@@ -611,6 +614,7 @@ impl Runtime {
                 Request::Quit => self.quit_all(),
                 Request::ResetInteraction => {
                     self.kb.reset();
+                    self.layer = None;
                     self.toast = None;
                     self.dirty = true;
                 }
@@ -1543,6 +1547,16 @@ impl Runtime {
         let Some(top) = self.stack.len().checked_sub(1) else {
             return;
         };
+        // A repeat carries the modifiers of its press, not those of now.
+        let layer = Layer::held(raw);
+        if raw.state != State::Repeat && self.layer != layer {
+            let bars = self.top_bars();
+            let changes = |l: Option<Layer>| l.is_some_and(|l| bars.layer(l).is_some());
+            if changes(self.layer) || changes(layer) {
+                self.dirty = true;
+            }
+            self.layer = layer;
+        }
         if raw.state == State::Release {
             if self.hold.as_ref().is_some_and(|h| h.code == raw.code) {
                 self.let_go(now);
@@ -1679,6 +1693,30 @@ impl Runtime {
             return;
         }
         let bars = self.top_bars();
+        let layer = if key::fn_digit(raw.code) {
+            Some(Layer::Fn).filter(|_| !raw.shift && !raw.ctrl && !raw.alt)
+        } else {
+            layer
+        };
+        if let (false, Some(n), Some(chips)) = (
+            typing,
+            key::chip_key(raw.code),
+            layer.and_then(|l| bars.layer(l)),
+        ) {
+            if raw.state == State::Press {
+                // Its repeats must not type into what it opens.
+                self.take(raw.code);
+                let chip = chips.get(n as usize - 4).and_then(Option::as_ref);
+                if n == 8 && bars.menu {
+                    self.sound(Sound::Select);
+                    self.open_menu(top);
+                } else if let Some(id) = chip.filter(|c| c.runs_key()).and_then(|c| c.command) {
+                    self.sound(Sound::Select);
+                    self.run_chip(top, n, Some(id), now);
+                }
+            }
+            return;
+        }
         let plain = !raw.ctrl && !raw.alt && !raw.fn_;
         if raw.ch == Some('8') && plain && !typing && bars.menu && (bars.bottom || bars.corner) {
             if raw.state == State::Press {
@@ -1994,6 +2032,18 @@ impl Runtime {
                     word = format!("{word}, hold {} for {}", k + 4, c.label.to_lowercase());
                 }
                 under.push((keys, word));
+            }
+            for layer in Layer::ALL {
+                for (k, chip) in bars.layers[layer as usize].iter().enumerate() {
+                    let Some(chip) = chip else {
+                        continue;
+                    };
+                    let word = chip
+                        .command
+                        .and_then(|id| cmds.iter().find(|c| c.id == id))
+                        .map_or(chip.word.clone(), |c| c.label.to_string());
+                    under.push((format!("{}+{}", layer.name(), k + 4), word));
+                }
             }
             if bars.menu {
                 let pins = cmds.iter().any(|c| c.pinned.is_some());
@@ -2326,6 +2376,7 @@ impl Runtime {
         self.drag = None;
         self.taken.clear();
         self.kb.reset();
+        self.layer = None;
         self.paused = true;
         self.s.paused = true;
         self.tell_front(false, now);
@@ -2346,6 +2397,7 @@ impl Runtime {
         self.s.settings.reload();
         self.retheme();
         self.kb.reset();
+        self.layer = None;
         self.paused = false;
         self.s.paused = false;
         self.dirty = true;
@@ -2844,7 +2896,9 @@ impl Runtime {
                 });
             }
             Overlay::None => {
-                let found = self.chips_of(top, &bars);
+                let layer = self.layer.and_then(|l| bars.layer(l)).cloned();
+                let layered = layer.is_some();
+                let found = layer.unwrap_or_else(|| self.chips_of(top, &bars));
                 let mut chips = [none; 5];
                 for (k, c) in found.iter().enumerate() {
                     let Some(c) = c else {
@@ -2852,6 +2906,8 @@ impl Runtime {
                     };
                     let n = k as u8 + 4;
                     let look = match &self.hold {
+                        // The key that is down belongs to the plain chip.
+                        _ if layered => c.look,
                         // A tap with a second command stays a plain press.
                         Some(h)
                             if h.what == Held::Chip(n)

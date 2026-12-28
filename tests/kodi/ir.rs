@@ -201,8 +201,9 @@ fn button_list_shows_what_is_learned_and_learning_returns_to_it() {
     f.ui.keys("ctrl+b");
     tv.press(&mut f.ui, &code(5));
     tv.press(&mut f.ui, &code(5));
-    // Version, Close app and Help follow the five buttons.
-    f.ui.keys("8\nup\nup\nup\nup\nup\nup\nup\nup\nup\nenter");
+    // The five buttons, six rows without a key, Version, Close app and Help
+    // follow.
+    f.ui.keys("8").keys(&"up\n".repeat(15)).keys("enter");
     assert_eq!(f.ui.title(), "TV remote");
     screen(&mut f.ui, "ir-buttons");
     paging::page(&mut f.ui, 0);

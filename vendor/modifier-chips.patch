@@ -1,0 +1,267 @@
+--- a/crates/gh0st-app/src/bars.rs
++++ b/crates/gh0st-app/src/bars.rs
+@@ -109,6 +109,42 @@
+     }
+ }
+ 
++/// A modifier that puts other chips over keys 4 to 7 while it is down. The
++/// keyboard driver keeps a tapped Shift, Fn or Ctrl down until the next key,
++/// so a tap is enough for those.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Layer {
++    Shift,
++    Fn,
++    Ctrl,
++    Alt,
++}
++
++impl Layer {
++    pub const ALL: [Layer; 4] = [Layer::Shift, Layer::Fn, Layer::Ctrl, Layer::Alt];
++
++    /// As printed on its key.
++    pub fn name(self) -> &'static str {
++        match self {
++            Layer::Shift => "Shift",
++            Layer::Fn => "Fn",
++            Layer::Ctrl => "Ctrl",
++            Layer::Alt => "Alt",
++        }
++    }
++
++    /// The one modifier that is down. Two at once are no layer.
++    pub(crate) fn held(k: &gh0st_core::keys::Key) -> Option<Layer> {
++        match (k.shift, k.fn_, k.ctrl, k.alt) {
++            (true, false, false, false) => Some(Layer::Shift),
++            (false, true, false, false) => Some(Layer::Fn),
++            (false, false, true, false) => Some(Layer::Ctrl),
++            (false, false, false, true) => Some(Layer::Alt),
++            _ => None,
++        }
++    }
++}
++
+ /// Which OS bars a page shows. The top bar says where you are and shows the
+ /// device. The action bar under the screen has the page's chips over keys 5
+ /// to 7 and the menu on 8; while the page is typing it shows key hints
+@@ -131,6 +167,8 @@
+     pub(crate) bottom: bool,
+     /// Keys 4 to 7. A chip on 4 takes it from Back; Esc stays Back.
+     pub(crate) chips: [Option<Chip>; 4],
++    /// What stands there instead while a modifier is down, by [`Layer`].
++    pub(crate) layers: [[Option<Chip>; 4]; 4],
+     /// The menu chip on 8.
+     pub(crate) menu: bool,
+     /// The hint bar while typing.
+@@ -152,6 +190,7 @@
+             top: false,
+             bottom: false,
+             chips: [None, None, None, None],
++            layers: Default::default(),
+             menu: true,
+             hints: Vec::new(),
+             search: None,
+@@ -207,6 +246,21 @@
+         self
+     }
+ 
++    /// A chip over key 4 to 7 while `layer`'s modifier is down. It runs its
++    /// command at once, so give it one with [`Chip::runs`]. The menu stays on
++    /// 8. While the page is typing the modifiers only type.
++    pub fn layer_chip(mut self, layer: Layer, key: u8, chip: Chip) -> Bars {
++        if (4..=7).contains(&key) {
++            self.layers[layer as usize][(key - 4) as usize] = Some(chip);
++        }
++        self
++    }
++
++    /// The chips of a layer, if it has any.
++    pub(crate) fn layer(&self, layer: Layer) -> Option<&[Option<Chip>; 4]> {
++        Some(&self.layers[layer as usize]).filter(|l| l.iter().any(Option::is_some))
++    }
++
+     /// The action bar over the page instead of below it, on a translucent
+     /// strip: the page keeps all 170 rows and must leave the foot's 20
+     /// for the chips to read. For a viewfinder.
+--- a/crates/gh0st-app/src/key.rs
++++ b/crates/gh0st-app/src/key.rs
+@@ -11,6 +11,21 @@
+     }
+ }
+ 
++/// The number key 4 to 8 a code stands for. The driver turns Fn and a digit
++/// into F1 to F10, so F4 to F8 count too.
++pub(crate) fn chip_key(code: u16) -> Option<u8> {
++    match code {
++        5..=9 => Some(code as u8 - 1),
++        62..=66 => Some(code as u8 - 58),
++        _ => None,
++    }
++}
++
++/// F4 to F8, which only Fn and a digit type.
++pub(crate) fn fn_digit(code: u16) -> bool {
++    (62..=66).contains(&code)
++}
++
+ /// Movement a press means: the arrow codes and Fn+F/X/Z/C always, and the
+ /// letters around F where `letters` move. R is up, X down, D left, G right.
+ pub(crate) fn nav(k: &keys::Key, letters: bool) -> Option<keys::Nav> {
+--- a/crates/gh0st-app/src/lib.rs
++++ b/crates/gh0st-app/src/lib.rs
+@@ -33,7 +33,7 @@
+ mod ui;
+ pub mod watch;
+ 
+-pub use bars::{Bars, Chip};
++pub use bars::{Bars, Chip, Layer};
+ pub use command::{Command, Commands, Hit, Step};
+ pub use dialog::{Answer, Dialog};
+ pub use field::{Edit, TextField};
+@@ -141,7 +141,7 @@
+ pub mod prelude {
+     pub use crate::{
+         Action, Answer, Bars, Chip, Command, Commands, Cx, Dialog, Edit, Form, Grid, Header, Job,
+-        JobEvent, Key, KeyHint, List, Page, Pointer, PointerKind, Row, Scroll, Search, Size, Sound,
++        JobEvent, Key, KeyHint, Layer, List, Page, Pointer, PointerKind, Row, Scroll, Search, Size, Sound,
+         Step, Steps, Target, TextField, Timer, Tone, Ui, Watch,
+     };
+ }
+--- a/crates/gh0st-app/src/runtime.rs
++++ b/crates/gh0st-app/src/runtime.rs
+@@ -1,7 +1,7 @@
+ //! The page stack and everything that drives it: keys, timers, jobs, the
+ //! frame. The device loop, the sim and the test driver all feed this.
+ 
+-use crate::bars::{Bars, Chip};
++use crate::bars::{Bars, Chip, Layer};
+ use crate::command::{Commands, Step};
+ use crate::dialog::{self, Answer, Dialog};
+ use crate::hit::{HitMap, Pointer, PointerKind, Scroller, Target};
+@@ -237,6 +237,8 @@
+     stack: Vec<Box<dyn Page>>,
+     pub s: Shared,
+     kb: Keyboard,
++    /// The modifier that is down, for the chips it changes.
++    layer: Option<Layer>,
+     pub canvas: Canvas,
+     timers: Vec<TimerEntry>,
+     jobs: Vec<JobProc>,
+@@ -361,6 +363,7 @@
+             stack: vec![page],
+             s,
+             kb: Keyboard::load(),
++            layer: None,
+             canvas: Canvas::new(t.m.width, t.m.height),
+             timers: Vec::new(),
+             jobs: Vec::new(),
+@@ -611,6 +614,7 @@
+                 Request::Quit => self.quit_all(),
+                 Request::ResetInteraction => {
+                     self.kb.reset();
++                    self.layer = None;
+                     self.toast = None;
+                     self.dirty = true;
+                 }
+@@ -1543,6 +1547,16 @@
+         let Some(top) = self.stack.len().checked_sub(1) else {
+             return;
+         };
++        // A repeat carries the modifiers of its press, not those of now.
++        let layer = Layer::held(raw);
++        if raw.state != State::Repeat && self.layer != layer {
++            let bars = self.top_bars();
++            let changes = |l: Option<Layer>| l.is_some_and(|l| bars.layer(l).is_some());
++            if changes(self.layer) || changes(layer) {
++                self.dirty = true;
++            }
++            self.layer = layer;
++        }
+         if raw.state == State::Release {
+             if self.hold.as_ref().is_some_and(|h| h.code == raw.code) {
+                 self.let_go(now);
+@@ -1679,6 +1693,30 @@
+             return;
+         }
+         let bars = self.top_bars();
++        let layer = if key::fn_digit(raw.code) {
++            Some(Layer::Fn).filter(|_| !raw.shift && !raw.ctrl && !raw.alt)
++        } else {
++            layer
++        };
++        if let (false, Some(n), Some(chips)) = (
++            typing,
++            key::chip_key(raw.code),
++            layer.and_then(|l| bars.layer(l)),
++        ) {
++            if raw.state == State::Press {
++                // Its repeats must not type into what it opens.
++                self.take(raw.code);
++                let chip = chips.get(n as usize - 4).and_then(Option::as_ref);
++                if n == 8 && bars.menu {
++                    self.sound(Sound::Select);
++                    self.open_menu(top);
++                } else if let Some(id) = chip.filter(|c| c.runs_key()).and_then(|c| c.command) {
++                    self.sound(Sound::Select);
++                    self.run_chip(top, n, Some(id), now);
++                }
++            }
++            return;
++        }
+         let plain = !raw.ctrl && !raw.alt && !raw.fn_;
+         if raw.ch == Some('8') && plain && !typing && bars.menu && (bars.bottom || bars.corner) {
+             if raw.state == State::Press {
+@@ -1995,6 +2033,18 @@
+                 }
+                 under.push((keys, word));
+             }
++            for layer in Layer::ALL {
++                for (k, chip) in bars.layers[layer as usize].iter().enumerate() {
++                    let Some(chip) = chip else {
++                        continue;
++                    };
++                    let word = chip
++                        .command
++                        .and_then(|id| cmds.iter().find(|c| c.id == id))
++                        .map_or(chip.word.clone(), |c| c.label.to_string());
++                    under.push((format!("{}+{}", layer.name(), k + 4), word));
++                }
++            }
+             if bars.menu {
+                 let pins = cmds.iter().any(|c| c.pinned.is_some());
+                 let word = if pins { "Menu, hold 8 for pinned rows" } else { "Menu" };
+@@ -2326,6 +2376,7 @@
+         self.drag = None;
+         self.taken.clear();
+         self.kb.reset();
++        self.layer = None;
+         self.paused = true;
+         self.s.paused = true;
+         self.tell_front(false, now);
+@@ -2346,6 +2397,7 @@
+         self.s.settings.reload();
+         self.retheme();
+         self.kb.reset();
++        self.layer = None;
+         self.paused = false;
+         self.s.paused = false;
+         self.dirty = true;
+@@ -2844,7 +2896,9 @@
+                 });
+             }
+             Overlay::None => {
+-                let found = self.chips_of(top, &bars);
++                let layer = self.layer.and_then(|l| bars.layer(l)).cloned();
++                let layered = layer.is_some();
++                let found = layer.unwrap_or_else(|| self.chips_of(top, &bars));
+                 let mut chips = [none; 5];
+                 for (k, c) in found.iter().enumerate() {
+                     let Some(c) = c else {
+@@ -2852,6 +2906,8 @@
+                     };
+                     let n = k as u8 + 4;
+                     let look = match &self.hold {
++                        // The key that is down belongs to the plain chip.
++                        _ if layered => c.look,
+                         // A tap with a second command stays a plain press.
+                         Some(h)
+                             if h.what == Held::Chip(n)
