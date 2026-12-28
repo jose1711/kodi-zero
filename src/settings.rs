@@ -197,6 +197,7 @@ impl Remote {
             self.poster.clear(cx);
             self.background.clear(cx);
             self.gallery.clear(cx);
+            self.scene.clear(cx);
             if let Some(k) = next.current() {
                 self.client.http_changed(k, cx);
             }

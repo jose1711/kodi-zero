@@ -535,36 +535,72 @@ fn shift_f_shows_the_pictures_of_what_plays_alone() {
     assert!(remote == body(&mut f.ui));
 }
 
-#[test]
-fn the_dimmed_fanart_lies_under_every_page_of_the_details() {
-    let (mut f, _hosts, mut p, web) = Web::new();
-    f.ui.keys("tab");
-    video(&mut f, &mut p, json!({"fanart":"scene"}));
-    let remote = body(&mut f.ui);
-    f.ui.wait(410);
-    respond(web.request("scene%2F?width=320 HTTP"), WIDE);
-    wait_change(&mut f.ui, &remote);
+/// I on the remote, with Kodi's answers.
+fn details(f: &mut Fake, p: &mut Peer) -> Vec<u16> {
     f.ui.keys("i").pump(20);
-    let cast: Vec<_> = (0..9)
-        .map(|n| json!({"name":format!("Actor {n}"),"role":"Somebody"}))
-        .collect();
-    let item = json!({"title":"The Long Valley","year":1998,"rating":7.4,
-        "cast":cast,"plot":"A quiet valley and those who stayed. ".repeat(12)});
+    let item = json!({"title":"The Long Valley","year":2014,"rating":8.7,"runtime":10140,
+        "genre":["Science fiction","Drama"],"director":["Jane Example"],
+        "cast":[{"name":"Actor Number 1"},{"name":"Actor Number 2"}],"plot":"A valley."});
     p.answer("Player.GetItem", json!({"item":item}));
     p.answer("XBMC.GetInfoLabels", json!({}));
     f.ui.pump(20);
-    // The top left corner has no text on any page.
-    let corner = |ui: &mut Driver| ui.frame().pixels()[24 * 320];
-    let mut seen = vec![];
-    for (keys, name) in [("", "facts"), ("x", "cast"), ("z\nf", "plot")] {
-        if !keys.is_empty() {
-            f.ui.keys(keys);
-        }
-        screen(&mut f.ui, &format!("details-fanart-{name}"));
-        seen.push(corner(&mut f.ui));
-    }
-    assert_ne!(seen[0], hex("#0a1218"));
-    assert!(seen.iter().all(|c| *c == seen[0]));
+    body(&mut f.ui)
+}
+
+#[test]
+fn the_details_show_the_fanart_under_the_cover() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    toggle(&mut f.ui);
+    video(&mut f, &mut p, json!({"poster":"cover","fanart":"scene"}));
+    let before = body(&mut f.ui);
+    f.ui.wait(170);
+    respond(web.request("cover%2F HTTP"), POSTER);
+    wait_change(&mut f.ui, &before);
+    let cover = details(&mut f, &mut p);
+    f.ui.wait(260);
+    respond(web.request("scene%2F?width=320&height=320 HTTP"), WIDE);
+    wait_change(&mut f.ui, &cover);
+    screen(&mut f.ui, "details-fanart");
+    let both = body(&mut f.ui);
+    // The cast has the whole width, and both are still there after it.
+    f.ui.keys("x\nz");
+    assert!(both == body(&mut f.ui));
+    assert!(web.0.accept().is_err());
+}
+
+#[test]
+fn a_tall_programme_picture_fits_under_a_smaller_logo() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    toggle(&mut f.ui);
+    start_station(
+        &mut f,
+        &mut p,
+        false,
+        station("City One", "image://mark/", "http://demo.invalid/show.jpg"),
+    );
+    let plain = body(&mut f.ui);
+    f.ui.wait(170);
+    respond(web.request("mark%2F HTTP"), DARK_MARK);
+    wait_change(&mut f.ui, &plain);
+    let logo = details(&mut f, &mut p);
+    f.ui.wait(260);
+    respond(web.request("show.jpg%2F?width=320&height=320 HTTP"), POSTER);
+    wait_change(&mut f.ui, &logo);
+    screen(&mut f.ui, "details-station");
+}
+
+#[test]
+fn a_picture_that_is_the_cover_already_is_not_shown_twice() {
+    let (mut f, _hosts, mut p, web) = Web::new();
+    toggle(&mut f.ui);
+    video(&mut f, &mut p, json!({"thumb":"same"}));
+    let before = body(&mut f.ui);
+    f.ui.wait(170);
+    respond(web.request("same%2F HTTP"), POSTER);
+    wait_change(&mut f.ui, &before);
+    details(&mut f, &mut p);
+    f.ui.wait(300).pump(20);
+    assert!(web.0.accept().is_err());
 }
 
 #[test]

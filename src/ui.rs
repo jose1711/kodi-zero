@@ -249,6 +249,29 @@ pub fn beside_preview(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(
     let logo = app.logo.image().filter(|_| remote || details);
     let width = if app.config.classic && remote {
         classic_pad(ui, right, r.y + h / 2)
+    } else if let Some(scene) = app.scene.image().filter(|_| details) {
+        const GAP: i32 = 4;
+        let (scene, room) = (&scene.0, h - scene.0.h - GAP);
+        let cover = match logo {
+            // The mark of a station is known by its small size too.
+            Some(l) if l.full.h > room => Some(&l.small),
+            Some(l) => Some(&l.full),
+            None => app.art.image(),
+        };
+        let above = cover.filter(|c| c.h <= room);
+        // Without room for both, the cover alone.
+        let column: Vec<_> = match (above, cover) {
+            (None, Some(cover)) => vec![cover],
+            _ => above.into_iter().chain([scene]).collect(),
+        };
+        let width = column.iter().map(|i| i.w).max().unwrap_or(0);
+        let tall: i32 = column.iter().map(|i| i.h + GAP).sum::<i32>() - GAP;
+        let mut y = r.y + (h - tall) / 2;
+        for img in column {
+            ui.canvas().image(right - (width + img.w) / 2, y, img);
+            y += img.h + GAP;
+        }
+        width
     } else if let Some(img) = logo.map(|l| &l.full).or_else(|| app.art.image()) {
         ui.canvas().image(right - img.w, r.y + (h - img.h) / 2, img);
         img.w

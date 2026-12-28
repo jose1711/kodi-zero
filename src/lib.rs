@@ -223,6 +223,7 @@ pub struct Remote {
     art: art::Art<gh0st_app::gfx::Image>,
     background: art::Art<fanart::Background>,
     gallery: fanart::Gallery,
+    scene: art::Art<fanart::Scene>,
     logo: art::Art<logo::Logo>,
     poster: art::Art<logo::Mini>,
     ir: ir::Ir,
@@ -271,6 +272,7 @@ impl Remote {
     pub fn with_image_helper(mut self, binary: PathBuf) -> Self {
         self.background.helper = Some(binary.clone());
         self.gallery.art.helper = Some(binary.clone());
+        self.scene.helper = Some(binary.clone());
         self.logo.helper = Some(binary.clone());
         self.screen.helper = Some(binary.clone());
         self.poster.helper = Some(binary.clone());
@@ -313,6 +315,7 @@ impl Remote {
             if std::mem::take(&mut player.new_item) {
                 self.background.clear(cx);
                 self.gallery.clear(cx);
+                self.scene.clear(cx);
             }
         }
         let state = &self.client.state;
@@ -374,6 +377,19 @@ impl Remote {
             self.art.want(peer.clone(), urls, cx);
         }
         self.background.want(peer, backgrounds, cx);
+        // Not the picture that already stands there as the cover.
+        let logo = !logos.is_empty() && !self.logo.failed();
+        let player = state.player.as_ref().filter(|_| state.online);
+        let scene = player
+            .filter(|_| matches!(self.panel, Panel::Details))
+            .and_then(|p| {
+                p.fanart
+                    .first()
+                    .filter(|url| logo || p.art.first() != Some(url))
+            });
+        let peer = scene.and_then(|_| self.client.http_peer());
+        self.scene
+            .want(peer, scene.map_or(&[], std::slice::from_ref), cx);
         self.gallery_want(cx);
     }
 
@@ -580,6 +596,7 @@ impl Page for Remote {
         self.poster.clear(cx);
         self.background.clear(cx);
         self.gallery.clear(cx);
+        self.scene.clear(cx);
         self.client.end_wake(cx);
         self.screen.stop(cx);
         self.explorer.stop(cx);
@@ -611,6 +628,7 @@ impl Page for Remote {
             self.poster.clear(cx);
             self.background.clear(cx);
             self.gallery.clear(cx);
+            self.scene.clear(cx);
             self.client.end_wake(cx);
             self.screen.stop(cx);
             self.explorer.stop(cx);
@@ -638,6 +656,7 @@ impl Page for Remote {
             || self.poster.ready(w, cx)
             || self.background.ready(w, cx)
             || self.gallery.art.ready(w, cx)
+            || self.scene.ready(w, cx)
         {
             return;
         }
@@ -710,6 +729,7 @@ impl Page for Remote {
             self.poster.timer(t, cx);
             self.background.timer(t, cx);
             self.gallery.art.timer(t, cx);
+            self.scene.timer(t, cx);
         }
     }
 

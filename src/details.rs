@@ -638,10 +638,6 @@ impl Remote {
             ui.note("Waiting for Kodi");
             return;
         }
-        // Dimmed so that every colour of the text stays readable on it.
-        if let Some(background) = self.background.image() {
-            background.draw(ui.canvas());
-        }
         match &state.details {
             None if state.player.is_none() => ui.heading("Nothing playing"),
             Some(d) if d.item.is_some() && d.page == Page::Overview => {

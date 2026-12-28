@@ -98,6 +98,26 @@ fn full((w, h, px): (usize, usize, Vec<u16>)) -> Full {
     }
 }
 
+/// Asks Kodi for a copy that fits into a square.
+fn picture(
+    peer: &Peer,
+    url: &str,
+    side: usize,
+    exe: &Path,
+    deadline: Instant,
+    stale: &AtomicBool,
+) -> Option<(usize, usize, Vec<u16>)> {
+    let live = || !stale.load(Ordering::Relaxed) && Instant::now() < deadline;
+    let path = format!("{}?width={side}&height={side}", image_path(url));
+    let bytes = http::get(peer, &path, deadline, live).ok()?;
+    if !live() {
+        return None;
+    }
+    let size = LIMIT * LIMIT * 2 + 4;
+    let data = isolated(exe, "--decode-screen", &bytes, deadline, size).ok()?;
+    pixels(&data)
+}
+
 impl Artwork for Full {
     // Going back and forth between the pictures needs no new request.
     const HISTORY: usize = 4;
@@ -110,15 +130,35 @@ impl Artwork for Full {
         deadline: Instant,
         stale: &AtomicBool,
     ) -> Option<Self> {
-        let live = || !stale.load(Ordering::Relaxed) && Instant::now() < deadline;
-        let path = format!("{}?width={LIMIT}&height={LIMIT}", image_path(url));
-        let bytes = http::get(peer, &path, deadline, live).ok()?;
-        if !live() {
-            return None;
-        }
-        let size = LIMIT * LIMIT * 2 + 4;
-        let data = isolated(exe, "--decode-screen", &bytes, deadline, size).ok()?;
-        pixels(&data).map(full)
+        picture(peer, url, LIMIT, exe, deadline, stale).map(full)
+    }
+}
+
+/// Beside the facts, small enough to stand under a cover.
+pub struct Scene(pub Image);
+
+impl Artwork for Scene {
+    const HISTORY: usize = 1;
+    // The cover goes first.
+    const DELAY: u64 = 250;
+
+    fn load(
+        peer: &Peer,
+        url: &str,
+        exe: &Path,
+        deadline: Instant,
+        stale: &AtomicBool,
+    ) -> Option<Self> {
+        let (w, h, px) = picture(peer, url, 320, exe, deadline, stale)?;
+        let to = fit(w, h, (76, 84));
+        let mut image = Image {
+            w: to.0 as i32,
+            h: to.1 as i32,
+            px: shrink(&px, w, h, to),
+            alpha: vec![255; to.0 * to.1],
+        };
+        image.round(4);
+        Some(Self(image))
     }
 }
 
