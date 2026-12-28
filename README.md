@@ -6,9 +6,10 @@ A keyboard remote for Kodi 21 on the M5Stack CardputerZero.
 | --- | --- |
 | ![Remote with the key pad](docs/images/classic-fanart-playing.png) | ![TV channels](docs/images/now-tv.png) |
 | ![Favourites](docs/images/favourites-preview.png) | ![Add-ons](docs/images/addons.png) |
-| ![TV and power](docs/images/power.png) | ![Camera to TV](docs/images/camera-setup.png) |
+| ![Details of a film](docs/images/details.png) | ![TV and power](docs/images/power.png) |
 
 - Remote with the title, time, progress, cover and dimmed fanart of what plays
+- Cast, plot, lyrics and stream details on Zero's own screen, not over the film
 - Add-ons, YouTube search, favourites, recently opened items and a play queue
 - TV and radio channels by number or name, with the current programme
 - Typing into Kodi's text fields, also when Kodi asks first
@@ -29,7 +30,7 @@ Download the package from
 device and run this in its directory:
 
 ```sh
-sudo apt install ./kodi-zero_0.19.0_arm64.deb
+sudo apt install ./kodi-zero_0.20.0_arm64.deb
 ```
 
 In Kodi, turn on these in **Settings → Services → Control**:
@@ -88,7 +89,7 @@ KODI_SHOTS=1 cargo test
 ```
 
 Only `cargo fetch` needs the network. The script cross-builds the static musl
-binary and writes `dist/kodi-zero_0.19.0_arm64.deb`. With `KODI_SHOTS` set,
+binary and writes `dist/kodi-zero_0.20.0_arm64.deb`. With `KODI_SHOTS` set,
 the tests save 2× pictures of the 320×170 screen to `dist/shots/`.
 
 Kodi Zero is built with [Gh0st SDK](https://github.com/therezor/CardPuterZeroOS)

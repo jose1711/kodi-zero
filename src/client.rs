@@ -214,6 +214,9 @@ impl Session {
                             state.picked(call, &Value::Null);
                             cx.toast_tone(Tone::Warning, "Kodi cannot list this now");
                             cx.redraw();
+                        } else if call == Call::Details {
+                            // The title and the streams are still there.
+                            fill_details(state, call, &Value::Null, cx);
                         } else if call == Call::Queue {
                             crate::tracks::added(false, cx);
                         } else if call.custom() {
@@ -393,6 +396,7 @@ impl Session {
                 state.picked(call, v);
                 cx.redraw();
             }
+            Call::Details | Call::Labels(_) => fill_details(state, call, v, cx),
             Call::Queue => crate::tracks::added(true, cx),
             Call::Custom | Call::CustomOpen => {
                 cx.toast(ACCEPTED);
@@ -488,6 +492,14 @@ impl Session {
             Call::Press(_) | Call::Text => schedule(refresh, cx),
         }
         Ok(())
+    }
+}
+
+fn fill_details(state: &mut State, call: Call, v: &Value, cx: &mut Cx) {
+    if let Some(details) = &mut state.details {
+        if details.fill(call, v, cx.theme()) {
+            cx.redraw();
+        }
     }
 }
 
@@ -826,7 +838,12 @@ impl Client {
                     self.state.browser.phase = self.state.browser.phase.wrapping_add(27);
                     cx.redraw();
                 }
-                if s.tick().is_err() {
+                let mut result = s.tick();
+                // The streams are known only after a while and may change.
+                if let Some(details) = self.state.details.as_ref().filter(|_| s.ticks == 2) {
+                    result = result.and_then(|_| s.query(Call::Labels(details.kind())));
+                }
+                if result.is_err() {
                     self.failed(cx);
                 }
             } else if self.attempt.is_some() {
@@ -919,6 +936,17 @@ impl Client {
             addr,
             auth: self.http_auth.clone(),
         })
+    }
+
+    /// Both replies belong to the same item. An older one is dropped.
+    pub fn load_details(&mut self, player: u8, kind: Kind, cx: &mut Cx) -> bool {
+        if let Some(s) = &mut self.session {
+            s.pending
+                .retain(|p| !matches!(p.call, Call::Details | Call::Labels(_)));
+        }
+        let labels = Call::Labels(kind);
+        self.command(Call::Details, crate::details::item(player, kind), cx)
+            && self.command(labels, labels.query(), cx)
     }
 
     pub fn load_favourites(&mut self, cx: &mut Cx) {

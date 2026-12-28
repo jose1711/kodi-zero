@@ -2,6 +2,7 @@ mod art;
 mod browser;
 mod camera;
 mod decode;
+mod details;
 mod fanart;
 mod favourites;
 pub use decode::decode_art;
@@ -59,7 +60,7 @@ const KEYS: &[(KeyAction, &str, &str)] = &[
     (Channels, "9", "Channels"),
     (Home, "h", "Kodi home"),
     (Context, "c", "Context menu"),
-    (Info, "i", "Info"),
+    (Info, "i", "Info on what plays"),
     (Osd, "o", "Video controls"),
     (Play, "Space", "Play or pause"),
     (Stop, "s", "Stop"),
@@ -305,6 +306,7 @@ impl Remote {
                 .favourites
                 .selected()
                 .map_or(&[], |item| std::slice::from_ref(&item.thumbnail)),
+            Panel::Details => state.player.as_ref().map_or(&[], |p| &p.art),
             Panel::Remote if state.input.is_none() && !self.config.classic => state
                 .player
                 .as_ref()
@@ -329,7 +331,9 @@ impl Remote {
         self.poster
             .want(peer.clone(), if channels { urls } else { &[] }, cx);
         if channels
-            || (matches!(self.panel, Panel::Remote) && !logos.is_empty() && !self.logo.failed())
+            || (matches!(self.panel, Panel::Remote | Panel::Details)
+                && !logos.is_empty()
+                && !self.logo.failed())
         {
             self.art.want(None, &[], cx);
         } else {
@@ -469,6 +473,8 @@ impl Page for Remote {
             "Recently opened"
         } else if let (Panel::Pick, Some(picker)) = (&self.panel, &self.client.state.picker) {
             picker.what.title()
+        } else if matches!(self.panel, Panel::Details) {
+            "Now playing"
         } else if matches!(self.panel, Panel::Channels) {
             self.client.state.channels.title()
         } else if matches!(self.panel, Panel::Favourites) {
@@ -487,7 +493,7 @@ impl Page for Remote {
     }
 
     fn about(&self) -> &str {
-        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. Shift, Fn, Ctrl and Alt put other actions on 4 to 7, as the bottom line shows. Tap Shift, Fn or Ctrl first, or hold it. Alt has to be held. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Adding one lists every Kodi that announces itself on this network. Use a trusted network. Keys and text go over plain TCP.")
+        concat!("Kodi Zero ", env!("CARGO_PKG_VERSION"), ". R/X move up/down, D/G left/right, F is OK and Z goes back. The same keys work on the remote, in lists and in the log. Menu 8 uses the arrows printed on F/X/Z/C, Enter picks and Esc closes. 6 there pins a row, and holding 8 shows only the pinned ones. The camera screen moves with F/X and Enter picks too. Enter and Bksp also work. C opens the context menu. Hold a direction to repeat. In lists D/G page up/down. T starts a filter, Enter keeps it and Esc clears it. Digits filter at once. Tab switches between the cover and the key pad. In full-screen video D/G seek and F opens the controls. In full-screen PVR TV or radio visualization, R/X change stations once per press. V/B change volume, M toggles mute. Both act in Kodi. For the TV itself Shift+B/V/M/P/I send volume up, down, mute, power and input over infrared. Until learned, Shift+B/V go through Kodi over HDMI-CEC. Ctrl with the same letter learns the button from the TV remote. 7 plays or pauses, hold it to stop. Shift, Fn, Ctrl and Alt put other actions on 4 to 7, as the bottom line shows. Tap Shift, Fn or Ctrl first, or hold it. Alt has to be held. 0 opens favourites. Shift+H lists what you opened here, K goes back to the previous channel or item. Q in a list adds the item to the play queue, Shift+Q shows it. Shift+N and Shift+A choose subtitles and audio, Shift+J goes to a time. I shows the cast, plot or lyrics of what plays here, and once more Kodi's info on the TV. Shift+C shows the camera on the TV, with sound or a shorter delay if you switch them on first, until S or until you leave the app. 5 or E opens video and music plug-ins. Tab there shows all, music or video. Q searches YouTube. Both need Kodi HTTP control. 9 opens channels via HTTP. Tab switches TV and radio. The strip shows what is on now in local time. Type a channel number and press F. T sends text to Kodi. N picks the next subtitle, Y/U adjust its delay. Menu 8 has subtitle search, subtitles off, the Kodi log and the fanart background. 1 opens TV and power. 2 turns on the TV. 3 wakes offline Kodi. W switches Kodi. P manages connections. Adding one lists every Kodi that announces itself on this network. Use a trusted network. Keys and text go over plain TCP.")
     }
 
     fn status(&self) -> Option<(&str, Tone)> {
@@ -606,6 +612,7 @@ impl Page for Remote {
                 cx.cancel(t);
             }
         }
+        self.follow_details(cx);
         self.update_art(cx);
     }
 
@@ -652,7 +659,7 @@ impl Page for Remote {
             cx.reset_interaction();
         } else if matches!(self.panel, Panel::Addons) {
             self.browser_back(cx);
-        } else {
+        } else if !self.details_back() {
             self.close_panel(cx);
         }
         self.update_art(cx);
@@ -683,6 +690,9 @@ impl Page for Remote {
         }
         if matches!(self.panel, Panel::Log) {
             return log::bars();
+        }
+        if matches!(self.panel, Panel::Details) {
+            return self.details_bars();
         }
         if matches!(self.panel, Panel::Learn) {
             return Bars::top().no_menu().hints([("Z", "cancel")]);
@@ -755,6 +765,15 @@ impl Page for Remote {
                 return;
             }
             Panel::Manage(_) => return self.management_commands(c),
+            Panel::Details => {
+                for &(key, spec, label) in KEYS {
+                    if details::KEYS.contains(&key) {
+                        let cmd = Command::action(key as u32, label).keys(spec).keys_only();
+                        c.add(if key.repeats() { cmd.repeats() } else { cmd });
+                    }
+                }
+                return;
+            }
             Panel::Addons if self.waiting_folder() && self.typing_guard.is_none() => {}
             Panel::Remote if self.typing_guard.is_none() => {}
             _ => return,
@@ -854,6 +873,17 @@ impl Page for Remote {
             }
             return;
         }
+        if matches!(self.panel, Panel::Details) {
+            if let Some(key) = details::KEYS.into_iter().find(|key| *key as u32 == id) {
+                // Kodi's own window needs the remote.
+                if key == Info {
+                    self.close_panel(cx);
+                }
+                self.client.press(key, self.config.step, cx);
+                self.update_art(cx);
+            }
+            return;
+        }
         if (!matches!(self.panel, Panel::Remote) && !self.waiting_folder())
             || self.typing_guard.is_some()
             || (self.editing() && id != Switch as u32)
@@ -899,6 +929,7 @@ impl Page for Remote {
             Subtitles => self.pick(tracks::What::Subtitles, cx),
             Tracks => self.pick(tracks::What::Audio, cx),
             Jump => self.jump(cx),
+            Info if self.details(cx) => {}
             Camera => self.camera(cx),
             Layout => {
                 let mut next = self.config.clone();
@@ -965,6 +996,8 @@ impl Page for Remote {
             self.camera_key(key, cx);
         } else if matches!(self.panel, Panel::Pick) {
             self.pick_key(key, cx);
+        } else if matches!(self.panel, Panel::Details) {
+            self.details_key(key, cx);
         } else if matches!(self.panel, Panel::Recent) {
             let list = &mut self.client.state.recent;
             if list.key(key) {

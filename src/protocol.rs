@@ -162,6 +162,8 @@ pub enum Call {
     Press(KeyAction),
     Text,
     Pick(crate::tracks::What),
+    Details,
+    Labels(Kind),
     Queue,
     Custom,
     /// Player.Open from the user's file.
@@ -362,7 +364,9 @@ impl Call {
                 "Addons.GetAddons",
                 json!({"type":if kind == Kind::Audio {"xbmc.addon.audio"} else {"xbmc.addon.video"},"properties":["name","enabled","thumbnail"]}),
             ),
+            Self::Labels(kind) => crate::details::labels(kind),
             Self::System
+            | Self::Details
             | Self::Tune
             | Self::Launch
             | Self::OpenFile

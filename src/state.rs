@@ -13,15 +13,15 @@ pub struct Gui {
     pub control: String,
 }
 
-pub fn label(v: &Value) -> String {
-    // Strip only Kodi's formatting tokens, leaving e.g. [AD] intact.
-    let mut parts = v.as_str().unwrap_or("").split('[');
+/// Strips only Kodi's formatting tokens, leaving e.g. [AD] intact.
+pub fn plain(text: &str, line_break: char) -> String {
+    let mut parts = text.split('[');
     let mut out = String::from(parts.next().unwrap_or(""));
     for part in parts {
         if let Some((tag, tail)) = part.split_once(']') {
             if tag == "CR" || formatting(tag) {
                 if tag == "CR" {
-                    out.push(' ');
+                    out.push(line_break);
                 }
                 out.push_str(tail);
                 continue;
@@ -30,6 +30,11 @@ pub fn label(v: &Value) -> String {
         out.push('[');
         out.push_str(part);
     }
+    out
+}
+
+pub fn label(v: &Value) -> String {
+    let out = plain(v.as_str().unwrap_or(""), ' ');
     // Some add-ons echo a stream URL as a fallback title or selection.
     if out.contains("://") {
         return String::new();
@@ -394,6 +399,8 @@ pub struct State {
     pub offered: bool,
     pub recent: Catalogue,
     pub picker: Option<crate::tracks::Picker>,
+    // Only while their panel is open.
+    pub details: Option<crate::details::Details>,
     // Addresses and titles added to the play queue from here.
     pub queued: Vec<(String, String)>,
     pub sleep: Option<crate::power::Sleep>,

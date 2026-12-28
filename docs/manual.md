@@ -428,6 +428,28 @@ a fallback. The key pad view places a small logo beside the station
 name when it fits. Long names keep the full text width. Dark logos get
 a light backing. Programme changes use the existing playback refresh.
 
+## Details of what plays
+
+Press **I** during playback and Zero shows the title, year, genre, rating,
+length, director and actors, with the picture and sound format on the last
+line. Nothing appears on the TV.
+
+| Key | Action |
+| --- | --- |
+| R or X | The whole cast with roles |
+| F | The plot, or the lyrics of a song |
+| R X / D G | Move by a line / by a page there |
+| Z | Back |
+| I | Leave and show Kodi's own info on the TV |
+| Space, S, J, L, V, B, M | Play or pause, stop, seek, volume and mute, as on the remote |
+
+The app shows only what Kodi knows, and leaves out the rest. For a video from
+an add-on that is what the add-on filled in. Lyrics are those stored with the
+song, without their timing. For a TV channel the details describe the current
+programme. When another item starts, its details replace the old ones.
+
+While nothing plays, **I** opens Kodi's info for the selected item on the TV.
+
 ## Cover or key pad
 
 Press **Tab** on the remote or select the first item in **menu 8** to swap
@@ -445,7 +467,7 @@ same in both views.
 | K | Previous channel or item |
 | Tab | Show the cover or the key pad |
 | 1 / 2 / 3 | TV and power / TV on and select Kodi / wake offline Kodi |
-| H / I / O | Home / info / on-screen controls |
+| H / I / O | Home / [details of what plays](#details-of-what-plays), I again shows Kodi's info on the TV / on-screen controls |
 | Space / S | Play or pause / stop |
 | J / L | Seek back / forward |
 | V / B / M | Kodi volume down / up / mute |

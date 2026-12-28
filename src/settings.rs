@@ -17,6 +17,7 @@ pub enum Panel {
     Recent,
     Channels,
     Pick,
+    Details,
     Log,
     Learn,
     Camera,
@@ -353,6 +354,7 @@ impl Remote {
             | Panel::Buttons(_)
             | Panel::Recent
             | Panel::Pick
+            | Panel::Details
             | Panel::Channels
             | Panel::Favourites
             | Panel::Addons => {}
@@ -392,6 +394,10 @@ impl Remote {
             }
             Panel::Camera => {
                 self.camera_off(cx);
+                Panel::Remote
+            }
+            Panel::Details => {
+                self.client.state.details = None;
                 Panel::Remote
             }
             Panel::Pick => {

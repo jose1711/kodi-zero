@@ -10,7 +10,7 @@ use gh0st_app::gfx::{
 };
 use gh0st_app::prelude::*;
 
-fn line(ui: &mut Ui, font: Font, h: i32, color: Color, text: &str) {
+pub fn line(ui: &mut Ui, font: Font, h: i32, color: Color, text: &str) {
     let (x, w) = ui.column();
     let y = ui.take(h).y + (h + font.cap()) / 2;
     font.draw_elided(ui.canvas(), x, y, text, w, color);
@@ -240,12 +240,13 @@ fn classic_pad(ui: &mut Ui, right: i32, center: i32) -> i32 {
     w
 }
 
-fn beside_preview(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut Ui)) {
+pub fn beside_preview(app: &Remote, ui: &mut Ui, bottom: i32, draw: impl FnOnce(&mut Ui)) {
     let r = ui.area();
     let h = r.h - bottom;
     let right = r.right() - ui.theme().m.margin;
     let remote = matches!(app.panel, Panel::Remote);
-    let logo = app.logo.image().filter(|_| remote);
+    let details = matches!(app.panel, Panel::Details);
+    let logo = app.logo.image().filter(|_| remote || details);
     let width = if app.config.classic && remote {
         classic_pad(ui, right, r.y + h / 2)
     } else if let Some(img) = logo.map(|l| &l.full).or_else(|| app.art.image()) {
@@ -557,6 +558,7 @@ pub fn draw(app: &Remote, ui: &mut Ui) {
         Panel::Camera => return app.draw_camera(ui),
         Panel::Buttons(list) => return app.draw_buttons(list, ui),
         Panel::Pick => return app.draw_pick(ui),
+        Panel::Details => return app.draw_details(ui),
         Panel::Recent => return recent(app, ui),
         Panel::Log => return app.client.log.draw(state.online, ui),
         Panel::Found => return app.discover.draw(cfg, ui),

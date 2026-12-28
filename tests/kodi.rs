@@ -1352,6 +1352,9 @@ mod login;
 #[path = "kodi/layers.rs"]
 mod layers;
 
+#[path = "kodi/details.rs"]
+mod details;
+
 #[path = "kodi/layout.rs"]
 mod layout;
 
