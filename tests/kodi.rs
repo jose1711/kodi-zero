@@ -1348,6 +1348,9 @@ mod keys;
 #[path = "kodi/pins.rs"]
 mod pins;
 
+#[path = "kodi/find.rs"]
+mod find;
+
 #[path = "kodi/custom.rs"]
 mod custom;
 

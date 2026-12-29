@@ -59,7 +59,7 @@ open to everyone on that network.
 | **C** | Context menu |
 | **Space** / **S** | Play or pause / stop |
 | **V** / **B** / **M** | Volume down / up / mute |
-| **8** | Menu with everything else. **6** pins a row, holding **8** shows only pinned rows |
+| **8** | Menu with everything else. **4** finds a row by its name, **6** pins a row, holding **8** shows only pinned rows |
 | **Shift** / **Fn** / **Ctrl** / **Alt** / **Sym** | Other actions on **4** to **7**, see the bottom line |
 | **Fn+H** | Help |
 

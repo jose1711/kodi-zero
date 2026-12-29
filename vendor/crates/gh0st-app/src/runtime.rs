@@ -2203,15 +2203,16 @@ impl Runtime {
             },
             Overlay::Menu(m) => {
                 let owner = m.owner;
-                // 8 opened it and 8 closes it.
-                let eight = raw.ch == Some('8') && !raw.ctrl && !raw.alt && !raw.fn_;
+                // 8 opened it and 8 closes it. In a search it types.
+                let bare = !raw.ctrl && !raw.alt && !raw.fn_ && m.finding().is_none();
+                let eight = raw.ch == Some('8') && bare;
                 if eight {
                     if raw.state == State::Press {
                         self.close_overlay();
                     }
                     return;
                 }
-                let moved = raw.state != State::Release && key::menu_nav(raw).is_some();
+                let moved = raw.state != State::Release && m.moves(raw);
                 match m.key(raw) {
                     Out::Nothing if moved => self.sound(Sound::Move),
                     Out::Nothing => {}
@@ -2798,13 +2799,28 @@ impl Runtime {
         };
         let bottom = bars.bottom || !matches!(self.overlay, Overlay::None);
         match &self.overlay {
+            Overlay::Menu(m) if m.finding().is_some() => {
+                let (q, at) = m.finding().unwrap_or_default();
+                let keys = [("Esc", "cancel"), ("Enter", "select")];
+                let keys = keys.map(|(key, label)| Hint { key, label });
+                let hits = &mut self.hits;
+                let screen = self.canvas.bounds();
+                widgets::find_bar(&mut self.canvas, &t, q, at, &keys, &mut |r, k| {
+                    crate::ui::mark_key(hits, &t, r, screen, k)
+                });
+            }
             Overlay::Menu(m) => {
+                let find = widgets::Chip {
+                    icon: "search",
+                    word: "Find",
+                    look: Look::Normal,
+                };
                 let pin = m.pin().map_or(none, |on| widgets::Chip {
                     icon: "pin",
                     word: if on { "Unpin" } else { "Pin" },
                     look: Look::Normal,
                 });
-                let chips = [none, none, pin, none, menu(Look::On)];
+                let chips = [find, none, pin, none, menu(Look::On)];
                 widgets::action_bar(&mut self.canvas, &t, &chips);
                 mark_chips(&mut self.hits, &t, &chips);
             }

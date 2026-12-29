@@ -52,7 +52,7 @@ pub use list::{Action, Grid, List, Row, Scroll, cycle};
 pub use page::{Cx, Handler, Job, JobEvent, Page, Pick, Post, Settings, Timer, Watch};
 pub use portal::{PickMode, PickSpec};
 pub use run::{Options, run, run_with};
-pub use search::Search;
+pub use search::{Search, fold};
 pub use slider::Slider;
 pub use steps::Steps;
 pub use tiles::Tiles;

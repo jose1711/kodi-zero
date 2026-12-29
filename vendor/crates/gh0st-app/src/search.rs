@@ -110,6 +110,33 @@ impl Search {
     }
 }
 
+/// Lower case without accents, so that a keyboard without them finds all.
+pub fn fold(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter_map(|c| {
+            Some(match c {
+                'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
+                'č' | 'ć' | 'ç' => 'c',
+                'ď' | 'đ' => 'd',
+                'é' | 'ě' | 'è' | 'ê' | 'ë' => 'e',
+                'í' | 'ì' | 'î' | 'ï' => 'i',
+                'ľ' | 'ĺ' | 'ł' => 'l',
+                'ň' | 'ń' | 'ñ' => 'n',
+                'ó' | 'ô' | 'ò' | 'ö' | 'ő' | 'õ' => 'o',
+                'ŕ' | 'ř' => 'r',
+                'š' | 'ś' => 's',
+                'ť' => 't',
+                'ú' | 'ů' | 'ü' | 'ù' | 'û' | 'ű' => 'u',
+                'ý' | 'ÿ' => 'y',
+                'ž' | 'ź' | 'ż' => 'z',
+                '\u{300}'..='\u{36f}' => return None,
+                _ => c,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

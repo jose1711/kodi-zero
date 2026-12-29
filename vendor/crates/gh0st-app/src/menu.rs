@@ -3,8 +3,10 @@
 //! adds Help, Home and Close app to the menu. The rules are in docs/design.md.
 
 use crate::command::{Command, Commands, Hit, Kind, Step};
+use crate::field::Edit;
 use crate::hit::{HitMap, Target};
 use crate::key;
+use crate::search::{Search, fold};
 use gh0st_core::keys::{Key as RawKey, Nav, State, code};
 use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::marquee::Marquee;
@@ -62,6 +64,10 @@ pub(crate) struct Menu {
     cmds: Commands,
     /// Only the rows that were pinned when it opened.
     only: Option<Vec<u32>>,
+    /// 4 types here, and only the rows that match stay.
+    find: Search,
+    /// The key that started it: held, it types nothing.
+    opener: Option<u16>,
     /// The menu's rows in display order, as indices into `cmds`.
     rows: Vec<usize>,
     lines: Vec<Line>,
@@ -90,6 +96,8 @@ impl Menu {
             home,
             cmds: Commands::new(),
             only: None,
+            find: Search::new(),
+            opener: None,
             rows: Vec::new(),
             lines: Vec::new(),
             sel: 0,
@@ -156,8 +164,28 @@ impl Menu {
             }
         }
         self.cmds = cmds;
+        self.lay();
+    }
+
+    /// The rows to show: all by their groups, or those that match the query,
+    /// best first.
+    fn lay(&mut self) {
         self.rows.clear();
         self.lines.clear();
+        let query = fold(self.find.query());
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if !words.is_empty() {
+            let rows = self.cmds.list.iter().enumerate();
+            let mut found: Vec<(u32, usize)> = rows
+                .filter(|(_, c)| c.in_menu())
+                .filter_map(|(i, c)| Some((score(&fold(&c.label), &words)?, i)))
+                .collect();
+            found.sort();
+            self.rows.extend(found.into_iter().map(|(_, i)| i));
+            self.lines.extend((0..self.rows.len()).map(Line::Item));
+            self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+            return;
+        }
         let mut groups: Vec<&'static str> = Vec::new();
         for c in self.cmds.iter().filter(|c| c.in_menu()) {
             if !groups.contains(&c.group) {
@@ -176,6 +204,60 @@ impl Menu {
             }
         }
         self.sel = self.sel.min(self.rows.len() - 1);
+    }
+
+    /// The query and its caret, while the menu takes one.
+    pub fn finding(&self) -> Option<(&str, usize)> {
+        let f = &self.find;
+        f.active().then(|| (f.query(), f.caret()))
+    }
+
+    /// The key moves the selection. Letters only type during a search.
+    pub fn moves(&self, k: &RawKey) -> bool {
+        match self.find.active() {
+            true => matches!(key::nav(k, false), Some(Nav::Up | Nav::Down)),
+            false => key::menu_nav(k).is_some(),
+        }
+    }
+
+    fn find_key(&mut self, k: &RawKey) -> Out {
+        if k.state == State::Press {
+            self.opener = None;
+        } else if self.opener == Some(k.code) {
+            return Out::Nothing;
+        }
+        if self.moves(k) {
+            let n = self.rows.len();
+            if n > 0 {
+                let up = key::nav(k, false) == Some(Nav::Up);
+                self.sel = (self.sel + if up { n - 1 } else { 1 }) % n;
+            }
+            self.armed = false;
+            return Out::Nothing;
+        }
+        match k.code {
+            code::ESC | code::ENTER if k.state == State::Repeat => {}
+            code::ENTER => return self.pick(Step::Run),
+            code::ESC if self.armed => self.armed = false,
+            // The whole menu again, on the row that was found.
+            code::ESC => {
+                let keep = self.selected_id();
+                self.find.cancel();
+                self.lay();
+                if let Some(id) = keep {
+                    self.select_id(id);
+                }
+            }
+            _ => {
+                if self.find.raw(k) == Some(Edit::Changed) {
+                    self.armed = false;
+                    self.sel = 0;
+                    self.first.set(0);
+                    self.lay();
+                }
+            }
+        }
+        Out::Nothing
     }
 
     /// The app leaves the front: a row that asked for a second press asks
@@ -233,6 +315,9 @@ impl Menu {
         if k.state == State::Release {
             return Out::Nothing;
         }
+        if self.find.active() {
+            return self.find_key(k);
+        }
         // F and Z are arrows here, so only Enter picks and Esc closes.
         let nav = key::menu_nav(k);
         if let Some(nav) = nav {
@@ -277,6 +362,12 @@ impl Menu {
         }
         if k.code == code::ENTER {
             return self.pick(Step::Run);
+        }
+        if k.ch == Some('4') && !k.ctrl && !k.alt && !k.fn_ {
+            self.armed = false;
+            self.opener = Some(k.code);
+            self.find.start();
+            return Out::Nothing;
         }
         if k.ch == Some('6') && !k.ctrl && !k.alt && !k.fn_ {
             if let Some((c, on)) = self.selected().and_then(|c| Some((c, c.pinned?))) {
@@ -409,6 +500,17 @@ impl Menu {
         let pin_w = if self.rows.iter().any(|&i| pin(i)) { 14 } else { 0 };
         c.set_clip(panel);
         c.fill(panel, t.c.bg);
+        if self.rows.is_empty() {
+            let m = widgets::Message {
+                icon: "search",
+                tone: None,
+                text: "Nothing found",
+                note: "",
+                keys: &[],
+            };
+            widgets::message(c, t, panel, &m);
+            return;
+        }
         let x = panel.x + t.m.margin;
         let w = panel.w - 2 * t.m.margin - t.m.scrollbar_w;
         let (top, h) = (panel.y + 2, panel.h - 4);
@@ -468,6 +570,13 @@ impl Menu {
             trailing,
         }
     }
+}
+
+/// How well a label has all the words, lower is better: at its start, at the
+/// start of a word, then anywhere. Letters scattered over it are no match.
+fn score(label: &str, words: &[&str]) -> Option<u32> {
+    let one = |w: &&str| gh0st_core::search::score(label, w).filter(|&s| s <= 4);
+    words.iter().map(|w| one(w).map(u32::from)).sum()
 }
 
 /// A line of the Keys screen.
@@ -725,6 +834,67 @@ mod tests {
         }
         assert_eq!(m.key(&press(code::Z)), Out::Nothing);
         assert!(matches!(m.key(&press(code::ENTER)), Out::Run { id: 1, .. }));
+        assert_eq!(m.key(&press(code::ESC)), Out::Close);
+    }
+
+    fn typed(m: &mut Menu, s: &str) {
+        for c in s.chars() {
+            let code = gh0st_core::keys::code_for_char(c).unwrap();
+            assert_eq!(m.key(&press(code)), Out::Nothing);
+        }
+    }
+
+    #[test]
+    fn four_finds_rows_by_words_and_enter_runs_the_best() {
+        let mut m = menu();
+        typed(&mut m, "4");
+        assert_eq!(m.finding(), Some(("", 0)));
+        assert_eq!(m.rows.len(), 5, "nothing typed yet hides nothing");
+        // F, X, R, Q and digits type now. "Scroll up" has no row to find.
+        typed(&mut m, "s");
+        let ids: Vec<u32> = m.rows.iter().map(|&i| m.cmds.list[i].id).collect();
+        assert_eq!(ids, [1, 2, CLOSE_APP], "a start, a word, inside");
+        assert!(!m.lines.iter().any(|l| matches!(l, Line::Head(_))));
+        m.key(&press(code::BACKSPACE));
+        typed(&mut m, "ba to");
+        assert_eq!(m.selected_id(), Some(3), "words in any order");
+        typed(&mut m, "x468");
+        assert_eq!(m.selected_id(), None);
+        assert_eq!(m.key(&press(code::ENTER)), Out::Nothing);
+        assert_eq!(m.key(&press(code::DOWN)), Out::Nothing);
+        for _ in 0..4 {
+            m.key(&press(code::BACKSPACE));
+        }
+        let run = m.key(&press(code::ENTER));
+        assert!(matches!(run, Out::Run { id: 3, .. }));
+    }
+
+    #[test]
+    fn a_search_needs_no_accents() {
+        let mut cs = Commands::new();
+        cs.add(Command::action(1, "Rozpr\u{e1}vky"));
+        cs.add(Command::action(2, "\u{160}port"));
+        let mut m = Menu::new(0, cs, None, true, false);
+        typed(&mut m, "4sport");
+        assert_eq!((m.rows.len(), m.selected_id()), (1, Some(2)));
+    }
+
+    #[test]
+    fn esc_leaves_the_search_on_the_row_it_found() {
+        let mut m = menu();
+        let four = press(gh0st_core::keys::code_for_char('4').unwrap());
+        m.key(&four);
+        let state = State::Repeat;
+        m.key(&RawKey { state, ..four });
+        assert_eq!(m.finding(), Some(("", 0)), "a held 4 types nothing");
+        typed(&mut m, "close");
+        assert_eq!(m.key(&press(code::ENTER)), Out::Nothing, "it still asks");
+        assert_eq!(m.key(&press(code::ESC)), Out::Nothing);
+        assert!(m.finding().is_some(), "Esc took that back first");
+        assert_eq!(m.key(&press(code::ESC)), Out::Nothing);
+        assert_eq!(m.finding(), None);
+        assert_eq!(m.selected_id(), Some(CLOSE_APP));
+        assert_eq!(m.rows.len(), 5);
         assert_eq!(m.key(&press(code::ESC)), Out::Close);
     }
 

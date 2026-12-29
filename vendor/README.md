@@ -111,4 +111,12 @@ does not say that Sym is down, so the runtime remembers its code 383. The
 driver sends Sym and 4 to 8 as the symbols `$ % ^ & *` on codes 40, 41, 43,
 51 and 52. They count as digits only while Sym is down.
 
+## Search in the menu
+
+[menu-find.patch](menu-find.patch) adds a search to the menu. 4 starts it and
+the bar shows the query. Rows match when their label has all the typed words,
+best first. Enter runs the selected row, Esc returns to the whole menu on that
+row. Letters and digits, 6 and 8 too, only type meanwhile. `fold`, which drops
+case and accents, is public so that the app's own lists use the same one.
+
 Apply all patches in the order given here.
