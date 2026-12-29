@@ -33,7 +33,7 @@ Download the package from
 device and run this in its directory:
 
 ```sh
-sudo apt install ./kodi-zero_0.20.0_arm64.deb
+sudo apt install ./kodi-zero_0.25.0_arm64.deb
 ```
 
 In Kodi, turn on these in **Settings → Services → Control**:
@@ -69,8 +69,7 @@ Developed on Gh0st OS 0.7.2 with Kodi 21.3 on CoreELEC. The SDK also supports
 M5's stock firmware, but Kodi Zero has not been tried there. These parts pass
 the automated tests but have not been confirmed on real hardware yet:
 
-- learning and sending infrared codes
-- the sleep timer and Wake on LAN
+- Wake on LAN
 - the shorter camera delay together with sound
 - CardputerZero Lite
 
@@ -92,7 +91,7 @@ KODI_SHOTS=1 cargo test
 ```
 
 Only `cargo fetch` needs the network. The script cross-builds the static musl
-binary and writes `dist/kodi-zero_0.20.0_arm64.deb`. With `KODI_SHOTS` set,
+binary and writes `dist/kodi-zero_0.25.0_arm64.deb`. With `KODI_SHOTS` set,
 the tests save 2× pictures of the 320×170 screen to `dist/shots/`.
 
 Kodi Zero is built with [Gh0st SDK](https://github.com/therezor/CardPuterZeroOS)
